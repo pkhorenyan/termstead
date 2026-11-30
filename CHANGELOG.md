@@ -7,6 +7,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Show sortable Permissions, Owner and Group columns in the detailed file list.
+
 ### Fixed
 
 - Make trackpad scrolling through terminal history proportional to the gesture.

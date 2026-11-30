@@ -12,8 +12,21 @@ final class FileBrowser {
         case name = "Name"
         case size = "Size"
         case modified = "Date Modified"
+        case permissions = "Permissions"
+        case owner = "Owner"
+        case group = "Group"
 
         var id: Self { self }
+        static let metadata: [Self] = [.permissions, .owner, .group]
+
+        func metadataValue(for file: RemoteFile) -> String {
+            switch self {
+            case .permissions: file.permissions
+            case .owner: file.owner
+            case .group: file.group
+            default: ""
+            }
+        }
     }
 
     enum ListStyle: String, CaseIterable, Identifiable {
@@ -61,6 +74,7 @@ final class FileBrowser {
         didSet { updateVisibleFiles() }
     }
     var listStyle: ListStyle?
+    var metadataColumns = Set(SortField.metadata)
     var selection: String?
     var selectedPaths: Set<String> = []
     @ObservationIgnored private var selectionAnchor: String?
@@ -138,6 +152,14 @@ final class FileBrowser {
                 case (_?, nil): return true
                 case (nil, _?): return false
                 default: break
+                }
+            case .permissions, .owner, .group:
+                let left = field.metadataValue(for: lhs)
+                let right = field.metadataValue(for: rhs)
+                if left.isEmpty != right.isEmpty { return !left.isEmpty }
+                let order = left.localizedStandardCompare(right)
+                if order != .orderedSame {
+                    return order == (ascending ? .orderedAscending : .orderedDescending)
                 }
             }
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending

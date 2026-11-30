@@ -253,17 +253,29 @@ struct FileBrowserView: View {
                 }
             }
             .pickerStyle(.inline)
-            if listStyle == .compact {
+            if listStyle == .detailed {
                 Divider()
-                Picker("Sort by", selection: $browser.sortField) {
-                    ForEach(FileBrowser.SortField.allCases) { field in
-                        Text(field.rawValue).tag(field)
+                Menu("Columns") {
+                    ForEach(FileBrowser.SortField.metadata) { field in
+                        Toggle(field.rawValue, isOn: Binding(
+                            get: { browser.metadataColumns.contains(field) },
+                            set: { shown in
+                                if shown { browser.metadataColumns.insert(field) }
+                                else { browser.metadataColumns.remove(field) }
+                            }
+                        ))
                     }
                 }
-                Picker("Sort order", selection: $browser.sortAscending) {
-                    Text("Ascending").tag(true)
-                    Text("Descending").tag(false)
+            }
+            Divider()
+            Picker("Sort by", selection: $browser.sortField) {
+                ForEach(FileBrowser.SortField.allCases) { field in
+                    Text(field.rawValue).tag(field)
                 }
+            }
+            Picker("Sort order", selection: $browser.sortAscending) {
+                Text("Ascending").tag(true)
+                Text("Descending").tag(false)
             }
         } label: {
             Image(systemName: listStyle == .compact ? "list.bullet" : "list.bullet.rectangle")
@@ -280,7 +292,8 @@ struct FileBrowserView: View {
 
     private var list: some View {
         GeometryReader { viewport in
-            let columns = listStyle == .detailed ? FileListColumns(width: viewport.size.width) : nil
+            let columns = listStyle == .detailed
+                ? FileListColumns(width: viewport.size.width, requestedMetadata: browser.metadataColumns) : nil
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
                     LazyVStack(alignment: .leading, spacing: 1, pinnedViews: .sectionHeaders) {
@@ -352,6 +365,10 @@ struct FileBrowserView: View {
                 .frame(width: columns.sizeWidth)
             sortHeader(.modified, title: "Date", alignment: .leading)
                 .frame(width: columns.dateWidth)
+            ForEach(columns.metadata) { column in
+                sortHeader(column.field, title: column.field.rawValue, alignment: .leading)
+                    .frame(width: column.width)
+            }
         }
         .padding(.horizontal, FileListColumns.inset)
         .frame(height: 24)
@@ -594,7 +611,14 @@ struct FileActivityStrip: View {
 private struct FileListColumns {
     static let spacing: CGFloat = 7
     static let inset: CGFloat = 7
+    struct MetadataColumn: Identifiable {
+        let field: FileBrowser.SortField
+        let width: CGFloat
+        var id: FileBrowser.SortField { field }
+    }
+
     let width: CGFloat
+    private(set) var metadata: [MetadataColumn] = []
 
     var sizeWidth: CGFloat { min(84, width * 0.21) }
 
@@ -602,6 +626,21 @@ private struct FileListColumns {
         // Use room for the time only as the panel gets wider.
         let widthWithTime = 58 + max(0, width - 270) * 0.5
         return min(164, width * 0.34, widthWithTime)
+    }
+
+    init(width: CGFloat, requestedMetadata: Set<FileBrowser.SortField>) {
+        self.width = width
+        // Keep room for names and the overlay's always-visible scroller lane.
+        let minimumNameWidth: CGFloat = 125
+        var remaining = width - sizeWidth - dateWidth - minimumNameWidth
+            - 2 * (Self.inset + Self.spacing) - SlimScroller.lane
+        for field in FileBrowser.SortField.metadata where requestedMetadata.contains(field) {
+            let columnWidth: CGFloat = field == .permissions ? 84 : 96
+            let needed = columnWidth + Self.spacing
+            guard remaining >= needed else { continue }
+            metadata.append(MetadataColumn(field: field, width: columnWidth))
+            remaining -= needed
+        }
     }
 }
 
@@ -631,6 +670,14 @@ private struct FileRow: View {
                     .frame(width: columns.sizeWidth, alignment: .trailing)
                 modificationDate
                     .frame(width: columns.dateWidth, alignment: .leading)
+                ForEach(columns.metadata) { column in
+                    let value = column.field.metadataValue(for: file)
+                    Text(value.isEmpty ? "–" : value)
+                        .font(column.field == .permissions ? SBFont.mono(10.5) : SBFont.ui(11))
+                        .foregroundStyle(theme.textMuted.color)
+                        .lineLimit(1)
+                        .frame(width: column.width, alignment: .leading)
+                }
             } else if file.kind == .file {
                 fileSize.fixedSize()
             }

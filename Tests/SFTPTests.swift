@@ -44,6 +44,25 @@ struct SFTPListingTests {
                 == DateComponents(year: 2024, month: 3, day: 2))
     }
 
+    @MainActor
+    @Test func sortsFileMetadataAndKeepsMissingValuesLast() throws {
+        let files = SFTPListing.parse(output, in: "/srv/data")
+        var unknown = try #require(files.first)
+        unknown.name = "unknown"
+        unknown.path = "/srv/data/unknown"
+        unknown.owner = ""
+        unknown.group = ""
+        unknown.permissions = ""
+
+        let entries = files + [unknown]
+        #expect(FileBrowser.sortedForDisplay(entries, showHidden: false, by: .owner).map(\.name)
+                == ["  two leading spaces", "a file.txt", "link", "old.tar", "unknown"])
+        #expect(FileBrowser.sortedForDisplay(entries, showHidden: false, by: .group, ascending: false).map(\.name)
+                == ["  two leading spaces", "a file.txt", "link", "old.tar", "unknown"])
+        #expect(FileBrowser.sortedForDisplay(entries, showHidden: false, by: .permissions, ascending: false).map(\.name)
+                == ["link", "  two leading spaces", "a file.txt", "old.tar", "unknown"])
+    }
+
     /// A date shown without a year that would lie in the future is last year's.
     @Test func yearlessDatesAheadOfTodayAreLastYear() throws {
         let now = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 10)))
