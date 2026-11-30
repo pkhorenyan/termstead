@@ -91,10 +91,15 @@ struct TerminalBehaviourTests {
     }
 
     private func wheel(_ delta: Int32, units: CGScrollEventUnit = .line,
-                       flags: CGEventFlags = []) throws -> NSEvent {
+                       flags: CGEventFlags = [], phase: CGScrollPhase? = nil,
+                       momentum: CGMomentumScrollPhase = .none) throws -> NSEvent {
         let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 1,
                                         wheel1: delta, wheel2: 0, wheel3: 0))
         event.flags = flags
+        if let phase {
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+        }
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
         event.location = CGPoint(x: 40, y: (NSScreen.main?.frame.height ?? 300) - 80)
         return try #require(NSEvent(cgEvent: event))
     }
@@ -307,6 +312,46 @@ struct TerminalBehaviourTests {
         #expect(liveRow == bottom + 1)
         view.feed(text: "live again\r\n")
         #expect(terminal.getTopVisibleRow() == liveRow + 1)
+    }
+
+    @Test func trackpadScrollbackMovesByAccumulatedCellHeights() throws {
+        let view = terminalWithHistory(scrollback: 1000)
+        let terminal = view.getTerminal()
+        let bottom = terminal.getTopVisibleRow()
+        let rowHeight = view.getOptimalFrameSize().height / CGFloat(terminal.rows)
+        let onePixel = try wheel(1, units: .pixel)
+        try #require(onePixel.hasPreciseScrollingDeltas)
+        try #require(onePixel.scrollingDeltaY == 1)
+
+        view.scrollWheel(with: onePixel)
+        #expect(terminal.getTopVisibleRow() == bottom)
+        let pixels = Int(ceil(rowHeight * 3))
+        for _ in 1..<pixels { view.scrollWheel(with: onePixel) }
+        #expect(terminal.getTopVisibleRow() == bottom - 3)
+
+        view.scrollWheel(with: try wheel(Int32(-pixels), units: .pixel))
+        #expect(terminal.getTopVisibleRow() == bottom)
+
+        // A fast event carrying the same distance must travel the same rows.
+        view.scrollWheel(with: try wheel(Int32(pixels), units: .pixel))
+        #expect(terminal.getTopVisibleRow() == bottom - 3)
+    }
+
+    @Test func trackpadScrollbackStartsFreshAndCarriesMovementIntoMomentum() throws {
+        let view = terminalWithHistory(scrollback: 1000)
+        let terminal = view.getTerminal()
+        let bottom = terminal.getTopVisibleRow()
+        let rowHeight = view.getOptimalFrameSize().height / CGFloat(terminal.rows)
+        let almostOneRow = Int32(ceil(rowHeight)) - 1
+
+        view.scrollWheel(with: try wheel(almostOneRow, units: .pixel, phase: .changed))
+        view.scrollWheel(with: try wheel(0, units: .pixel, phase: .began))
+        view.scrollWheel(with: try wheel(almostOneRow, units: .pixel, phase: .changed))
+        #expect(terminal.getTopVisibleRow() == bottom)
+
+        view.scrollWheel(with: try wheel(0, units: .pixel, phase: .ended))
+        view.scrollWheel(with: try wheel(1, units: .pixel, momentum: .begin))
+        #expect(terminal.getTopVisibleRow() == bottom - 1)
     }
 
     @Test func theScrollbarKeepsTheSameTextWhenFullHistoryRollsOver() throws {

@@ -7,6 +7,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Make trackpad scrolling through terminal history proportional to the gesture.
+
 ## [0.12.0] - 2026-11-27
 
 ### Added

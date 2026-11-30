@@ -1463,34 +1463,44 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
     
     open override func scrollWheel(with event: NSEvent) {
-        guard event.scrollingDeltaY != 0 else { return }
+        if event.phase == .began || event.phase == .cancelled { pendingScrollDelta = 0 }
+        guard event.phase != .cancelled, event.scrollingDeltaY != 0 else { return }
         let reportsMouse = allowMouseReporting && terminal.mouseMode != .off
         let sendsArrows = scrollWithArrowKeys && terminal.alternateScrollMode &&
             terminal.isCurrentBufferAlternate && terminal.mouseMode == .off
-        guard reportsMouse || sendsArrows else {
+
+        let sendsInput = reportsMouse || sendsArrows
+        guard sendsInput || canScroll else {
             pendingScrollDelta = 0
-            let velocity = calcScrollingVelocity(delta: Int(abs(event.deltaY)))
-            if event.deltaY > 0 {
-                scrollUp(lines: velocity)
-            } else {
-                scrollDown(lines: velocity)
-            }
             return
         }
 
-        // Trackpads report pixels. Keep fractional rows across a gesture so a
-        // slow movement neither disappears nor becomes a keypress per pixel.
-        if event.phase == .began { pendingScrollDelta = 0 }
-        let delta: CGFloat
+        let lines: Int
         if event.hasPreciseScrollingDeltas {
-            delta = event.scrollingDeltaY / max(cellDimension.height, 1)
+            // Keep sub-row movement through the swipe and its momentum.
+            let rowHeight = max(cellDimension.height, 1)
+            pendingScrollDelta += event.scrollingDeltaY
+            lines = Int(pendingScrollDelta / rowHeight)
+            pendingScrollDelta -= CGFloat(lines) * rowHeight
         } else {
-            delta = event.scrollingDeltaY
+            pendingScrollDelta = 0
+            let delta = Int(event.scrollingDeltaY)
+            if sendsInput {
+                lines = delta
+            } else {
+                let speed = calcScrollingVelocity(delta: abs(delta))
+                lines = delta > 0 ? speed : -speed
+            }
         }
-        pendingScrollDelta += delta
-        let lines = Int(pendingScrollDelta)
-        pendingScrollDelta -= CGFloat(lines)
         guard lines != 0 else { return }
+        if !sendsInput {
+            if lines > 0 {
+                scrollUp(lines: lines)
+            } else {
+                scrollDown(lines: -lines)
+            }
+            return
+        }
         selection.selectNone()
 
         if reportsMouse {

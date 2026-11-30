@@ -21,7 +21,8 @@ protocol and pointer position. In the alternate screen without mouse reporting,
 `scrollWithArrowKeys` allows cursor-key scrolling with the negotiated cursor
 mode. Trackpad deltas accumulate by cell height. DEC private mode 1007 can be
 set, reset and queried by applications and defaults to enabled after a reset.
-The normal buffer continues to use the existing scrollback handling.
+The normal buffer also accumulates precise deltas by cell height, including
+momentum. Discrete mouse wheels retain the existing scrollback acceleration.
 Legacy mouse coordinates are clamped before conversion to a byte so wide
 terminal windows can report wheel input without an integer overflow.
 
