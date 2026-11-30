@@ -681,6 +681,69 @@ final class ConnectionIntegrationTests {
         }
     }
 
+    @Test(arguments: [true, false])
+    func sftpRetainsAFilePrefixAcrossReconnect(uploading: Bool) async throws {
+        try await startServer(sftpOnly: true)
+        var session = directSession()
+        session.kind = .sftp
+        let plan = try testConfig(SSHLaunch.plan(for: session, sessions: [:]), batch: true)
+        let connection = Connection(sessionID: session.id, title: session.id, address: "",
+                                    keyDescription: "", keychain: keychain, kind: .sftp)
+        connection.start(plan)
+        defer { connection.close() }
+        try await awaitCondition(timeout: 10) { connection.isLoggedIn }
+        let browser = connection.fileBrowser
+        let source = directory.appendingPathComponent("source.bin")
+        let destination = directory.appendingPathComponent("destination", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        let block = Data((0..<65536).map { UInt8(truncatingIfNeeded: $0 / 3) })
+        let size = 96 * 1024 * 1024
+        try block.write(to: source)
+        let handle = try FileHandle(forWritingTo: source)
+        for offset in stride(from: block.count, to: size, by: block.count) {
+            try handle.seek(toOffset: UInt64(offset))
+            try handle.write(contentsOf: block)
+        }
+        try handle.close()
+        let client = try #require(connection.sftp)
+        if uploading {
+            let folder = try await client.list(destination.path).path
+            browser.upload([source], into: folder)
+        } else {
+            let listing = try await client.list(directory.path)
+            let file = try #require(listing.files.first { $0.name == source.lastPathComponent })
+            browser.downloadsDirectory = destination
+            browser.download(file)
+        }
+        let deadline = Date().addingTimeInterval(10)
+        var checkpoint: URL?
+        while checkpoint == nil, Date() < deadline {
+            for name in try FileManager.default.contentsOfDirectory(atPath: destination.path)
+                where name.hasPrefix(SFTPStageJournal.prefix) {
+                let staged = destination.appendingPathComponent(name).appendingPathComponent(source.lastPathComponent)
+                let bytes = (try? FileManager.default.attributesOfItem(atPath: staged.path)[.size] as? Int) ?? 0
+                if bytes > 0, bytes < size { checkpoint = staged; break }
+            }
+            if checkpoint == nil { try await Task.sleep(for: .milliseconds(2)) }
+        }
+        let staged = try #require(checkpoint)
+        try #require(kill(connection.terminalView.process.shellPid, SIGKILL) == 0)
+        try await awaitCondition(timeout: 10) {
+            !connection.state.isRunning && browser.activities.contains(where: browser.transfers.canRetry)
+        }
+        let retainedSize = try #require(FileManager.default.attributesOfItem(atPath: staged.path)[.size] as? Int)
+        #expect(retainedSize > 0 && retainedSize < size)
+        let final = destination.appendingPathComponent(source.lastPathComponent)
+        #expect(!FileManager.default.fileExists(atPath: final.path))
+
+        browser.transfers.retry(browser.activities.filter(browser.transfers.canRetry).map(\.id))
+        connection.terminalView.send(txt: "\r")
+        try await awaitCondition(timeout: 15) { browser.activities.contains { $0.state == .done } }
+        let sourceDigest = try await SFTPClient.contentDigest(of: source)
+        #expect(try await SFTPClient.contentDigest(of: final) == sourceDigest)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path) == [source.lastPathComponent])
+    }
+
     @Test func sftpRejectsIncompleteFoldersAndCleansAbandonedUploadsAfterReconnect() async throws {
         try await startServer(sftpOnly: true)
         var session = directSession()
@@ -785,6 +848,21 @@ final class ConnectionIntegrationTests {
         try "up".write(to: upload, atomically: true, encoding: .utf8)
         try await client.upload(upload, to: listing.path)
         #expect(FileManager.default.fileExists(atPath: remote.appendingPathComponent("up load.txt").path))
+
+        let resumeSource = local.appendingPathComponent("resume [1].bin")
+        let resumeTarget = remote.appendingPathComponent("resume [1].bin")
+        let resumedDownload = local.appendingPathComponent("resumed [1].bin")
+        let resumeContents = Data((0..<65536).map { UInt8(truncatingIfNeeded: $0 / 3) })
+        let prefix = Data(resumeContents.prefix(8193))
+        try resumeContents.write(to: resumeSource)
+        try prefix.write(to: resumeTarget)
+        try prefix.write(to: resumedDownload)
+        let resumePath = RemotePath.join(listing.path, resumeTarget.lastPathComponent)
+        try await client.uploadWithCheckpoint(resumeSource, to: resumePath, resuming: true)
+        #expect(try Data(contentsOf: resumeTarget) == resumeContents)
+        try await client.downloadWithCheckpoint(resumePath, to: resumedDownload.path, resuming: true)
+        #expect(try Data(contentsOf: resumedDownload) == resumeContents)
+        try await client.removeFile(resumePath)
 
         await #expect(throws: SFTPError.self) {
             try await client.rename(RemotePath.join(listing.path, "up load.txt"),

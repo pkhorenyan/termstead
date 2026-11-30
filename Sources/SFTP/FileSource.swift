@@ -41,32 +41,48 @@ extension FileSource {
 
     func withTransferStage(in folder: String, isolation: isolated (any Actor)? = #isolation,
                            _ work: (String) async throws -> Void) async throws {
-        let stage = RemotePath.join(folder, SFTPStageJournal.prefix + UUID().uuidString.lowercased())
-        let remote = self as? SFTPClient
+        let stage = try await TransferStage.create(in: folder, on: self)
+        do {
+            try await work(stage.path)
+        } catch {
+            await stage.discard(using: self)
+            throw error
+        }
+        await stage.discard(using: self)
+    }
+}
+
+/// Holds the journal lock while a remote stage belongs to a live transfer.
+struct TransferStage: Sendable {
+    let path: String
+    private let record: SFTPStageJournal.Record?
+
+    static func create(in folder: String, on target: any FileSource) async throws -> Self {
+        let path = RemotePath.join(folder, SFTPStageJournal.prefix + UUID().uuidString.lowercased())
         let record: SFTPStageJournal.Record?
-        if let journal = remote?.stageJournal {
-            record = try await BlockingWork.run { try journal.register(stage) }
+        if let journal = (target as? SFTPClient)?.stageJournal {
+            record = try await BlockingWork.run { try journal.register(path) }
         } else {
             record = nil
         }
-        defer { record?.close() }
-        let cleanupSource: any FileSource = remote?.requiringMaster() ?? self
-        func clean() async {
-            // Cleanup must still run after the transfer task has been cancelled.
-            let removed = await Task {
-                (try? await cleanupSource.discardTransferStage(stage)) != nil
-            }.value
-            if removed { record?.remove() }
-        }
+        let stage = Self(path: path, record: record)
         do {
             try Task.checkCancellation()
-            try await makeTransferStage(stage)
-            try await work(stage)
+            try await target.makeTransferStage(path)
+            return stage
         } catch {
-            await clean()
+            await stage.discard(using: target)
             throw error
         }
-        await clean()
+    }
+
+    func discard(using target: (any FileSource)?) async {
+        defer { record?.close() }
+        guard let target else { return }
+        let cleanupSource: any FileSource = (target as? SFTPClient)?.requiringMaster() ?? target
+        // Cleanup must still run after cancellation.
+        let removed = await Task { (try? await cleanupSource.discardTransferStage(path)) != nil }.value
+        if removed { record?.remove() }
     }
 }
 

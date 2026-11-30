@@ -42,6 +42,26 @@ final class FileTransferQueue {
         var choice: Choice?
         var confirmedDestination: RemoteFile?
         var needsNewChoice = false
+        var partial: PartialTransfer?
+    }
+
+    private struct PartialTransfer {
+        let stage: TransferStage
+        let folder: String
+        let source: SourceVersion
+        let journal: SFTPStageJournal?
+    }
+
+    private enum SourceVersion: Equatable {
+        case local(size: Int64, modified: Date, created: Date, device: UInt64, inode: UInt64)
+        case remote(RemoteFile)
+
+        var size: Int64 {
+            switch self {
+            case .local(let size, _, _, _, _): size
+            case .remote(let file): file.size
+            }
+        }
     }
 
     private(set) var conflict: Conflict?
@@ -126,7 +146,17 @@ final class FileTransferQueue {
 
     func forget(_ id: UUID) {
         guard let job = jobs.removeValue(forKey: id) else { return }
+        if let partial = job.partial {
+            let target = cleanupTarget(for: job.operation, journal: partial.journal)
+            Task { await partial.stage.discard(using: target) }
+        }
         if !jobs.values.contains(where: { $0.batch == job.batch }) { choices[job.batch] = nil }
+    }
+
+    private func cleanupTarget(for operation: Operation, journal: SFTPStageJournal?) -> (any FileSource)? {
+        if case .download = operation { return LocalFiles() }
+        guard let client = browser?.transferClient as? SFTPClient, client.stageJournal == journal else { return nil }
+        return client
     }
 
     func stop() {
@@ -134,7 +164,7 @@ final class FileTransferQueue {
         active?.task.cancel()
         pending.removeAll()
         conflict = nil
-        jobs.removeAll()
+        for id in Array(jobs.keys) { forget(id) }
         choices.removeAll()
     }
 
@@ -242,9 +272,19 @@ final class FileTransferQueue {
             throw SFTPError.failed("A folder cannot be copied into itself.")
         }
         let browser = self.browser
-        try await target.withTransferStage(in: destination.path) { stage in
+        let transfer: (String, Int64, Int64?) async throws -> Void = { stage, offset, sourceSize in
             let stagedFile = RemotePath.join(stage, name)
-            try await withProgress(id, size: kind == .file ? size : nil, target: target, stage: stage, name: name) {
+            try await self.withProgress(id, size: sourceSize ?? (kind == .file ? size : nil),
+                                        target: target, stage: stage, name: name) {
+                if sourceSize != nil, let sftp = client as? SFTPClient {
+                    switch operation {
+                    case .upload(let url, _):
+                        try await sftp.uploadWithCheckpoint(url, to: stagedFile, resuming: offset > 0)
+                    case .download(let file, _, _):
+                        try await sftp.downloadWithCheckpoint(file.path, to: stagedFile, resuming: offset > 0)
+                    }
+                    return
+                }
                 switch operation {
                 case .upload(let url, _): try await client.upload(url, to: stage)
                 case .download(let file, _, _):
@@ -253,25 +293,127 @@ final class FileTransferQueue {
                     try await client.download(file.path, recursive: recursive, to: URL(fileURLWithPath: stage), as: name)
                 }
             }
+        }
+        let publish: (String) async throws -> Void = { stage in
             try Task.checkCancellation()
             if replacing {
                 let current = try await target.list(destination.path).files.first { sameName($0.name, finalName) }
                 guard current == existing else {
-                    jobs[id]?.needsNewChoice = true
+                    self.jobs[id]?.needsNewChoice = true
                     throw SFTPError.failed("The destination changed during the transfer. Retry to choose again.")
                 }
             }
             try Task.checkCancellation()
-            finishing = id
+            self.finishing = id
             let shouldReplace = replacing
             // Once this starts, finish the rename even if the user closes the view.
-            try await Task { try await target.finishTransfer(stagedFile, at: finalPath, replacing: shouldReplace) }.value
+            try await Task {
+                try await target.finishTransfer(RemotePath.join(stage, name), at: finalPath, replacing: shouldReplace)
+            }.value
+        }
+        if let sftp = client as? SFTPClient, kind == .file {
+            try await runResumable(id, operation: operation, client: sftp, target: target,
+                                   folder: destination.path, revision: revision, transfer: transfer, publish: publish)
+        } else {
+            try await target.withTransferStage(in: destination.path) { stage in
+                try await transfer(stage, 0, nil)
+                try await publish(stage)
+            }
         }
         guard revision == sourceRevision else { return }
         finish(id, state: .done, result: target.isLocal ? URL(fileURLWithPath: finalPath) : nil)
         switch operation {
         case .upload: if browser?.path == folder, browser?.isLoading == false { await browser?.load(folder) }
         case .download(_, _, let local): if local?.path == folder, local?.isLoading == false { await local?.load(folder) }
+        }
+    }
+
+    private func sourceVersion(for operation: Operation, using sftp: SFTPClient) async throws -> SourceVersion {
+        switch operation {
+        case .upload(let url, _):
+            return try await BlockingWork.run {
+                let info = try FileManager.default.attributesOfItem(atPath: url.path)
+                guard info[.type] as? FileAttributeType == .typeRegular,
+                      let size = info[.size] as? NSNumber, let modified = info[.modificationDate] as? Date,
+                      let created = info[.creationDate] as? Date, let device = info[.systemNumber] as? NSNumber,
+                      let inode = info[.systemFileNumber] as? NSNumber else {
+                    throw SFTPError.failed("The source is no longer a regular file.")
+                }
+                return .local(size: size.int64Value, modified: modified, created: created,
+                              device: device.uint64Value, inode: inode.uint64Value)
+            }
+        case .download(let file, _, _):
+            let listing = try await sftp.list(RemotePath.parent(of: file.path))
+            guard let current = listing.files.first(where: { $0.path == file.path }), current.kind == .file else {
+                throw SFTPError.failed("The source is no longer a regular file.")
+            }
+            return .remote(current)
+        }
+    }
+
+    private func runResumable(_ id: UUID, operation: Operation, client: SFTPClient, target: any FileSource,
+                              folder: String, revision: UUID, transfer: (String, Int64, Int64?) async throws -> Void,
+                              publish: (String) async throws -> Void) async throws {
+        var partial = jobs[id]?.partial
+        jobs[id]?.partial = nil
+        do {
+            let source = try await sourceVersion(for: operation, using: client)
+            let journal = (target as? SFTPClient)?.stageJournal
+            var offset: Int64 = 0
+            if let previous = partial {
+                // Look up the stage in the destination so a deleted stage is
+                // distinguishable from a failed listing during another disconnect.
+                let sameDestination = previous.folder == folder && previous.journal == journal
+                if sameDestination, previous.source == source,
+                   let stagedFolder = try await target.list(folder).files.first(where: { $0.path == previous.stage.path }),
+                   stagedFolder.kind == .directory {
+                    let listing = try await target.list(previous.stage.path)
+                    if listing.path == previous.stage.path {
+                        if let file = listing.files.first(where: { $0.name == operation.name }) {
+                            if file.kind == .file, file.size >= 0, file.size <= source.size {
+                                offset = file.size
+                            } else {
+                                partial = nil
+                            }
+                        }
+                    } else {
+                        partial = nil
+                    }
+                } else {
+                    partial = nil
+                }
+                if partial == nil {
+                    await previous.stage.discard(using: previous.journal == journal ? target : nil)
+                }
+            }
+            if partial == nil {
+                let stage = try await TransferStage.create(in: folder, on: target)
+                partial = PartialTransfer(stage: stage, folder: folder, source: source, journal: journal)
+            }
+            guard let current = partial else { return }
+            try Task.checkCancellation()
+            // An error may arrive after all bytes were written. Start over
+            // in that case: reput requires a strictly shorter destination.
+            try await transfer(current.stage.path, offset < source.size ? offset : 0, source.size)
+            let finished = try await target.list(current.stage.path)
+            let stagedFile = finished.files.first { $0.name == operation.name }
+            guard try await sourceVersion(for: operation, using: client) == source,
+                  finished.path == current.stage.path, stagedFile?.kind == .file, stagedFile?.size == source.size else {
+                partial = nil
+                await current.stage.discard(using: target)
+                throw SFTPError.failed("The source changed or the transferred size did not match. Retry to start over.")
+            }
+            try await publish(current.stage.path)
+            await current.stage.discard(using: target)
+        } catch {
+            if let partial {
+                if Task.isCancelled || stopped || revision != sourceRevision || jobs[id] == nil {
+                    await partial.stage.discard(using: target)
+                } else {
+                    jobs[id]?.partial = partial
+                }
+            }
+            throw error
         }
     }
 

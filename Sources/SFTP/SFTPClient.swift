@@ -91,6 +91,20 @@ struct SFTPClient: Equatable, Sendable {
         try await transfer("put \(recursive ? "-r " : "")\(Self.quote(local.path)) \(Self.quote(target))")
     }
 
+    func downloadWithCheckpoint(_ remote: String, to local: String, resuming: Bool) async throws {
+        let command = resuming ? "reget" : "get"
+        // A transport failure can kill sftp before it truncates out-of-order
+        // writes. One outstanding read keeps the local prefix contiguous.
+        try await transfer("\(command) \(Self.quote(remote)) \(Self.quote(local))",
+                           options: ["-R", "1", "-B", "131072"])
+    }
+
+    func uploadWithCheckpoint(_ local: URL, to remote: String, resuming: Bool) async throws {
+        let command = resuming ? "reput" : "put"
+        try await transfer("\(command) \(Self.quote(local.path)) \(Self.quote(remote))",
+                           options: ["-R", "1", "-B", "131072"])
+    }
+
     /// Writes a local file over a remote one, for Open and Edit.
     func replace(_ remote: String, with local: URL, matching expectedContents: SHA256Digest?) async throws {
         let folder = RemotePath.parent(of: remote)
@@ -243,8 +257,8 @@ struct SFTPClient: Equatable, Sendable {
         try await runReportingErrors(commands).output
     }
 
-    private func transfer(_ command: String) async throws {
-        let result = try await runReportingErrors([command])
+    private func transfer(_ command: String, options: [String] = []) async throws {
+        let result = try await runReportingErrors([command], options: options)
         // OpenSSH reports skipped links and special files on stderr even when
         // the recursive operation exits successfully.
         if let skipped = result.errors.first(where: {
@@ -255,13 +269,13 @@ struct SFTPClient: Equatable, Sendable {
     }
 
     /// The output, and what sftp said on stderr even when it exited 0.
-    private func runReportingErrors(_ commands: [String]) async throws -> (output: String, errors: [String]) {
+    private func runReportingErrors(_ commands: [String], options: [String] = []) async throws -> (output: String, errors: [String]) {
         guard commands.allSatisfy({ !$0.utf8.contains(10) && !$0.utf8.contains(13) }) else {
             throw SFTPError.failed("SFTP paths containing line breaks are unsupported.")
         }
         let batch = commands.joined(separator: "\n") + "\n"
         return try await Self.executeReportingErrors(executable: Self.executable,
-                                                     arguments: sharedOptions + ["-b", "-", alias],
+                                                     arguments: sharedOptions + options + ["-b", "-", alias],
                                                      input: batch)
     }
 

@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Resume interrupted SFTP transfers of individual files on retry after reconnecting.
+
 - Show sortable Permissions, Owner and Group columns in the detailed file list.
 
 ### Fixed
