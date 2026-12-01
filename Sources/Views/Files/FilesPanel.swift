@@ -265,6 +265,9 @@ struct FileBrowserView: View {
                             }
                         ))
                     }
+                    Divider()
+                    Button("Reset Column Widths") { browser.columnWidths.removeAll() }
+                        .disabled(browser.columnWidths.isEmpty)
                 }
             }
             Divider()
@@ -293,7 +296,8 @@ struct FileBrowserView: View {
     private var list: some View {
         GeometryReader { viewport in
             let columns = listStyle == .detailed
-                ? FileListColumns(width: viewport.size.width, requestedMetadata: browser.metadataColumns) : nil
+                ? FileListColumns(width: viewport.size.width, requestedMetadata: browser.metadataColumns,
+                                  preferredWidths: browser.columnWidths) : nil
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
                     LazyVStack(alignment: .leading, spacing: 1, pinnedViews: .sectionHeaders) {
@@ -359,18 +363,30 @@ struct FileBrowserView: View {
 
     private func columnHeaders(_ columns: FileListColumns) -> some View {
         HStack(spacing: FileListColumns.spacing) {
-            sortHeader(.name, title: "Name", alignment: .leading)
-                .frame(maxWidth: .infinity)
-            sortHeader(.size, title: "Size", alignment: .trailing)
-                .frame(width: columns.sizeWidth)
-            sortHeader(.modified, title: "Date", alignment: .leading)
-                .frame(width: columns.dateWidth)
-            ForEach(columns.metadata) { column in
-                sortHeader(column.field, title: column.field.rawValue, alignment: .leading)
-                    .frame(width: column.width)
+            ForEach(columns.fields) { field in
+                let width = columns[field]
+                sortHeader(field, title: field == .modified ? "Date" : field.rawValue,
+                           alignment: field == .size ? .trailing : .leading)
+                    .frame(width: width)
+                    .overlay(alignment: .trailing) {
+                        SidebarResizeHandle(width: Binding(
+                            get: { Double(width) },
+                            set: { browser.columnWidths[field] = CGFloat($0) }
+                        ), range: columns.resizeRange(for: field), defaultWidth: Double(width),
+                        onReset: { browser.columnWidths[field] = nil })
+                            .frame(width: SidebarResizeHandle.grabWidth)
+                            .resizeCursor()
+                            .background {
+                                Rectangle().fill(theme.borderStrong.color)
+                                    .frame(width: 1, height: 12)
+                                    .allowsHitTesting(false)
+                            }
+                            .offset(x: FileListColumns.spacing / 2 + SidebarResizeHandle.grabWidth / 2)
+                    }
             }
         }
         .padding(.horizontal, FileListColumns.inset)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 24)
         .background(theme.sidebar.color)
         .overlay(alignment: .bottom) { Divider1(theme.border).allowsHitTesting(false) }
@@ -608,39 +624,60 @@ struct FileActivityStrip: View {
     }
 }
 
-private struct FileListColumns {
+@MainActor
+struct FileListColumns {
+    typealias Field = FileBrowser.SortField
     static let spacing: CGFloat = 7
     static let inset: CGFloat = 7
-    struct MetadataColumn: Identifiable {
-        let field: FileBrowser.SortField
-        let width: CGFloat
-        var id: FileBrowser.SortField { field }
-    }
+    let fields: [Field]
+    private let budget: CGFloat
+    private let widths: [Field: CGFloat]
+    private let automaticName: Bool
 
-    let width: CGFloat
-    private(set) var metadata: [MetadataColumn] = []
+    subscript(field: Field) -> CGFloat { widths[field, default: 0] }
 
-    var sizeWidth: CGFloat { min(84, width * 0.21) }
-
-    var dateWidth: CGFloat {
-        // Use room for the time only as the panel gets wider.
-        let widthWithTime = 58 + max(0, width - 270) * 0.5
-        return min(164, width * 0.34, widthWithTime)
-    }
-
-    init(width: CGFloat, requestedMetadata: Set<FileBrowser.SortField>) {
-        self.width = width
-        // Keep room for names and the overlay's always-visible scroller lane.
-        let minimumNameWidth: CGFloat = 125
-        var remaining = width - sizeWidth - dateWidth - minimumNameWidth
-            - 2 * (Self.inset + Self.spacing) - SlimScroller.lane
-        for field in FileBrowser.SortField.metadata where requestedMetadata.contains(field) {
-            let columnWidth: CGFloat = field == .permissions ? 84 : 96
-            let needed = columnWidth + Self.spacing
-            guard remaining >= needed else { continue }
-            metadata.append(MetadataColumn(field: field, width: columnWidth))
-            remaining -= needed
+    init(width: CGFloat, requestedMetadata: Set<Field>, preferredWidths: [Field: CGFloat]) {
+        let size = min(84, width * 0.21)
+        let date = min(164, width * 0.34, 58 + max(0, width - 270) * 0.5)
+        var defaults: [Field: CGFloat] = [.size: size, .modified: date]
+        var fields: [Field] = [.name, .size, .modified]
+        let contentWidth = max(0, width - 2 * Self.inset - SlimScroller.lane)
+        var spare = contentWidth - size - date - 125 - 2 * Self.spacing
+        // Keep the set of displayed columns stable during a drag.
+        for field in Field.metadata where requestedMetadata.contains(field) {
+            let value: CGFloat = field == .permissions ? 84 : 96
+            guard spare >= value + Self.spacing else { continue }
+            fields.append(field)
+            defaults[field] = value
+            spare -= value + Self.spacing
         }
+        self.fields = fields
+        automaticName = preferredWidths[.name] == nil
+        budget = max(0, contentWidth - CGFloat(fields.count - 1) * Self.spacing)
+        let minimums = Dictionary(uniqueKeysWithValues: fields.map { field in
+            (field, field == .name ? CGFloat(64) : min(defaults[field, default: 0], 38))
+        })
+        let minimumTotal = minimums.values.reduce(0, +)
+        let scale = minimumTotal > 0 ? min(1, budget / minimumTotal) : 1
+        var widths = minimums.mapValues { $0 * scale }
+        var remaining = max(0, budget - minimumTotal * scale)
+        for field in fields.dropFirst() {
+            let desired = preferredWidths[field] ?? defaults[field, default: 0]
+            let extra = min(remaining, max(0, desired - widths[field, default: 0]))
+            widths[field, default: 0] += extra
+            remaining -= extra
+        }
+        let nameExtra = preferredWidths[.name].map { max(0, $0 - widths[.name, default: 0]) } ?? remaining
+        widths[.name, default: 0] += min(remaining, nameExtra)
+        self.widths = widths
+    }
+
+    func resizeRange(for field: Field) -> ClosedRange<Double> {
+        let current = self[field]
+        let minimum = min(current, field == .name ? 64 : 38)
+        let unused = max(0, budget - widths.values.reduce(0, +))
+        let flexibleName = field != .name && automaticName ? max(0, self[.name] - 64) : 0
+        return Double(minimum)...Double(current + unused + flexibleName)
     }
 }
 
@@ -663,26 +700,28 @@ private struct FileRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(width: columns?[.name], alignment: .leading)
+            .frame(maxWidth: columns == nil ? .infinity : nil, alignment: .leading)
             if let columns {
                 fileSize
                     .minimumScaleFactor(0.8)
-                    .frame(width: columns.sizeWidth, alignment: .trailing)
+                    .frame(width: columns[.size], alignment: .trailing)
                 modificationDate
-                    .frame(width: columns.dateWidth, alignment: .leading)
-                ForEach(columns.metadata) { column in
-                    let value = column.field.metadataValue(for: file)
+                    .frame(width: columns[.modified], alignment: .leading)
+                ForEach(columns.fields.dropFirst(3)) { field in
+                    let value = field.metadataValue(for: file)
                     Text(value.isEmpty ? "–" : value)
-                        .font(column.field == .permissions ? SBFont.mono(10.5) : SBFont.ui(11))
+                        .font(field == .permissions ? SBFont.mono(10.5) : SBFont.ui(11))
                         .foregroundStyle(theme.textMuted.color)
                         .lineLimit(1)
-                        .frame(width: column.width, alignment: .leading)
+                        .frame(width: columns[field], alignment: .leading)
                 }
             } else if file.kind == .file {
                 fileSize.fixedSize()
             }
         }
         .padding(.horizontal, FileListColumns.inset)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 24)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)

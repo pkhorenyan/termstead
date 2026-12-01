@@ -3,6 +3,23 @@ import Testing
 @testable import Termstead
 
 struct SFTPListingTests {
+    @MainActor
+    @Test func detailedColumnWidthsStayWithinThePanel() {
+        let fields = Set(FileBrowser.SortField.metadata)
+        let automatic = FileListColumns(width: 940, requestedMetadata: fields, preferredWidths: [:])
+        let custom = FileListColumns(width: 940, requestedMetadata: fields,
+                                     preferredWidths: [.size: 140, .name: 180, .group: 125])
+        #expect(custom.fields == automatic.fields)
+        #expect(custom[.name] == 180)
+        #expect(custom[.size] == 140)
+        #expect(custom[.group] == 125)
+        let narrow = FileListColumns(width: 240, requestedMetadata: fields,
+                                     preferredWidths: [.size: 140, .name: 180, .group: 125])
+        #expect(narrow.fields == [.name, .size, .modified])
+        #expect(narrow.fields.reduce(0) { $0 + narrow[$1] } < 240)
+        #expect(narrow.resizeRange(for: .size).contains(Double(narrow[.size])))
+    }
+
     /// What `sftp -b` prints for `cd`, `pwd` and `ls -la`, as captured from macOS's sftp.
     private let output = """
     sftp> cd "/srv/data"

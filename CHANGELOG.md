@@ -7,6 +7,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Resize columns in the detailed SFTP file list by dragging their header dividers.
+
 ## [0.13.0] - 2026-11-30
 
 ### Added

@@ -75,6 +75,7 @@ final class FileBrowser {
     }
     var listStyle: ListStyle?
     var metadataColumns = Set(SortField.metadata)
+    var columnWidths: [SortField: CGFloat] = [:]
     var selection: String?
     var selectedPaths: Set<String> = []
     @ObservationIgnored private var selectionAnchor: String?

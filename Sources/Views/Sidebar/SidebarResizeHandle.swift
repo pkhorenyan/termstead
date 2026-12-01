@@ -17,6 +17,7 @@ struct SidebarResizeHandle: NSViewRepresentable {
     var defaultWidth: Double
     /// The sidebar is on the right, so dragging left widens it.
     var growsLeftward = false
+    var onReset: (() -> Void)? = nil
 
     /// Grab zone. The sidebar insets its content by 10pt, so a strip this wide
     /// sits clear of the row buttons at the edge.
@@ -37,7 +38,7 @@ struct SidebarResizeHandle: NSViewRepresentable {
         view.currentWidth = width
         view.growsLeftward = growsLeftward
         view.onChange = { width = $0 }
-        view.onReset = { width = defaultWidth }
+        view.onReset = onReset ?? { width = defaultWidth }
     }
 
     final class HandleView: NSView {
