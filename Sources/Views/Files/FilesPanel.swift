@@ -632,6 +632,7 @@ struct FileListColumns {
     let fields: [Field]
     private let budget: CGFloat
     private let widths: [Field: CGFloat]
+    private let minimumWidths: [Field: CGFloat]
     private let automaticName: Bool
 
     subscript(field: Field) -> CGFloat { widths[field, default: 0] }
@@ -659,25 +660,37 @@ struct FileListColumns {
         })
         let minimumTotal = minimums.values.reduce(0, +)
         let scale = minimumTotal > 0 ? min(1, budget / minimumTotal) : 1
-        var widths = minimums.mapValues { $0 * scale }
+        let minimumWidths = minimums.mapValues { $0 * scale }
+        self.minimumWidths = minimumWidths
+        var widths = minimumWidths
         var remaining = max(0, budget - minimumTotal * scale)
+        // An explicitly widened Name column takes space from the columns
+        // to its right. Their preferred widths stay intact for wider windows.
+        if let preferredName = preferredWidths[.name] {
+            let extra = min(remaining, max(0, preferredName - widths[.name, default: 0]))
+            widths[.name, default: 0] += extra
+            remaining -= extra
+        }
         for field in fields.dropFirst() {
             let desired = preferredWidths[field] ?? defaults[field, default: 0]
             let extra = min(remaining, max(0, desired - widths[field, default: 0]))
             widths[field, default: 0] += extra
             remaining -= extra
         }
-        let nameExtra = preferredWidths[.name].map { max(0, $0 - widths[.name, default: 0]) } ?? remaining
-        widths[.name, default: 0] += min(remaining, nameExtra)
+        if automaticName { widths[.name, default: 0] += remaining }
         self.widths = widths
     }
 
     func resizeRange(for field: Field) -> ClosedRange<Double> {
         let current = self[field]
-        let minimum = min(current, field == .name ? 64 : 38)
+        let minimum = minimumWidths[field, default: 0]
+        if field == .name {
+            let reserved = fields.dropFirst().reduce(CGFloat.zero) { $0 + minimumWidths[$1, default: 0] }
+            return Double(minimum)...Double(max(current, budget - reserved))
+        }
         let unused = max(0, budget - widths.values.reduce(0, +))
-        let flexibleName = field != .name && automaticName ? max(0, self[.name] - 64) : 0
-        return Double(minimum)...Double(current + unused + flexibleName)
+        let flexibleName = automaticName ? self[.name] - minimumWidths[.name, default: 0] : 0
+        return Double(min(minimum, current))...Double(current + unused + flexibleName)
     }
 }
 

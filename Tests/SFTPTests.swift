@@ -4,6 +4,20 @@ import Testing
 
 struct SFTPListingTests {
     @MainActor
+    @Test func nameColumnCanGrowBeyondItsAutomaticWidth() {
+        let metadata = Set(FileBrowser.SortField.metadata)
+        let initial = FileListColumns(width: 940, requestedMetadata: metadata, preferredWidths: [:])
+        let desired = initial[.name] + 70
+        #expect(initial.resizeRange(for: .name).contains(Double(desired)))
+        let expanded = FileListColumns(width: 940, requestedMetadata: metadata, preferredWidths: [.name: desired])
+        #expect(expanded[.name] == desired)
+        #expect(expanded.fields == initial.fields)
+        #expect(expanded[.group] < initial[.group])
+        let wider = FileListColumns(width: 1100, requestedMetadata: metadata, preferredWidths: [.name: desired])
+        #expect(wider[.group] == initial[.group])
+    }
+
+    @MainActor
     @Test func detailedColumnWidthsStayWithinThePanel() {
         let fields = Set(FileBrowser.SortField.metadata)
         let automatic = FileListColumns(width: 940, requestedMetadata: fields, preferredWidths: [:])
