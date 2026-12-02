@@ -18,6 +18,17 @@ struct SFTPListingTests {
     }
 
     @MainActor
+    @Test func detailedColumnsFitBeforeExpandingPreferredWidths() {
+        let fields = Set(FileBrowser.SortField.metadata)
+        let columns = FileListColumns(width: 440, requestedMetadata: fields,
+                                      preferredWidths: [.name: 180, .modified: 160])
+        #expect(columns.fields == [.name, .size, .modified, .permissions, .owner, .group])
+        #expect(columns[.permissions] >= 68)
+        #expect(columns[.owner] >= 44 && columns[.group] >= 44)
+        #expect(columns.fields.reduce(0) { $0 + columns[$1] } < 440)
+    }
+
+    @MainActor
     @Test func detailedColumnWidthsStayWithinThePanel() {
         let fields = Set(FileBrowser.SortField.metadata)
         let automatic = FileListColumns(width: 940, requestedMetadata: fields, preferredWidths: [:])

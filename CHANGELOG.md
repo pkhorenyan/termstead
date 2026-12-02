@@ -20,6 +20,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Keep SFTP metadata columns visible in narrower detailed file lists.
 - Focus the terminal search field when opening Find with Command-F.
 
 ## [0.13.0] - 2026-11-30

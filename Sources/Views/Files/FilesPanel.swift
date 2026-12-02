@@ -821,23 +821,25 @@ struct FileListColumns {
         let size = min(84, width * 0.21)
         let date = min(164, width * 0.34, 58 + max(0, width - 270) * 0.5)
         var defaults: [Field: CGFloat] = [.size: size, .modified: date]
+        var minimums: [Field: CGFloat] = [.name: 64, .size: min(size, 55), .modified: min(date, 58)]
         var fields: [Field] = [.name, .size, .modified]
         let contentWidth = max(0, width - 2 * Self.inset - SlimScroller.lane)
-        var spare = contentWidth - size - date - 125 - 2 * Self.spacing
+        // Fit columns at their readable minimums before spending space on
+        // preferred widths, including the longer date format.
+        var spare = contentWidth - 100 - minimums[.size, default: 0]
+            - minimums[.modified, default: 0] - 2 * Self.spacing
         // Keep the set of displayed columns stable during a drag.
         for field in Field.metadata where requestedMetadata.contains(field) {
-            let value: CGFloat = field == .permissions ? 84 : 96
-            guard spare >= value + Self.spacing else { continue }
+            let minimum: CGFloat = field == .permissions ? 68 : 44
+            guard spare >= minimum + Self.spacing else { continue }
             fields.append(field)
-            defaults[field] = value
-            spare -= value + Self.spacing
+            defaults[field] = field == .permissions ? 84 : 96
+            minimums[field] = minimum
+            spare -= minimum + Self.spacing
         }
         self.fields = fields
         automaticName = preferredWidths[.name] == nil
         budget = max(0, contentWidth - CGFloat(fields.count - 1) * Self.spacing)
-        let minimums = Dictionary(uniqueKeysWithValues: fields.map { field in
-            (field, field == .name ? CGFloat(64) : min(defaults[field, default: 0], 38))
-        })
         let minimumTotal = minimums.values.reduce(0, +)
         let scale = minimumTotal > 0 ? min(1, budget / minimumTotal) : 1
         let minimumWidths = minimums.mapValues { $0 * scale }
