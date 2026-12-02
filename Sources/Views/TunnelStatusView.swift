@@ -42,13 +42,17 @@ private struct TunnelList: View {
 
     var sessions: [String]
 
+    private var dividerColor: RGB {
+        theme.isDark && theme.id != Theme.highContrast.id ? theme.borderStrong : theme.border
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 // A line between sessions: with several forwarding, their
                 // tunnels otherwise read as one list.
                 ForEach(Array(sessions.enumerated()), id: \.element) { index, id in
-                    if index > 0 { Divider1(theme.border) }
+                    if index > 0 { Divider1(dividerColor) }
                     section(id)
                 }
             }
