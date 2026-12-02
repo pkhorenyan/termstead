@@ -195,7 +195,6 @@ private struct ServerLoadView: View {
             row(diskWidth: 110, network: false)
         }
         .font(SBFont.ui(11.5).monospacedDigit())
-        .help(load.details)
         .accessibilityElement(children: .contain)
     }
 
@@ -203,10 +202,12 @@ private struct ServerLoadView: View {
         HStack(spacing: 0) {
             figure("CPU", title: "CPU", icon: "cpu", value: load.cpu.map(ServerLoad.percent) ?? "–",
                    valueWidth: 32, warns: (load.cpu ?? 0) >= 0.9)
+                .help(load.details)
             metricDivider
             figure("Memory", title: "RAM", icon: "memorychip",
                    value: "\(ServerLoad.gigabytes(load.memoryUsed))/\(ServerLoad.gigabytes(load.memoryTotal)) GB",
                    valueWidth: 62, warns: load.memoryShare >= 0.9)
+                .help(load.details)
             if !load.fileSystems.isEmpty {
                 disks(maxWidth: diskWidth)
                     .padding(.leading, 8)
@@ -216,9 +217,11 @@ private struct ServerLoadView: View {
                 if load.fileSystems.isEmpty { metricDivider }
                 figure("Network receive", icon: "arrow.down", value: ServerLoad.rate(load.receiveRate),
                        valueWidth: 53)
+                    .help(load.details)
                 metricDivider
                 figure("Network send", icon: "arrow.up", value: ServerLoad.rate(load.sendRate),
                        valueWidth: 53)
+                    .help(load.details)
             }
         }
         .fixedSize()
@@ -234,30 +237,42 @@ private struct ServerLoadView: View {
             let width = min(ceil((title as NSString).size(withAttributes: [.font: font]).width) + 2, 70)
             return (fileSystem: fileSystem, title: title, titleWidth: width)
         }
-        // Keep the percentage width independent of the current reading.
         let totalWidth = mounts.reduce(0) { $0 + $1.titleWidth + titleGap + valueWidth + spacing } - spacing
-        let cells = HStack(spacing: spacing) {
-            ForEach(mounts, id: \.fileSystem.id) { mount in
+        let overflowWidth = ceil(("+\(mounts.count)" as NSString).size(withAttributes: [.font: font]).width) + 2
+        var visibleCount = mounts.count
+        if totalWidth > maxWidth {
+            var remainingWidth = maxWidth - overflowWidth
+            visibleCount = 0
+            for mount in mounts {
+                let width = mount.titleWidth + titleGap + valueWidth + spacing
+                guard width <= remainingWidth else { break }
+                remainingWidth -= width
+                visibleCount += 1
+            }
+        }
+        let hidden = mounts.dropFirst(visibleCount).map(\.fileSystem)
+
+        return HStack(spacing: spacing) {
+            ForEach(mounts.prefix(visibleCount), id: \.fileSystem.id) { mount in
                 figure("Disk \(mount.fileSystem.path)", title: mount.title,
                        value: "\(mount.fileSystem.percent)%", valueWidth: valueWidth,
                        titleWidth: mount.titleWidth, spacing: titleGap, warns: mount.fileSystem.percent >= 90)
                     .help(mount.fileSystem.details)
             }
+            if !hidden.isEmpty {
+                let details = hidden.map { "\($0.path)  \($0.percent)%" }.joined(separator: "\n")
+                Text(verbatim: "+\(hidden.count)")
+                    .foregroundStyle((hidden.contains { $0.percent >= 90 } ? theme.ansiYellow : theme.textMuted).color)
+                    .frame(width: overflowWidth, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .accessibilityElement(children: .ignore)
+                    .help(details)
+                    .accessibilityLabel("Additional mounted file systems")
+                    .accessibilityValue(details)
+            }
         }
         .fixedSize()
-
-        return ViewThatFits(in: .horizontal) {
-            cells
-            ScrollView(.horizontal) {
-                cells
-                    .frame(height: 15)
-                    .background(TabStripScrolling())
-            }
-            .scrollIndicators(.never)
-            .frame(width: maxWidth, height: 15)
-        }
-        .frame(width: min(totalWidth, maxWidth), height: 15)
-        .accessibilityLabel("Mounted file systems")
+        .frame(height: 15)
     }
 
     private var metricDivider: some View {
