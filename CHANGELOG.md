@@ -20,6 +20,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Keep the title and status bars aligned at the main window's minimum height.
 - Keep SFTP metadata columns visible in narrower detailed file lists.
 - Focus the terminal search field when opening Find with Command-F.
 

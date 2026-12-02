@@ -43,8 +43,9 @@ struct TermsteadApp: App {
                 .environment(connectionStore)
                 .environment(appState)
                 .environment(\.theme, themeStore.current)
-                .frame(minWidth: Metrics.minWindowSize.width,
-                       minHeight: Metrics.minWindowSize.height)
+                // WindowConfigurator sets the minimum for the whole window.
+                // A second height minimum here also needs room for the titlebar.
+                .frame(minWidth: Metrics.minWindowSize.width)
         }
         .defaultSize(width: Metrics.defaultWindowSize.width,
                      height: Metrics.defaultWindowSize.height)
