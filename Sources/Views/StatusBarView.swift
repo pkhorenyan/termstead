@@ -230,7 +230,8 @@ private struct ServerLoadView: View {
         Rectangle()
             .fill(theme.borderStrong.color)
             .frame(width: 1, height: 11)
-            .padding(.horizontal, 2)
+            .padding(.leading, 2)
+            .padding(.trailing, 5)
             .accessibilityHidden(true)
     }
 
