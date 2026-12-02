@@ -240,7 +240,7 @@ private struct ServerLoadView: View {
             return (fileSystem: fileSystem, title: title, titleWidth: width)
         }
         let totalWidth = mounts.reduce(0) { $0 + $1.titleWidth + titleGap + valueWidth + spacing } - spacing
-        let overflowWidth = ceil(("+\(mounts.count)" as NSString).size(withAttributes: [.font: font]).width) + 2
+        let overflowWidth = ceil(("+\(mounts.count)" as NSString).size(withAttributes: [.font: font]).width) + 12
         var visibleCount = mounts.count
         if totalWidth > maxWidth {
             var remainingWidth = maxWidth - overflowWidth
@@ -262,15 +262,7 @@ private struct ServerLoadView: View {
                     .help(mount.fileSystem.details)
             }
             if !hidden.isEmpty {
-                let details = hidden.map { "\($0.path)  \($0.percent)%" }.joined(separator: "\n")
-                Text(verbatim: "+\(hidden.count)")
-                    .foregroundStyle((hidden.contains { $0.percent >= 90 } ? theme.ansiYellow : theme.textMuted).color)
-                    .frame(width: overflowWidth, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .accessibilityElement(children: .ignore)
-                    .help(details)
-                    .accessibilityLabel("Additional mounted file systems")
-                    .accessibilityValue(details)
+                DiskOverflowButton(mounts: hidden, width: overflowWidth, theme: theme)
             }
         }
         .fixedSize()
@@ -316,6 +308,61 @@ private struct ServerLoadView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityValue(value)
+    }
+}
+
+private struct DiskOverflowButton: View {
+    let mounts: [MountedFileSystem]
+    let width: CGFloat
+    let theme: Theme
+    @State private var isOpen = false
+
+    var body: some View {
+        let details = mounts.map { "\($0.path)  \($0.percent)%" }.joined(separator: "\n")
+        Button { isOpen.toggle() } label: {
+            HStack(spacing: 3) {
+                Text(verbatim: "+\(mounts.count)")
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle((mounts.contains { $0.percent >= 90 } ? theme.ansiYellow : theme.textMuted).color)
+            .frame(width: width, height: 15, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(details)
+        .accessibilityLabel("Additional mounted file systems")
+        .accessibilityValue(details)
+        .popover(isPresented: $isOpen, arrowEdge: .top) {
+            ScrollView {
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
+                    GridRow {
+                        Text("Mount point")
+                        Text("Used").gridColumnAlignment(.trailing)
+                        Text("Available").gridColumnAlignment(.trailing)
+                    }
+                    .foregroundStyle(theme.textMuted.color)
+                    ForEach(mounts) { mount in
+                        GridRow {
+                            Text(mount.path).lineLimit(1).truncationMode(.middle).help(mount.path)
+                            Text("\(mount.percent)%")
+                                .foregroundStyle((mount.percent >= 90 ? theme.ansiYellow : theme.text).color)
+                            Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: mount.available),
+                                                           countStyle: .binary))
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+            }
+            .frame(width: 350)
+            .frame(maxHeight: 260)
+            .fixedSize(horizontal: false, vertical: true)
+            .font(SBFont.ui(12).monospacedDigit())
+            .foregroundStyle(theme.text.color)
+            .background(theme.elevated.color)
+        }
     }
 }
 

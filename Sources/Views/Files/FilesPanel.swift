@@ -42,10 +42,13 @@ struct FilesPanel: View {
                 placeholder("Telnet",
                             "Files are browsed over SFTP, which a Telnet session does not have.")
             } else if connection.state.isRunning {
-                FileBrowserView(browser: connection.fileBrowser, title: connection.title)
-                    // A fresh view per tab, so a rename field or a scroll
-                    // position never carries over to another server.
-                    .id(connection.id)
+                if connection.fileBrowser.isLocal {
+                    FileBrowserView(browser: connection.fileBrowser, title: connection.title)
+                        .id(connection.id)
+                } else {
+                    remoteBrowser(for: connection)
+                        .id(connection.id)
+                }
             } else {
                 placeholder("Not connected",
                             "Reconnect the tab — press Return in it — to browse its files.")
@@ -53,6 +56,23 @@ struct FilesPanel: View {
         } else {
             placeholder("No open tab", "Connect to a session to browse its files here.")
         }
+    }
+
+    private func remoteBrowser(for connection: Connection) -> some View {
+        FileBrowserView(browser: connection.fileBrowser, title: connection.title, searchShortcut: "⌘F")
+            .background(FileSidebarInput(
+                onClick: { inside in appState.fileSearchSidebarFocus = inside ? connection.id : nil },
+                onFind: {
+                    guard !appState.isModalOpen, appState.fileSearchSidebarFocus == connection.id,
+                          connectionStore.active === connection, connection.fileBrowser.canSearchRemoteFiles
+                    else { return false }
+                    connection.fileBrowser.searchFocusRequested = true
+                    return true
+                }
+            ))
+            .onDisappear {
+                if appState.fileSearchSidebarFocus == connection.id { appState.fileSearchSidebarFocus = nil }
+            }
     }
 
     private func placeholder(_ title: String, _ detail: String) -> some View {
@@ -71,6 +91,51 @@ struct FilesPanel: View {
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Keep the sidebar's Find shortcut ahead of text fields' native Find handling.
+private struct FileSidebarInput: NSViewRepresentable {
+    let onClick: (Bool) -> Void
+    let onFind: () -> Bool
+
+    func makeNSView(context: Context) -> InputView { InputView() }
+    func updateNSView(_ view: InputView, context: Context) {
+        view.onClick = onClick
+        view.onFind = onFind
+    }
+
+    final class InputView: NSView {
+        var onClick: (Bool) -> Void = { _ in }
+        var onFind: () -> Bool = { false }
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+                let handled = MainActor.assumeIsolated {
+                    guard let self, let window = self.window, (event.window ?? NSApp.keyWindow) === window else {
+                        return false
+                    }
+                    if event.type != .keyDown {
+                        self.onClick(self.bounds.contains(self.convert(event.locationInWindow, from: nil)))
+                        return false
+                    }
+                    guard window.attachedSheet == nil,
+                          event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command
+                    else { return false }
+                    let key = event.charactersIgnoringModifiers?.lowercased()
+                    // Russian layouts can report Cyrillic а for the F key.
+                    return (key == "f" || (event.keyCode == 3 && key == "а")) && self.onFind()
+                }
+                return handled ? nil : event
+            }
+        }
     }
 }
 

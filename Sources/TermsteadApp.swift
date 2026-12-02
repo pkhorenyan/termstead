@@ -75,6 +75,12 @@ struct TermsteadApp: App {
     /// Find searches a terminal's text; a remote desktop has none to search.
     private var activeIsTerminal: Bool { connectionStore.active?.kind.hasTerminal == true }
 
+    private var findsFilesWithCommandF: Bool {
+        guard let tab = connectionStore.active else { return false }
+        return tab.kind == .sftp || (tab.kind == .ssh && appState.sidebarTab == .files &&
+            !appState.isSidebarHidden && appState.fileSearchSidebarFocus == tab.id && tab.fileBrowser.canSearchRemoteFiles)
+    }
+
     private var remoteFileSearchBrowser: FileBrowser? {
         guard let tab = connectionStore.active, !tab.isLocalShell else { return nil }
         switch tab.kind {
@@ -139,7 +145,7 @@ struct TermsteadApp: App {
         // Replace the stock Find submenu, which drives SwiftTerm's own find bar.
         // Next goes up, into older output, as in iTerm2.
         CommandGroup(replacing: .textEditing) {
-            if connectionStore.active?.kind == .sftp {
+            if findsFilesWithCommandF {
                 Button("Find Files…", action: openRemoteFileSearch)
                     .keyboardShortcut("f", modifiers: .command)
                     .disabled(remoteFileSearchBrowser == nil || formIsOpen)

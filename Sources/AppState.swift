@@ -139,6 +139,7 @@ final class AppState {
     }
 
     var sidebarTab: SidebarTab = .sessions
+    var fileSearchSidebarFocus: UUID?
     let localFiles = FileBrowser(localFiles: LocalFiles())
 
     /// The sidebar can be put away (View ▸ Hide Sidebar, ⌘B, or the button

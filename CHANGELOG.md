@@ -10,13 +10,13 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Filter remote files and folders by name as you type, or press Return to search the current SFTP folder and its subfolders.
-- Open remote file search with Command-F in an SFTP tab or Option-Command-F from an SSH terminal.
+- Open remote file search with Command-F in an SFTP tab or after clicking the SSH file sidebar. Option-Command-F opens the sidebar search from an SSH terminal.
 - Resize columns in the detailed SFTP file list by dragging their header dividers.
 
 ### Changed
 
 - Show server monitoring in compact cells with labeled icons, fixed widths, and dividers.
-- Show local file system usage in the SSH status bar, with a count and tooltip for mounts that do not fit.
+- Show local file system usage in the SSH status bar, with an expandable count for mounts that do not fit.
 
 ### Fixed
 
