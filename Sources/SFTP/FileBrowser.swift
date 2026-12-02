@@ -79,6 +79,12 @@ final class FileBrowser {
         didSet { applyNameFilter() }
     }
     var searchFocusRequested = false
+    struct SearchReveal: Equatable {
+        let id = UUID()
+        let path: String
+    }
+
+    private(set) var searchReveal: SearchReveal?
 
     var canSearchRemoteFiles: Bool { !isLocal && path != nil }
 
@@ -284,6 +290,7 @@ final class FileBrowser {
     }
 
     func resetForNewSource() {
+        searchReveal = nil
         remoteDrag = nil
         retry?.cancel()
         follow?.cancel()
@@ -344,10 +351,10 @@ final class FileBrowser {
     }
 
     func revealSearchResult(_ file: RemoteFile) async {
-        guard !stopped else { return }
+        guard !stopped, !Task.isCancelled else { return }
         let parent = RemotePath.parent(of: file.path)
         if file.kind != .directory, path == parent, let match = visibleFiles.first(where: { $0.path == file.path }) {
-            select(match)
+            selectSearchResult(match)
             return
         }
         let folder = file.kind == .directory ? file.path : parent
@@ -355,8 +362,13 @@ final class FileBrowser {
         await load(folder, request: request)
         if file.kind != .directory, isCurrent(request), path == folder, problem == nil,
            let match = visibleFiles.first(where: { $0.path == file.path }) {
-            select(match)
+            selectSearchResult(match)
         }
+    }
+
+    private func selectSearchResult(_ file: RemoteFile) {
+        select(file)
+        searchReveal = SearchReveal(path: file.path)
     }
 
     /// `nil` means the home folder.
@@ -366,6 +378,7 @@ final class FileBrowser {
     }
 
     private func beginLoad() -> UUID {
+        searchReveal = nil
         retry?.cancel()
         retry = nil
         loadRequest = UUID()

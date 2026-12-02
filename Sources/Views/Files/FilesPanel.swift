@@ -475,33 +475,41 @@ struct FileBrowserView: View {
                 ? FileListColumns(width: viewport.size.width, requestedMetadata: browser.metadataColumns,
                                   preferredWidths: browser.columnWidths) : nil
             let visibleWidth = max(0, viewport.size.width - SlimScroller.lane)
-            ScrollView(.vertical) {
-                VStack(spacing: 0) {
-                    LazyVStack(alignment: .leading, spacing: 1, pinnedViews: .sectionHeaders) {
-                        Section {
-                            ForEach(browser.visibleFiles) { file in
-                                row(file, columns: columns)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(spacing: 0) {
+                        LazyVStack(alignment: .leading, spacing: 1, pinnedViews: .sectionHeaders) {
+                            Section {
+                                ForEach(browser.visibleFiles) { file in
+                                    row(file, columns: columns).id(file.path)
+                                }
+                            } header: {
+                                if let columns { columnHeaders(columns) }
                             }
-                        } header: {
-                            if let columns { columnHeaders(columns) }
                         }
+                        Spacer(minLength: 0)
+                            .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                browser.clearSelection()
+                                listFocused = true
+                            }
+                            .overlay {
+                                if !browser.visibleFiles.isEmpty { dropTarget() }
+                            }
                     }
-                    Spacer(minLength: 0)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            browser.clearSelection()
-                            listFocused = true
-                        }
-                        .overlay {
-                            if !browser.visibleFiles.isEmpty { dropTarget() }
-                        }
+                    .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .topLeading)
+                    .frame(width: columns.map { max($0.contentWidth, visibleWidth) }, alignment: .leading)
+                    .frame(width: columns.map { _ in visibleWidth }, alignment: .leading)
+                    .clipped()
+                    .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
                 }
-                .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .topLeading)
-                .frame(width: columns.map { max($0.contentWidth, visibleWidth) }, alignment: .leading)
-                .frame(width: columns.map { _ in visibleWidth }, alignment: .leading)
-                .clipped()
-                .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
+                .task(id: browser.searchReveal?.id) {
+                    guard let reveal = browser.searchReveal else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled, browser.searchReveal == reveal else { return }
+                    proxy.scrollTo(reveal.path, anchor: .center)
+                }
             }
         }
         .frame(maxHeight: .infinity)
