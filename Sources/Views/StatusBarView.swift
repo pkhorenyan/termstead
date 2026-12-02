@@ -335,34 +335,57 @@ private struct DiskOverflowButton: View {
         .accessibilityLabel("Additional mounted file systems")
         .accessibilityValue(details)
         .popover(isPresented: $isOpen, arrowEdge: .top) {
-            ScrollView {
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
+            mountTable
+        }
+    }
+
+    private var mountTable: some View {
+        let rows = mounts.map { mount in
+            (mount: mount, available: ByteCountFormatter.string(fromByteCount: Int64(clamping: mount.available),
+                                                                countStyle: .binary))
+        }
+        let pathWidth = min(220, columnWidth("Mount point", values: mounts.map(\.path)))
+        let usedWidth = columnWidth("Used", values: mounts.map { "\($0.percent)%" })
+        let availableWidth = columnWidth("Available", values: rows.map(\.available))
+        let spacing: CGFloat = 12
+
+        return ScrollView {
+            Grid(alignment: .leading, horizontalSpacing: spacing, verticalSpacing: 7) {
+                GridRow {
+                    Text("Mount point").frame(width: pathWidth, alignment: .leading)
+                    Text("Used").frame(width: usedWidth, alignment: .trailing)
+                    Text("Available").frame(width: availableWidth, alignment: .trailing)
+                }
+                .foregroundStyle(theme.textMuted.color)
+                ForEach(rows, id: \.mount.id) { row in
                     GridRow {
-                        Text("Mount point")
-                        Text("Used").gridColumnAlignment(.trailing)
-                        Text("Available").gridColumnAlignment(.trailing)
-                    }
-                    .foregroundStyle(theme.textMuted.color)
-                    ForEach(mounts) { mount in
-                        GridRow {
-                            Text(mount.path).lineLimit(1).truncationMode(.middle).help(mount.path)
-                            Text("\(mount.percent)%")
-                                .foregroundStyle((mount.percent >= 90 ? theme.ansiYellow : theme.text).color)
-                            Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: mount.available),
-                                                           countStyle: .binary))
-                        }
+                        Text(row.mount.path)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(width: pathWidth, alignment: .leading)
+                            .help(row.mount.path)
+                        Text("\(row.mount.percent)%")
+                            .frame(width: usedWidth, alignment: .trailing)
+                            .foregroundStyle((row.mount.percent >= 90 ? theme.ansiYellow : theme.text).color)
+                        Text(row.available).frame(width: availableWidth, alignment: .trailing)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
             }
-            .frame(width: 350)
-            .frame(maxHeight: 260)
-            .fixedSize(horizontal: false, vertical: true)
-            .font(SBFont.ui(12).monospacedDigit())
-            .foregroundStyle(theme.text.color)
-            .background(theme.elevated.color)
+            .padding(spacing)
         }
+        .frame(width: pathWidth + usedWidth + availableWidth + 4 * spacing, alignment: .leading)
+        .frame(maxHeight: 260)
+        .fixedSize(horizontal: false, vertical: true)
+        .font(SBFont.ui(12).monospacedDigit())
+        .foregroundStyle(theme.text.color)
+        .background(theme.elevated.color)
+    }
+
+    private func columnWidth(_ heading: String, values: [String]) -> CGFloat {
+        let font = SBFont.nsUI(12)
+        return ceil(([heading] + values).map {
+            ($0 as NSString).size(withAttributes: [.font: font]).width
+        }.max() ?? 0)
     }
 }
 
