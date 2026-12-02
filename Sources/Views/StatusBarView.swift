@@ -208,11 +208,12 @@ private struct ServerLoadView: View {
                    value: "\(ServerLoad.gigabytes(load.memoryUsed))/\(ServerLoad.gigabytes(load.memoryTotal)) GB",
                    valueWidth: 62, warns: load.memoryShare >= 0.9)
             if !load.fileSystems.isEmpty {
-                metricDivider
                 disks(maxWidth: diskWidth)
+                    .padding(.leading, 8)
+                    .padding(.trailing, network ? 8 : 0)
             }
             if network {
-                metricDivider
+                if load.fileSystems.isEmpty { metricDivider }
                 figure("Network receive", icon: "arrow.down", value: ServerLoad.rate(load.receiveRate),
                        valueWidth: 53)
                 metricDivider
@@ -225,22 +226,21 @@ private struct ServerLoadView: View {
 
     private func disks(maxWidth: CGFloat) -> some View {
         let valueWidth: CGFloat = 32
-        let spacing: CGFloat = 8
+        let spacing: CGFloat = 5
+        let titleGap: CGFloat = 3
         let font = SBFont.nsUI(11.5)
         let mounts = load.fileSystems.map { fileSystem in
             let title = fileSystem.path == "/" ? "Disk /" : fileSystem.path
             let width = min(ceil((title as NSString).size(withAttributes: [.font: font]).width) + 2, 70)
             return (fileSystem: fileSystem, title: title, titleWidth: width)
         }
-        // The title only changes when the mount changes. Leave space for
-        // the icon, its two gaps and the widest percentage in each cell.
-        let totalWidth = mounts.reduce(0) { $0 + $1.titleWidth + 17 + valueWidth + spacing } - spacing
-        let cells = HStack(spacing: 0) {
+        // Keep the percentage width independent of the current reading.
+        let totalWidth = mounts.reduce(0) { $0 + $1.titleWidth + titleGap + valueWidth + spacing } - spacing
+        let cells = HStack(spacing: spacing) {
             ForEach(mounts, id: \.fileSystem.id) { mount in
-                if mount.fileSystem.id != mounts.first?.fileSystem.id { metricDivider }
-                figure("Disk \(mount.fileSystem.path)", title: mount.title, icon: "internaldrive",
+                figure("Disk \(mount.fileSystem.path)", title: mount.title,
                        value: "\(mount.fileSystem.percent)%", valueWidth: valueWidth,
-                       titleWidth: mount.titleWidth, warns: mount.fileSystem.percent >= 90)
+                       titleWidth: mount.titleWidth, spacing: titleGap, warns: mount.fileSystem.percent >= 90)
                     .help(mount.fileSystem.details)
             }
         }
@@ -270,12 +270,15 @@ private struct ServerLoadView: View {
     }
 
     /// Past 90% the figure turns yellow: something worth a look.
-    private func figure(_ label: String, title: String? = nil, icon: String, value: String, valueWidth: CGFloat,
-                        titleWidth: CGFloat? = nil, warns: Bool = false) -> some View {
-        HStack(spacing: 3) {
-            Image(systemName: icon)
-                .font(.system(size: 10, weight: .medium))
-                .frame(width: 11)
+    private func figure(_ label: String, title: String? = nil, icon: String? = nil, value: String,
+                        valueWidth: CGFloat, titleWidth: CGFloat? = nil, spacing: CGFloat = 3,
+                        warns: Bool = false) -> some View {
+        HStack(spacing: spacing) {
+            if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: 10, weight: .medium))
+                    .frame(width: 11)
+            }
             if let title {
                 Text(title)
                     .lineLimit(1)
