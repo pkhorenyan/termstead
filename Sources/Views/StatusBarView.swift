@@ -202,15 +202,16 @@ private struct ServerLoadView: View {
 
     private func row(disk: Bool, network: Bool) -> some View {
         HStack(spacing: 0) {
-            figure("CPU", icon: "cpu", value: load.cpu.map(ServerLoad.percent) ?? "–",
+            figure("CPU", title: "CPU", icon: "cpu", value: load.cpu.map(ServerLoad.percent) ?? "–",
                    valueWidth: 32, warns: (load.cpu ?? 0) >= 0.9)
             metricDivider
-            figure("Memory", icon: "memorychip",
+            figure("Memory", title: "RAM", icon: "memorychip",
                    value: "\(ServerLoad.gigabytes(load.memoryUsed))/\(ServerLoad.gigabytes(load.memoryTotal)) GB",
                    valueWidth: 62, warns: load.memoryShare >= 0.9)
             if disk {
                 metricDivider
-                figure("Root disk", icon: "internaldrive", value: load.diskPercent.map { "\($0)%" } ?? "–",
+                figure("Root disk", title: "Disk", icon: "internaldrive",
+                       value: load.diskPercent.map { "\($0)%" } ?? "–",
                        valueWidth: 32, warns: (load.diskPercent ?? 0) >= 90)
             }
             if network {
@@ -234,12 +235,13 @@ private struct ServerLoadView: View {
     }
 
     /// Past 90% the figure turns yellow: something worth a look.
-    private func figure(_ label: String, icon: String, value: String, valueWidth: CGFloat,
+    private func figure(_ label: String, title: String? = nil, icon: String, value: String, valueWidth: CGFloat,
                         warns: Bool = false) -> some View {
         HStack(spacing: 3) {
             Image(systemName: icon)
                 .font(.system(size: 10, weight: .medium))
                 .frame(width: 11)
+            if let title { Text(title) }
             Text(value)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)

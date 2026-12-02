@@ -15,7 +15,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Show server monitoring in compact cells with icons, fixed widths, and dividers.
+- Show server monitoring in compact cells with labeled icons, fixed widths, and dividers.
 
 ### Fixed
 
