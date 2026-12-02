@@ -201,24 +201,36 @@ private struct ServerLoadView: View {
     }
 
     private func row(disk: Bool, network: Bool) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 0) {
             figure("CPU", icon: "cpu", value: load.cpu.map(ServerLoad.percent) ?? "–",
-                   valueWidth: 26, warns: (load.cpu ?? 0) >= 0.9)
+                   valueWidth: 32, warns: (load.cpu ?? 0) >= 0.9)
+            metricDivider
             figure("Memory", icon: "memorychip",
                    value: "\(ServerLoad.gigabytes(load.memoryUsed))/\(ServerLoad.gigabytes(load.memoryTotal)) GB",
                    valueWidth: 62, warns: load.memoryShare >= 0.9)
             if disk {
+                metricDivider
                 figure("Root disk", icon: "internaldrive", value: load.diskPercent.map { "\($0)%" } ?? "–",
-                       valueWidth: 26, warns: (load.diskPercent ?? 0) >= 90)
+                       valueWidth: 32, warns: (load.diskPercent ?? 0) >= 90)
             }
             if network {
+                metricDivider
                 figure("Network receive", icon: "arrow.down", value: ServerLoad.rate(load.receiveRate),
                        valueWidth: 53)
+                metricDivider
                 figure("Network send", icon: "arrow.up", value: ServerLoad.rate(load.sendRate),
                        valueWidth: 53)
             }
         }
         .fixedSize()
+    }
+
+    private var metricDivider: some View {
+        Rectangle()
+            .fill(theme.borderStrong.color)
+            .frame(width: 1, height: 11)
+            .padding(.horizontal, 2)
+            .accessibilityHidden(true)
     }
 
     /// Past 90% the figure turns yellow: something worth a look.
