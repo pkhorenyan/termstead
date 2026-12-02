@@ -93,35 +93,46 @@ private actor ControlledFiles: FileSource {
 
 @MainActor
 struct FileBrowserOrderingTests {
-    @Test func remoteSearchWalksSubfoldersWithoutFollowingLinksOrHiddenFolders() async throws {
-        let client = ControlledFiles()
+    @Test func remoteSearchFiltersTheCurrentListingAndClearsOnNavigation() async throws {
+        let (browser, client) = browser()
+        defer { browser.stop() }
         func entry(_ path: String, kind: RemoteFile.Kind = .file) -> RemoteFile {
             RemoteFile(name: RemotePath.name(of: path), path: path, kind: kind, size: 0,
                        modified: nil, permissions: "", owner: "", group: "")
         }
-        var matches: [RemoteFile] = []
-        let search = Task {
-            try await RemoteFileSearch.run(query: "REPORT", from: "/root", using: client, showHidden: false) {
-                matches.append(contentsOf: $0)
-            }
-        }
-        defer { search.cancel() }
+        let load = Task { await browser.load("/root") }
         try await wait { await client.hasListing("/root") }
-        let first = entry("/root/report.log")
-        let nested = entry("/root/archive/Report.txt")
-        await client.finishListing("/root", files: [
-            first, entry("/root/.hidden", kind: .directory), entry("/root/link", kind: .symlink),
-            entry("/root/locked", kind: .directory), entry("/root/archive", kind: .directory)
-        ])
+        let folder = entry("/root/archive", kind: .directory)
+        let report = entry("/root/report.log")
+        let hidden = entry("/root/.report")
+        await client.finishListing("/root", files: [report, hidden, folder])
+        await load.value
+
+        #expect(browser.visibleFiles == [folder, report])
+        browser.select(folder)
+        browser.select(report, modifiers: .command)
+        browser.nameFilter = "  REPORT "
+        #expect(browser.visibleFiles == [report])
+        #expect(browser.selectedPaths == [report.path])
+        #expect(browser.selectedFiles == [report])
+        browser.showHidden = true
+        #expect(Set(browser.visibleFiles) == [report, hidden])
+        browser.nameFilter = "archive"
+        #expect(browser.visibleFiles == [folder])
+        #expect(browser.selectedFiles.isEmpty)
+        browser.nameFilter = "report.txt"
+        #expect(browser.visibleFiles.isEmpty)
+        #expect(await !client.hasListing("/root"))
+        #expect(await !client.hasListing("/root/archive"))
+
+        let open = Task { await browser.load(folder.path) }
         try await wait { await client.hasListing("/root/archive") }
-        #expect(matches == [first])
-        await client.finishListing("/root/archive", files: [nested])
-        try await wait { await client.hasListing("/root/locked") }
-        await client.finishListing("/root/locked", error: .failed("Permission denied"))
-        let summary = try await search.value
-        #expect(matches == [first, nested])
-        #expect(summary.skippedFolders == 1)
-        #expect(!summary.reachedLimit)
+        let nested = entry("/root/archive/Report.txt")
+        let other = entry("/root/archive/image.png")
+        await client.finishListing(folder.path, files: [nested, other])
+        await open.value
+        #expect(browser.nameFilter.isEmpty)
+        #expect(browser.visibleFiles == [other, nested])
     }
 
     private func wait(_ condition: () async -> Bool) async throws {

@@ -57,7 +57,9 @@ final class FileBrowser {
         var localURL: URL?
     }
 
-    private(set) var path: String?
+    private(set) var path: String? {
+        didSet { if path != oldValue && !nameFilter.isEmpty { nameFilter = "" } }
+    }
     private(set) var files: [RemoteFile] = [] {
         didSet { updateVisibleFiles() }
     }
@@ -72,6 +74,9 @@ final class FileBrowser {
     }
     var sortAscending = true {
         didSet { updateVisibleFiles() }
+    }
+    var nameFilter = "" {
+        didSet { applyNameFilter() }
     }
     var listStyle: ListStyle?
     var metadataColumns = Set(SortField.metadata)
@@ -119,6 +124,10 @@ final class FileBrowser {
     /// `localizedStandardCompare` on every read cost two full sorts per
     /// render — each click, each progress tick.
     private(set) var visibleFiles: [RemoteFile] = []
+    @ObservationIgnored private var sortedFiles: [RemoteFile] = []
+
+    private var searchTerm: String { nameFilter.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var isFilteringByName: Bool { !searchTerm.isEmpty }
 
     var hasHiddenContents: Bool {
         let local = isLocal
@@ -128,8 +137,23 @@ final class FileBrowser {
     }
 
     private func updateVisibleFiles() {
-        visibleFiles = Self.sortedForDisplay(files, showHidden: showHidden,
-                                            by: sortField, ascending: sortAscending)
+        sortedFiles = Self.sortedForDisplay(files, showHidden: showHidden,
+                                           by: sortField, ascending: sortAscending)
+        applyNameFilter()
+    }
+
+    private func applyNameFilter() {
+        let term = searchTerm
+        guard !term.isEmpty else {
+            visibleFiles = sortedFiles
+            return
+        }
+        visibleFiles = sortedFiles.filter { $0.name.localizedStandardContains(term) }
+        guard selection != nil || !selectedPaths.isEmpty else { return }
+        let visiblePaths = Set(visibleFiles.map(\.path))
+        selectedPaths.formIntersection(visiblePaths)
+        if let selection, !visiblePaths.contains(selection) { self.selection = selectedPaths.first }
+        if let selectionAnchor, !visiblePaths.contains(selectionAnchor) { self.selectionAnchor = nil }
     }
 
     static func sortedForDisplay(_ files: [RemoteFile], showHidden: Bool,
@@ -315,17 +339,6 @@ final class FileBrowser {
         Task { await load(trimmed) }
     }
 
-    func revealSearchResult(_ file: RemoteFile) async {
-        guard !stopped else { return }
-        let folder = file.kind == .directory ? file.path : RemotePath.parent(of: file.path)
-        let request = beginLoad()
-        await load(folder, request: request)
-        if file.kind != .directory, isCurrent(request), path == folder, problem == nil,
-           let match = visibleFiles.first(where: { $0.path == file.path }) {
-            select(match)
-        }
-    }
-
     /// `nil` means the home folder.
     func load(_ target: String?) async {
         guard !stopped, !Task.isCancelled else { return }
@@ -422,7 +435,7 @@ final class FileBrowser {
             guard created, revision == sourceRevision, isCurrent(currentListing), self.path == path, !isLoading else { return }
             let refresh = beginLoad()
             await load(path, request: refresh)
-            if isCurrent(refresh), let folder = files.first(where: { $0.path == newPath }) {
+            if isCurrent(refresh), let folder = visibleFiles.first(where: { $0.path == newPath }) {
                 select(folder)
             }
         }

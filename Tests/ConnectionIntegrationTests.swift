@@ -389,12 +389,13 @@ final class ConnectionIntegrationTests {
         browser.upload([URL(fileURLWithPath: sourceFile.path)])
         try await awaitCondition(timeout: 10) { browser.visibleFiles.contains { $0.name == "report.txt" } }
         let file = try #require(browser.visibleFiles.first { $0.name == "report.txt" })
-        var matches: [RemoteFile] = []
-        let search = try await RemoteFileSearch.run(query: "REPORT.TXT", from: remote, using: client, showHidden: false) {
-            matches.append(contentsOf: $0)
-        }
-        #expect(matches.map(\.path) == [file.path])
-        #expect(search.skippedFolders == 0)
+        browser.nameFilter = "REPORT.TXT"
+        #expect(browser.visibleFiles == [file])
+        await browser.load(remote)
+        browser.nameFilter = "REPORT.TXT"
+        #expect(browser.visibleFiles.isEmpty)
+        await browser.load(nested)
+        #expect(browser.nameFilter.isEmpty)
         try "keep me".write(to: source, atomically: true, encoding: .utf8)
         browser.download([file], into: local)
         try await awaitCondition(timeout: 10) { browser.transfers.conflict != nil }

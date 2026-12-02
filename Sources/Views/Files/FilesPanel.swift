@@ -103,6 +103,7 @@ struct FileBrowserView: View {
     @State private var transferConflict: FileTransferQueue.Conflict?
     @State private var showingSearch = false
     @FocusState private var listFocused: Bool
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         VStack(spacing: 8) {
@@ -111,20 +112,18 @@ struct FileBrowserView: View {
                 pathField
                 if !browser.isLocal {
                     tool("magnifyingglass", help: "Search Remote Files", isOn: showingSearch) {
-                        showingSearch.toggle()
                         onFocus()
+                        if showingSearch { closeSearch() }
+                        else { showingSearch = true }
                     }
-                    .disabled(browser.path == nil || browser.transferClient == nil)
+                    .disabled(browser.path == nil)
                 }
                 viewMenu
             }
-            if showingSearch, let root = browser.path {
-                RemoteFileSearchView(browser: browser, root: root) { showingSearch = false }
-                    .id(root)
-                    .frame(maxHeight: .infinity, alignment: .top)
-            } else {
-                list
+            if showingSearch {
+                searchField
             }
+            list
             // Its own view, so a progress tick re-renders the strip and not
             // the file list above it.
             FileActivityStrip(browser: browser, theme: theme) { transferConflict = browser.transfers.conflict }
@@ -134,10 +133,16 @@ struct FileBrowserView: View {
             browser.start()
             pathText = browser.path ?? ""
         }
-        .onDisappear { browser.isShown = false }
-        .onChange(of: browser.path) { pathText = browser.path ?? "" }
+        .onDisappear {
+            browser.isShown = false
+            closeSearch()
+        }
+        .onChange(of: browser.path) {
+            pathText = browser.path ?? ""
+            closeSearch()
+        }
         .onChange(of: browser.sourceRevision) {
-            showingSearch = false
+            closeSearch()
             renaming = nil
             creatingFolder = false
             pendingDeletion = nil
@@ -217,7 +222,7 @@ struct FileBrowserView: View {
                 .disabled(browser.path == nil)
             if let transfer {
                 tool(transfer.symbol, help: transfer.title) { transfer.run(browser.selectedFiles) }
-                    .disabled(showingSearch || !transfer.available || browser.selectedFiles.isEmpty)
+                    .disabled(!transfer.available || browser.selectedFiles.isEmpty)
             }
             tool(browser.showHidden ? "eye" : "eye.slash",
                  help: browser.showHidden ? "Hide hidden files" : "Show hidden files") {
@@ -251,6 +256,29 @@ struct FileBrowserView: View {
             .frame(height: 28)
             .background(FieldBackground(theme: theme, cornerRadius: panelCornerRadius))
             .padding(.horizontal, -listOutlineOutset)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            TextField("Filter this folder by name", text: $browser.nameFilter)
+                .textFieldStyle(.roundedBorder)
+                .focused($searchFocused)
+                .task {
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    searchFocused = true
+                }
+                .onExitCommand { closeSearch() }
+            tool("xmark", help: "Close Search") { closeSearch() }
+        }
+        .controlSize(.small)
+    }
+
+    private func closeSearch() {
+        guard showingSearch else { return }
+        showingSearch = false
+        searchFocused = false
+        if !browser.nameFilter.isEmpty { browser.nameFilter = "" }
     }
 
     // MARK: - List
@@ -450,6 +478,10 @@ struct FileBrowserView: View {
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.sidebar.color)
+        } else if browser.visibleFiles.isEmpty && browser.isFilteringByName {
+            Text("No matching files or folders")
+                .font(SBFont.ui(12))
+                .foregroundStyle(theme.textFaint.color)
         } else if browser.visibleFiles.isEmpty && browser.path != nil {
             VStack(spacing: 8) {
                 Text(browser.hasHiddenContents ? "This folder contains hidden files" : "Empty folder")
