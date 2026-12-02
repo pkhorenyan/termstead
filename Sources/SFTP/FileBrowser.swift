@@ -126,7 +126,7 @@ final class FileBrowser {
     private(set) var visibleFiles: [RemoteFile] = []
     @ObservationIgnored private var sortedFiles: [RemoteFile] = []
 
-    private var searchTerm: String { nameFilter.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var searchTerm: String { nameFilter.trimmingCharacters(in: .whitespacesAndNewlines) }
     var isFilteringByName: Bool { !searchTerm.isEmpty }
 
     var hasHiddenContents: Bool {
@@ -337,6 +337,22 @@ final class FileBrowser {
         let trimmed = path.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
         Task { await load(trimmed) }
+    }
+
+    func revealSearchResult(_ file: RemoteFile) async {
+        guard !stopped else { return }
+        let parent = RemotePath.parent(of: file.path)
+        if file.kind != .directory, path == parent, let match = visibleFiles.first(where: { $0.path == file.path }) {
+            select(match)
+            return
+        }
+        let folder = file.kind == .directory ? file.path : parent
+        let request = beginLoad()
+        await load(folder, request: request)
+        if file.kind != .directory, isCurrent(request), path == folder, problem == nil,
+           let match = visibleFiles.first(where: { $0.path == file.path }) {
+            select(match)
+        }
     }
 
     /// `nil` means the home folder.

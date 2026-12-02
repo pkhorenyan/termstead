@@ -394,6 +394,13 @@ final class ConnectionIntegrationTests {
         await browser.load(remote)
         browser.nameFilter = "REPORT.TXT"
         #expect(browser.visibleFiles.isEmpty)
+        var matches: [RemoteFile] = []
+        let search = try await RemoteFileSearch.run(query: browser.searchTerm, from: remote, using: client,
+                                                     showHidden: browser.showHidden) {
+            matches.append(contentsOf: $0)
+        }
+        #expect(matches.map(\.path) == [file.path])
+        #expect(search.skippedFolders == 0)
         await browser.load(nested)
         #expect(browser.nameFilter.isEmpty)
         try "keep me".write(to: source, atomically: true, encoding: .utf8)

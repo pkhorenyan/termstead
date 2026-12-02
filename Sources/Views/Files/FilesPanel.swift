@@ -102,6 +102,7 @@ struct FileBrowserView: View {
     @State private var targetedFolder: String?
     @State private var transferConflict: FileTransferQueue.Conflict?
     @State private var showingSearch = false
+    @State private var recursiveSearch: RemoteFileSearchView.Request?
     @FocusState private var listFocused: Bool
     @FocusState private var searchFocused: Bool
 
@@ -123,7 +124,13 @@ struct FileBrowserView: View {
             if showingSearch {
                 searchField
             }
-            list
+            if let recursiveSearch {
+                RemoteFileSearchView(browser: browser, request: recursiveSearch,
+                                     onBack: { self.recursiveSearch = nil }, onReveal: revealSearchResult)
+                    .id(recursiveSearch.id)
+            } else {
+                list
+            }
             // Its own view, so a progress tick re-renders the strip and not
             // the file list above it.
             FileActivityStrip(browser: browser, theme: theme) { transferConflict = browser.transfers.conflict }
@@ -147,6 +154,8 @@ struct FileBrowserView: View {
             creatingFolder = false
             pendingDeletion = nil
         }
+        .onChange(of: browser.nameFilter) { recursiveSearch = nil }
+        .onChange(of: browser.showHidden) { recursiveSearch = nil }
         .onChange(of: browser.transfers.conflict?.id, initial: true) {
             transferConflict = browser.transfers.conflict
         }
@@ -222,7 +231,7 @@ struct FileBrowserView: View {
                 .disabled(browser.path == nil)
             if let transfer {
                 tool(transfer.symbol, help: transfer.title) { transfer.run(browser.selectedFiles) }
-                    .disabled(!transfer.available || browser.selectedFiles.isEmpty)
+                    .disabled(recursiveSearch != nil || !transfer.available || browser.selectedFiles.isEmpty)
             }
             tool(browser.showHidden ? "eye" : "eye.slash",
                  help: browser.showHidden ? "Hide hidden files" : "Show hidden files") {
@@ -259,6 +268,20 @@ struct FileBrowserView: View {
     }
 
     private var searchField: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                searchInput.frame(minWidth: 180)
+                searchSubfoldersButton
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                searchInput
+                searchSubfoldersButton
+            }
+        }
+        .controlSize(.small)
+    }
+
+    private var searchInput: some View {
         HStack(spacing: 6) {
             TextField("Filter this folder by name", text: $browser.nameFilter)
                 .textFieldStyle(.roundedBorder)
@@ -268,14 +291,32 @@ struct FileBrowserView: View {
                     guard !Task.isCancelled else { return }
                     searchFocused = true
                 }
+                .onSubmit(searchSubfolders)
                 .onExitCommand { closeSearch() }
             tool("xmark", help: "Close Search") { closeSearch() }
         }
-        .controlSize(.small)
+    }
+
+    private var searchSubfoldersButton: some View {
+        Button("Search Subfolders ↵", action: searchSubfolders)
+            .fixedSize()
+            .help("Search this folder and its subfolders (Return)")
+            .disabled(!browser.isFilteringByName || browser.transferClient == nil)
+    }
+
+    private func searchSubfolders() {
+        guard let root = browser.path, browser.isFilteringByName, browser.transferClient != nil else { return }
+        recursiveSearch = .init(root: root, query: browser.searchTerm, showHidden: browser.showHidden)
+    }
+
+    private func revealSearchResult(_ file: RemoteFile) {
+        closeSearch()
+        Task { await browser.revealSearchResult(file) }
     }
 
     private func closeSearch() {
         guard showingSearch else { return }
+        recursiveSearch = nil
         showingSearch = false
         searchFocused = false
         if !browser.nameFilter.isEmpty { browser.nameFilter = "" }

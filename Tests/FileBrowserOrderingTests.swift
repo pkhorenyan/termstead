@@ -135,6 +135,37 @@ struct FileBrowserOrderingTests {
         #expect(browser.visibleFiles == [other, nested])
     }
 
+    @Test func remoteSearchWalksSubfoldersWithoutFollowingLinksOrHiddenFolders() async throws {
+        let client = ControlledFiles()
+        func entry(_ path: String, kind: RemoteFile.Kind = .file) -> RemoteFile {
+            RemoteFile(name: RemotePath.name(of: path), path: path, kind: kind, size: 0,
+                       modified: nil, permissions: "", owner: "", group: "")
+        }
+        var matches: [RemoteFile] = []
+        let search = Task {
+            try await RemoteFileSearch.run(query: "REPORT", from: "/root", using: client, showHidden: false) {
+                matches.append(contentsOf: $0)
+            }
+        }
+        defer { search.cancel() }
+        try await wait { await client.hasListing("/root") }
+        let first = entry("/root/report.log")
+        let nested = entry("/root/archive/Report.txt")
+        await client.finishListing("/root", files: [
+            first, entry("/root/.hidden", kind: .directory), entry("/root/link", kind: .symlink),
+            entry("/root/locked", kind: .directory), entry("/root/archive", kind: .directory)
+        ])
+        try await wait { await client.hasListing("/root/archive") }
+        #expect(matches == [first])
+        await client.finishListing("/root/archive", files: [nested])
+        try await wait { await client.hasListing("/root/locked") }
+        await client.finishListing("/root/locked", error: .failed("Permission denied"))
+        let summary = try await search.value
+        #expect(matches == [first, nested])
+        #expect(summary.skippedFolders == 1)
+        #expect(!summary.reachedLimit)
+    }
+
     private func wait(_ condition: () async -> Bool) async throws {
         let deadline = Date().addingTimeInterval(3)
         while !(await condition()) {
