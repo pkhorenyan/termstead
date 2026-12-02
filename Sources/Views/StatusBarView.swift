@@ -209,12 +209,14 @@ private struct ServerLoadView: View {
                    valueWidth: 62, warns: load.memoryShare >= 0.9)
                 .help(load.details)
             if !load.fileSystems.isEmpty {
+                metricDivider
+                metricIcon("internaldrive")
+                    .padding(.trailing, 3)
+                    .accessibilityHidden(true)
                 disks(maxWidth: diskWidth)
-                    .padding(.leading, 8)
-                    .padding(.trailing, network ? 8 : 0)
             }
             if network {
-                if load.fileSystems.isEmpty { metricDivider }
+                metricDivider
                 figure("Network receive", icon: "arrow.down", value: ServerLoad.rate(load.receiveRate),
                        valueWidth: 53)
                     .help(load.details)
@@ -284,15 +286,19 @@ private struct ServerLoadView: View {
             .accessibilityHidden(true)
     }
 
+    private func metricIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 10, weight: .medium))
+            .frame(width: 11)
+    }
+
     /// Past 90% the figure turns yellow: something worth a look.
     private func figure(_ label: String, title: String? = nil, icon: String? = nil, value: String,
                         valueWidth: CGFloat, titleWidth: CGFloat? = nil, spacing: CGFloat = 3,
                         warns: Bool = false) -> some View {
         HStack(spacing: spacing) {
             if let icon {
-                Image(systemName: icon)
-                    .font(.system(size: 10, weight: .medium))
-                    .frame(width: 11)
+                metricIcon(icon)
             }
             if let title {
                 Text(title)
