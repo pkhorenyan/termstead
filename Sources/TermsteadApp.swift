@@ -75,6 +75,21 @@ struct TermsteadApp: App {
     /// Find searches a terminal's text; a remote desktop has none to search.
     private var activeIsTerminal: Bool { connectionStore.active?.kind.hasTerminal == true }
 
+    private var remoteFileSearchBrowser: FileBrowser? {
+        guard let tab = connectionStore.active, !tab.isLocalShell else { return nil }
+        switch tab.kind {
+        case .ssh, .sftp: return tab.isLoggedIn ? tab.fileBrowser : nil
+        case .vnc: return tab.fileAccess?.isLoggedIn == true ? tab.fileBrowser : nil
+        default: return nil
+        }
+    }
+
+    private func openRemoteFileSearch() {
+        guard let browser = remoteFileSearchBrowser else { return }
+        browser.searchFocusRequested = true
+        if connectionStore.active?.kind != .sftp { appState.showLocalFiles() }
+    }
+
     /// The tab in front's remote desktop, while it is on screen.
     private var activeDesktop: RDPDesktop? {
         connectionStore.active?.desktop.flatMap { $0.phase == .showing ? $0 : nil }
@@ -121,12 +136,21 @@ struct TermsteadApp: App {
             }
             .disabled(formIsOpen || appState.isImporting)
         }
-        // Replaces the stock Find submenu, which would drive SwiftTerm's own,
-        // unthemed find bar. Next goes up, into older output, as in iTerm2.
+        // Replace the stock Find submenu, which drives SwiftTerm's own find bar.
+        // Next goes up, into older output, as in iTerm2.
         CommandGroup(replacing: .textEditing) {
-            Button("Find…") { appState.openFind() }
-                .keyboardShortcut("f", modifiers: .command)
-                .disabled(!activeIsTerminal || formIsOpen)
+            if connectionStore.active?.kind == .sftp {
+                Button("Find Files…", action: openRemoteFileSearch)
+                    .keyboardShortcut("f", modifiers: .command)
+                    .disabled(remoteFileSearchBrowser == nil || formIsOpen)
+            } else {
+                Button("Find…") { appState.openFind() }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .disabled(!activeIsTerminal || formIsOpen)
+                Button("Find Files…", action: openRemoteFileSearch)
+                    .keyboardShortcut("f", modifiers: [.command, .option])
+                    .disabled(remoteFileSearchBrowser == nil || formIsOpen)
+            }
             Button("Find Next") { appState.find(in: connectionStore.active?.terminalView, upward: true) }
                 .keyboardShortcut("g", modifiers: .command)
                 .disabled(!activeIsTerminal || appState.findQuery.isEmpty || formIsOpen)

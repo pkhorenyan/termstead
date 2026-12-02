@@ -78,6 +78,10 @@ final class FileBrowser {
     var nameFilter = "" {
         didSet { applyNameFilter() }
     }
+    var searchFocusRequested = false
+
+    var canSearchRemoteFiles: Bool { !isLocal && path != nil }
+
     var listStyle: ListStyle?
     var metadataColumns = Set(SortField.metadata)
     var columnWidths: [SortField: CGFloat] = [:]

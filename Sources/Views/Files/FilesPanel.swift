@@ -89,6 +89,7 @@ struct FileBrowserView: View {
     var transfer: Transfer? = nil
     var onFocus: () -> Void = {}
     var defaultListStyle: FileBrowser.ListStyle = .compact
+    var searchShortcut = "⌥⌘F"
 
     private let listOutlineOutset: CGFloat = 3
     private let panelCornerRadius: CGFloat = 8
@@ -106,18 +107,22 @@ struct FileBrowserView: View {
     @FocusState private var listFocused: Bool
     @FocusState private var searchFocused: Bool
 
-    var body: some View {
+    private var browserContent: some View {
         VStack(spacing: 8) {
             toolbar
             HStack(spacing: 8) {
                 pathField
                 if !browser.isLocal {
-                    tool("magnifyingglass", help: "Search Remote Files", isOn: showingSearch) {
-                        onFocus()
-                        if showingSearch { closeSearch() }
-                        else { showingSearch = true }
+                    tool("magnifyingglass", help: "Search Remote Files", isOn: showingSearch,
+                         tooltip: "Search Remote Files (\(searchShortcut))") {
+                        if showingSearch {
+                            onFocus()
+                            closeSearch()
+                        } else {
+                            openSearch()
+                        }
                     }
-                    .disabled(browser.path == nil)
+                    .disabled(!browser.canSearchRemoteFiles)
                 }
                 viewMenu
             }
@@ -135,6 +140,11 @@ struct FileBrowserView: View {
             // the file list above it.
             FileActivityStrip(browser: browser, theme: theme) { transferConflict = browser.transfers.conflict }
         }
+        .onChange(of: browser.searchFocusRequested, initial: true) { applySearchFocusRequest() }
+    }
+
+    var body: some View {
+        browserContent
         .onAppear {
             browser.isShown = true
             browser.start()
@@ -147,6 +157,7 @@ struct FileBrowserView: View {
         .onChange(of: browser.path) {
             pathText = browser.path ?? ""
             closeSearch()
+            applySearchFocusRequest()
         }
         .onChange(of: browser.sourceRevision) {
             closeSearch()
@@ -240,7 +251,7 @@ struct FileBrowserView: View {
         }
     }
 
-    private func tool(_ symbol: String, help: String, isOn: Bool = false,
+    private func tool(_ symbol: String, help: String, isOn: Bool = false, tooltip: String? = nil,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
@@ -248,7 +259,7 @@ struct FileBrowserView: View {
                 .foregroundStyle((isOn ? theme.accent : theme.textSecondary).color)
         }
         .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 24, height: 26)))
-        .help(help)
+        .help(tooltip ?? help)
         .accessibilityLabel(help)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
@@ -312,6 +323,22 @@ struct FileBrowserView: View {
     private func revealSearchResult(_ file: RemoteFile) {
         closeSearch()
         Task { await browser.revealSearchResult(file) }
+    }
+
+    private func openSearch() {
+        guard browser.canSearchRemoteFiles else { return }
+        onFocus()
+        if showingSearch {
+            searchFocused = true
+        } else {
+            showingSearch = true
+        }
+    }
+
+    private func applySearchFocusRequest() {
+        guard browser.searchFocusRequested, browser.canSearchRemoteFiles else { return }
+        browser.searchFocusRequested = false
+        openSearch()
     }
 
     private func closeSearch() {

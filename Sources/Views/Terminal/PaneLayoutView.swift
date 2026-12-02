@@ -280,7 +280,7 @@ struct PaneView: View {
             connectionStore.focus(pane: pane)
             appState.showLocalFiles()
             remote.download(files, into: local)
-        }, onFocus: { connectionStore.focus(pane: pane) }, defaultListStyle: .detailed)
+        }, onFocus: { connectionStore.focus(pane: pane) }, defaultListStyle: .detailed, searchShortcut: "⌘F")
             .id(connection.id)
             .padding(12)
             .background(theme.sidebar.color)

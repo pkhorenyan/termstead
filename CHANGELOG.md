@@ -10,6 +10,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Filter remote files and folders by name as you type, or press Return to search the current SFTP folder and its subfolders.
+- Open remote file search with Command-F in an SFTP tab or Option-Command-F from an SSH terminal.
 - Resize columns in the detailed SFTP file list by dragging their header dividers.
 
 ## [0.13.0] - 2026-11-30
