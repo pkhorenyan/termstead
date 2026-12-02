@@ -755,7 +755,7 @@ final class TestLabTests {
             try await self.wait { connection.serverLoad != nil }
             let load = try #require(connection.serverLoad)
             #expect(load.memoryTotal > 0 && load.memoryUsed <= load.memoryTotal)
-            #expect(load.diskPercent != nil)
+            #expect(load.fileSystems.contains { $0.path == "/" })
             #expect(load.loadAverage.count == 3)
             #expect(load.uptime > 0)
             // The share and the rates need the second block, one interval on.

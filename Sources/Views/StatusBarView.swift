@@ -67,6 +67,7 @@ struct StatusBarView: View {
 
                 if themeStore.showServerLoad, let load = tab.serverLoad {
                     ServerLoadView(load: load, theme: theme)
+                        .id(tab.id)
                         // Offered room before the address, which truncates.
                         .layoutPriority(1)
                 }
@@ -182,25 +183,23 @@ struct VNCTransferStatusItem: View {
     }
 }
 
-/// The server in front: CPU, memory, the root file system and traffic, with
-/// the load average and uptime in the tooltip. What does not fit goes,
-/// network first.
+/// The server in front: CPU, memory, mounted file systems and traffic.
 private struct ServerLoadView: View {
     var load: ServerLoad
     var theme: Theme
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            row(disk: true, network: true)
-            row(disk: true, network: false)
-            row(disk: false, network: false)
+            row(diskWidth: 250, network: true)
+            row(diskWidth: 250, network: false)
+            row(diskWidth: 110, network: false)
         }
         .font(SBFont.ui(11.5).monospacedDigit())
         .help(load.details)
         .accessibilityElement(children: .contain)
     }
 
-    private func row(disk: Bool, network: Bool) -> some View {
+    private func row(diskWidth: CGFloat, network: Bool) -> some View {
         HStack(spacing: 0) {
             figure("CPU", title: "CPU", icon: "cpu", value: load.cpu.map(ServerLoad.percent) ?? "–",
                    valueWidth: 32, warns: (load.cpu ?? 0) >= 0.9)
@@ -208,11 +207,9 @@ private struct ServerLoadView: View {
             figure("Memory", title: "RAM", icon: "memorychip",
                    value: "\(ServerLoad.gigabytes(load.memoryUsed))/\(ServerLoad.gigabytes(load.memoryTotal)) GB",
                    valueWidth: 62, warns: load.memoryShare >= 0.9)
-            if disk {
+            if !load.fileSystems.isEmpty {
                 metricDivider
-                figure("Root disk", title: "Disk", icon: "internaldrive",
-                       value: load.diskPercent.map { "\($0)%" } ?? "–",
-                       valueWidth: 32, warns: (load.diskPercent ?? 0) >= 90)
+                disks(maxWidth: diskWidth)
             }
             if network {
                 metricDivider
@@ -226,6 +223,43 @@ private struct ServerLoadView: View {
         .fixedSize()
     }
 
+    private func disks(maxWidth: CGFloat) -> some View {
+        let valueWidth: CGFloat = 32
+        let spacing: CGFloat = 8
+        let font = SBFont.nsUI(11.5)
+        let mounts = load.fileSystems.map { fileSystem in
+            let title = fileSystem.path == "/" ? "Disk /" : fileSystem.path
+            let width = min(ceil((title as NSString).size(withAttributes: [.font: font]).width) + 2, 70)
+            return (fileSystem: fileSystem, title: title, titleWidth: width)
+        }
+        // The title only changes when the mount changes. Leave space for
+        // the icon, its two gaps and the widest percentage in each cell.
+        let totalWidth = mounts.reduce(0) { $0 + $1.titleWidth + 17 + valueWidth + spacing } - spacing
+        let cells = HStack(spacing: 0) {
+            ForEach(mounts, id: \.fileSystem.id) { mount in
+                if mount.fileSystem.id != mounts.first?.fileSystem.id { metricDivider }
+                figure("Disk \(mount.fileSystem.path)", title: mount.title, icon: "internaldrive",
+                       value: "\(mount.fileSystem.percent)%", valueWidth: valueWidth,
+                       titleWidth: mount.titleWidth, warns: mount.fileSystem.percent >= 90)
+                    .help(mount.fileSystem.details)
+            }
+        }
+        .fixedSize()
+
+        return ViewThatFits(in: .horizontal) {
+            cells
+            ScrollView(.horizontal) {
+                cells
+                    .frame(height: 15)
+                    .background(TabStripScrolling())
+            }
+            .scrollIndicators(.never)
+            .frame(width: maxWidth, height: 15)
+        }
+        .frame(width: min(totalWidth, maxWidth), height: 15)
+        .accessibilityLabel("Mounted file systems")
+    }
+
     private var metricDivider: some View {
         Rectangle()
             .fill(theme.borderStrong.color)
@@ -237,12 +271,17 @@ private struct ServerLoadView: View {
 
     /// Past 90% the figure turns yellow: something worth a look.
     private func figure(_ label: String, title: String? = nil, icon: String, value: String, valueWidth: CGFloat,
-                        warns: Bool = false) -> some View {
+                        titleWidth: CGFloat? = nil, warns: Bool = false) -> some View {
         HStack(spacing: 3) {
             Image(systemName: icon)
                 .font(.system(size: 10, weight: .medium))
                 .frame(width: 11)
-            if let title { Text(title) }
+            if let title {
+                Text(title)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(width: titleWidth, alignment: .leading)
+            }
             Text(value)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)

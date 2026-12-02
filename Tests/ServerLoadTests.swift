@@ -22,8 +22,10 @@ struct ServerLoadTests {
          face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
             lo:  555555     100    0    0    0     0          0         0   555555     100    0    0    0     0       0          0
           eth0: \(received)     812    0    0    0     0          0         0 \(sent)     640    0    0    0     0       0          0
-        @df
-        /dev/root 40581564 18265400 22299780 46% /
+        @fs
+        40581564 22316164 22299780 1024 /
+        20971521 0 -1 1024 /var/storage pool
+        10485760 8388608 8388608 1024 /data
         @up
         \(uptime) 23456.78
         0.52 0.40 0.31 1/123 4567
@@ -36,13 +38,18 @@ struct ServerLoadTests {
         #expect(sample.memoryTotal == 4_026_532 * 1024)
         #expect(sample.memoryAvailable == 2_013_266 * 1024)
         #expect(sample.received == 98_765 && sample.sent == 4_321, "loopback is left out")
-        #expect(sample.diskPercent == 46)
-        #expect(sample.diskTotal == (18_265_400 + 22_299_780) * 1024)
+        let fileSystems: [MountedFileSystem] = [
+            .init(path: "/", used: 18_265_400 * 1024, available: 22_299_780 * 1024, percent: 46),
+            .init(path: "/data", used: 2_097_152 * 1024, available: 8_388_608 * 1024, percent: 20),
+            .init(path: "/var/storage pool", used: 20_971_521 * 1024, available: 0, percent: 100)
+        ]
+        #expect(sample.fileSystems == fileSystems)
         #expect(sample.loadAverage == [0.52, 0.40, 0.31])
         #expect(sample.uptime == 12_345.67)
 
         let load = sample.load(since: nil)
         #expect(load.cpu == nil, "a share needs two samples")
+        #expect(load.fileSystems == sample.fileSystems)
         #expect(load.receiveRate == nil)
         #expect(load.memoryUsed == (4_026_532 - 2_013_266) * 1024)
     }

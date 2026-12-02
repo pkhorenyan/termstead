@@ -16,6 +16,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Show server monitoring in compact cells with labeled icons, fixed widths, and dividers.
+- Show usage for each local mounted file system in the SSH status bar.
 
 ### Fixed
 

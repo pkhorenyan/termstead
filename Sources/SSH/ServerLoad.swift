@@ -1,16 +1,13 @@
 import Foundation
 
 /// The figures the status bar shows for the server in front: CPU, memory,
-/// the root file system and network traffic.
+/// mounted file systems and network traffic.
 struct ServerLoad: Equatable, Sendable {
     /// Busy share of all CPUs, 0…1. `nil` until two samples are in.
     var cpu: Double?
     var memoryUsed: UInt64
     var memoryTotal: UInt64
-    /// Of `/`, as `df` reports it, 0…100.
-    var diskPercent: Int?
-    var diskUsed: UInt64?
-    var diskTotal: UInt64?
+    var fileSystems: [MountedFileSystem]
     /// Bytes per second across every interface but loopback; `nil` until two
     /// samples are in.
     var receiveRate: Double?
@@ -69,11 +66,39 @@ extension ServerLoad {
         if loadAverage.count == 3 {
             lines.append("Load average " + loadAverage.map { String(format: "%.2f", $0) }.joined(separator: "  "))
         }
-        if let diskUsed, let diskTotal {
-            lines.append("Disk /: \(Self.gigabytes(diskUsed)) of \(Self.gigabytes(diskTotal)) GB used")
-        }
         if uptime > 0 { lines.append("Up \(Self.duration(uptime))") }
         return lines.joined(separator: "\n")
+    }
+}
+
+struct MountedFileSystem: Equatable, Sendable, Identifiable {
+    var path: String
+    var used: UInt64
+    var available: UInt64
+    var percent: Int
+
+    var id: String { path }
+
+    var details: String {
+        let usedSize = ByteCountFormatter.string(fromByteCount: Int64(clamping: used), countStyle: .binary)
+        let freeSize = ByteCountFormatter.string(fromByteCount: Int64(clamping: available), countStyle: .binary)
+        return "\(path) · \(usedSize) used · \(freeSize) available"
+    }
+
+    static func parse(_ line: String) -> Self? {
+        // stat reports counts in fundamental blocks. The last field is the
+        // exact requested path, including any spaces.
+        let fields = line.split(separator: " ", maxSplits: 4)
+        guard fields.count == 5, let total = UInt64(fields[0]), total > 0,
+              let free = UInt64(fields[1]), free <= total,
+              let available = Int64(fields[2]), let blockSize = UInt64(fields[3]),
+              blockSize > 0, total <= UInt64.max / blockSize, fields[4].hasPrefix("/") else { return nil }
+        let used = total - free
+        let availableBlocks = min(UInt64(max(available, 0)), free)
+        let usable = used + availableBlocks
+        let percent = usable > 0 ? Int((100 * Double(used) / Double(usable)).rounded(.up)) : 0
+        return Self(path: String(fields[4]), used: used * blockSize, available: availableBlocks * blockSize,
+                    percent: percent)
     }
 }
 
@@ -85,9 +110,7 @@ struct ServerLoadSample: Equatable, Sendable {
     var memoryAvailable: UInt64
     var received: UInt64
     var sent: UInt64
-    var diskPercent: Int?
-    var diskUsed: UInt64?
-    var diskTotal: UInt64?
+    var fileSystems: [MountedFileSystem]
     var uptime: TimeInterval
     var loadAverage: [Double]
 
@@ -98,7 +121,7 @@ struct ServerLoadSample: Equatable, Sendable {
         var cpu: [UInt64] = []
         var memory: [String: UInt64] = [:]
         var received: UInt64 = 0, sent: UInt64 = 0
-        var disk: (used: UInt64, available: UInt64, percent: Int)?
+        var fileSystems: [String: MountedFileSystem] = [:]
         var uptime: TimeInterval = 0
         var loadAverage: [Double] = []
 
@@ -128,14 +151,8 @@ struct ServerLoadSample: Equatable, Sendable {
                       let rx = UInt64(counters[0]), let tx = UInt64(counters[8]) else { continue }
                 received &+= rx
                 sent &+= tx
-            case "@df":
-                // Filesystem 1024-blocks Used Available Capacity Mounted-on,
-                // read from the end: a file system's name may hold spaces.
-                let count = fields.count
-                guard count >= 6, let used = UInt64(fields[count - 4]),
-                      let available = UInt64(fields[count - 3]),
-                      let percent = Int(fields[count - 2].trimmingCharacters(in: ["%"])) else { continue }
-                disk = (used * 1024, available * 1024, percent)
+            case "@fs":
+                if let fileSystem = MountedFileSystem.parse(line) { fileSystems[fileSystem.path] = fileSystem }
             case "@up":
                 if fields.count == 2, let seconds = Double(fields[0]) {
                     uptime = seconds
@@ -156,8 +173,7 @@ struct ServerLoadSample: Equatable, Sendable {
         return ServerLoadSample(cpuTotal: cpu.reduce(0, +), cpuIdle: idle,
                                 memoryTotal: total, memoryAvailable: min(available, total),
                                 received: received, sent: sent,
-                                diskPercent: disk?.percent, diskUsed: disk?.used,
-                                diskTotal: disk.map { $0.used + $0.available },
+                                fileSystems: fileSystems.values.sorted { $0.path < $1.path },
                                 uptime: uptime, loadAverage: loadAverage)
     }
 
@@ -181,7 +197,7 @@ struct ServerLoadSample: Equatable, Sendable {
             }
         }
         return ServerLoad(cpu: cpu, memoryUsed: memoryTotal - memoryAvailable, memoryTotal: memoryTotal,
-                          diskPercent: diskPercent, diskUsed: diskUsed, diskTotal: diskTotal,
+                          fileSystems: fileSystems,
                           receiveRate: receiveRate, sendRate: sendRate,
                           loadAverage: loadAverage, uptime: uptime)
     }
@@ -199,6 +215,20 @@ enum ServerLoadScript {
     static var text: String {
         """
         [ -r /proc/stat ] && [ -r /proc/meminfo ] || { echo \(unsupported); exit 0; }
+        # Always include root. Add directory mounts backed by local devices or
+        # ZFS datasets, without querying remote or automatic mounts.
+        disk_usage() {
+          set -- /
+          while read -r source target kind rest; do
+            [ "$target" = / ] && continue
+            case "$kind" in nfs|nfs4|cifs|smb3|autofs) continue ;; esac
+            case "$source:$kind" in /dev/*:*|*:zfs) ;; *) continue ;; esac
+            case "$target" in *'\\012'*) continue ;; esac
+            mount=$(printf '%b' "$target")
+            [ -d "$mount" ] && set -- "$@" "$mount"
+          done < /proc/mounts
+          LC_ALL=C stat -f -c '%b %f %a %S %n' "$@" 2>/dev/null
+        }
         while :; do
           echo @stat
           read -r l < /proc/stat; echo "$l"
@@ -208,8 +238,8 @@ enum ServerLoadScript {
           done < /proc/meminfo
           echo @net
           cat /proc/net/dev 2>/dev/null
-          echo @df
-          df -Pk / 2>/dev/null | tail -n 1
+          echo @fs
+          disk_usage
           echo @up
           cat /proc/uptime /proc/loadavg 2>/dev/null
           echo \(blockEnd)
@@ -277,7 +307,7 @@ final class ServerLoadWatch {
 
     private func receive(_ block: String) {
         guard process != nil else { return }
-        if block.contains(ServerLoadScript.unsupported) {
+        if block.hasSuffix("\n\(ServerLoadScript.unsupported)\n") || block == "\(ServerLoadScript.unsupported)\n" {
             stop()
             onUnsupported()
             return
@@ -298,8 +328,8 @@ final class ServerLoadWatch {
             lock.withLock {
                 buffer += String(decoding: data, as: UTF8.self)
                 var blocks: [String] = []
-                while let end = buffer.range(of: ServerLoadScript.blockEnd + "\n")
-                        ?? buffer.range(of: ServerLoadScript.unsupported) {
+                while let end = buffer.range(of: "(?m)^(?:\(ServerLoadScript.blockEnd)|\(ServerLoadScript.unsupported))\n",
+                                             options: .regularExpression) {
                     blocks.append(String(buffer[..<end.upperBound]))
                     buffer.removeSubrange(..<end.upperBound)
                 }
