@@ -195,27 +195,27 @@ private struct ServerLoadView: View {
             row(disk: true, network: false)
             row(disk: false, network: false)
         }
-        .font(SBFont.mono(11.5))
+        .font(SBFont.ui(11.5).monospacedDigit())
         .help(load.details)
         .accessibilityElement(children: .contain)
     }
 
     private func row(disk: Bool, network: Bool) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 5) {
             figure("CPU", icon: "cpu", value: load.cpu.map(ServerLoad.percent) ?? "–",
-                   valueWidth: 29, warns: (load.cpu ?? 0) >= 0.9)
+                   valueWidth: 26, warns: (load.cpu ?? 0) >= 0.9)
             figure("Memory", icon: "memorychip",
                    value: "\(ServerLoad.gigabytes(load.memoryUsed))/\(ServerLoad.gigabytes(load.memoryTotal)) GB",
-                   valueWidth: 98, warns: load.memoryShare >= 0.9)
+                   valueWidth: 62, warns: load.memoryShare >= 0.9)
             if disk {
                 figure("Root disk", icon: "internaldrive", value: load.diskPercent.map { "\($0)%" } ?? "–",
-                       valueWidth: 29, warns: (load.diskPercent ?? 0) >= 90)
+                       valueWidth: 26, warns: (load.diskPercent ?? 0) >= 90)
             }
             if network {
                 figure("Network receive", icon: "arrow.down", value: ServerLoad.rate(load.receiveRate),
-                       valueWidth: 79)
+                       valueWidth: 53)
                 figure("Network send", icon: "arrow.up", value: ServerLoad.rate(load.sendRate),
-                       valueWidth: 79)
+                       valueWidth: 53)
             }
         }
         .fixedSize()
@@ -224,10 +224,10 @@ private struct ServerLoadView: View {
     /// Past 90% the figure turns yellow: something worth a look.
     private func figure(_ label: String, icon: String, value: String, valueWidth: CGFloat,
                         warns: Bool = false) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 3) {
             Image(systemName: icon)
                 .font(.system(size: 10, weight: .medium))
-                .frame(width: 13)
+                .frame(width: 11)
             Text(value)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)

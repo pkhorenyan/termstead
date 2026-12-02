@@ -15,7 +15,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Show server monitoring icons and keep metric cells fixed as the readings change.
+- Show server monitoring in compact cells with icons and fixed widths.
 
 ### Fixed
 
