@@ -197,30 +197,47 @@ private struct ServerLoadView: View {
         }
         .font(SBFont.mono(11.5))
         .help(load.details)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     private func row(disk: Bool, network: Bool) -> some View {
-        HStack(spacing: 12) {
-            figure("CPU", load.cpu.map(ServerLoad.percent) ?? "–", warns: (load.cpu ?? 0) >= 0.9)
-            figure("RAM", "\(ServerLoad.gigabytes(load.memoryUsed))/\(ServerLoad.gigabytes(load.memoryTotal)) GB",
-                   warns: load.memoryShare >= 0.9)
-            if disk, let percent = load.diskPercent {
-                figure("Disk", "\(percent)%", warns: percent >= 90)
+        HStack(spacing: 10) {
+            figure("CPU", icon: "cpu", value: load.cpu.map(ServerLoad.percent) ?? "–",
+                   valueWidth: 29, warns: (load.cpu ?? 0) >= 0.9)
+            figure("Memory", icon: "memorychip",
+                   value: "\(ServerLoad.gigabytes(load.memoryUsed))/\(ServerLoad.gigabytes(load.memoryTotal)) GB",
+                   valueWidth: 98, warns: load.memoryShare >= 0.9)
+            if disk {
+                figure("Root disk", icon: "internaldrive", value: load.diskPercent.map { "\($0)%" } ?? "–",
+                       valueWidth: 29, warns: (load.diskPercent ?? 0) >= 90)
             }
             if network {
-                Text("↓ \(ServerLoad.rate(load.receiveRate))  ↑ \(ServerLoad.rate(load.sendRate))")
+                figure("Network receive", icon: "arrow.down", value: ServerLoad.rate(load.receiveRate),
+                       valueWidth: 79)
+                figure("Network send", icon: "arrow.up", value: ServerLoad.rate(load.sendRate),
+                       valueWidth: 79)
             }
         }
         .fixedSize()
     }
 
     /// Past 90% the figure turns yellow: something worth a look.
-    private func figure(_ label: String, _ value: String, warns: Bool) -> some View {
-        HStack(spacing: 5) {
-            Text(label)
-            Text(value).foregroundStyle((warns ? theme.ansiYellow : theme.textSecondary).color)
+    private func figure(_ label: String, icon: String, value: String, valueWidth: CGFloat,
+                        warns: Bool = false) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .medium))
+                .frame(width: 13)
+            Text(value)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .foregroundStyle((warns ? theme.ansiYellow : theme.textSecondary).color)
+                .frame(width: valueWidth, alignment: .leading)
         }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(value)
     }
 }
 
