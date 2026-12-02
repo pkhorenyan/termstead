@@ -12,9 +12,9 @@ struct SFTPListingTests {
         let expanded = FileListColumns(width: 940, requestedMetadata: metadata, preferredWidths: [.name: desired])
         #expect(expanded[.name] == desired)
         #expect(expanded.fields == initial.fields)
-        #expect(expanded[.group] < initial[.group])
-        let wider = FileListColumns(width: 1100, requestedMetadata: metadata, preferredWidths: [.name: desired])
-        #expect(wider[.group] == initial[.group])
+        #expect(expanded.fields.dropFirst().allSatisfy { expanded[$0] == initial[$0] })
+        #expect(abs(expanded.contentWidth - initial.contentWidth - 70) < 0.001)
+        #expect(expanded.contentWidth > 940)
     }
 
     @MainActor
@@ -25,11 +25,12 @@ struct SFTPListingTests {
         #expect(columns.fields == [.name, .size, .modified, .permissions, .owner, .group])
         #expect(columns[.permissions] >= 68)
         #expect(columns[.owner] >= 44 && columns[.group] >= 44)
-        #expect(columns.fields.reduce(0) { $0 + columns[$1] } < 440)
+        #expect(columns[.name] == 180)
+        #expect(columns.contentWidth > 440)
     }
 
     @MainActor
-    @Test func detailedColumnWidthsStayWithinThePanel() {
+    @Test func detailedColumnWidthsPreserveManualSizes() {
         let fields = Set(FileBrowser.SortField.metadata)
         let automatic = FileListColumns(width: 940, requestedMetadata: fields, preferredWidths: [:])
         let custom = FileListColumns(width: 940, requestedMetadata: fields,
@@ -41,7 +42,8 @@ struct SFTPListingTests {
         let narrow = FileListColumns(width: 240, requestedMetadata: fields,
                                      preferredWidths: [.size: 140, .name: 180, .group: 125])
         #expect(narrow.fields == [.name, .size, .modified])
-        #expect(narrow.fields.reduce(0) { $0 + narrow[$1] } < 240)
+        #expect(narrow[.name] == 180 && narrow[.size] == 140)
+        #expect(narrow.contentWidth > 240)
         #expect(narrow.resizeRange(for: .size).contains(Double(narrow[.size])))
     }
 
