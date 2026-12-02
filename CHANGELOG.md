@@ -9,6 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Search remote files and folders by name within the current SFTP folder and its subfolders.
 - Resize columns in the detailed SFTP file list by dragging their header dividers.
 
 ## [0.13.0] - 2026-11-30

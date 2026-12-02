@@ -101,6 +101,7 @@ struct FileBrowserView: View {
     @State private var dropTargeted = false
     @State private var targetedFolder: String?
     @State private var transferConflict: FileTransferQueue.Conflict?
+    @State private var showingSearch = false
     @FocusState private var listFocused: Bool
 
     var body: some View {
@@ -108,9 +109,22 @@ struct FileBrowserView: View {
             toolbar
             HStack(spacing: 8) {
                 pathField
+                if !browser.isLocal {
+                    tool("magnifyingglass", help: "Search Remote Files", isOn: showingSearch) {
+                        showingSearch.toggle()
+                        onFocus()
+                    }
+                    .disabled(browser.path == nil || browser.transferClient == nil)
+                }
                 viewMenu
             }
-            list
+            if showingSearch, let root = browser.path {
+                RemoteFileSearchView(browser: browser, root: root) { showingSearch = false }
+                    .id(root)
+                    .frame(maxHeight: .infinity, alignment: .top)
+            } else {
+                list
+            }
             // Its own view, so a progress tick re-renders the strip and not
             // the file list above it.
             FileActivityStrip(browser: browser, theme: theme) { transferConflict = browser.transfers.conflict }
@@ -123,6 +137,7 @@ struct FileBrowserView: View {
         .onDisappear { browser.isShown = false }
         .onChange(of: browser.path) { pathText = browser.path ?? "" }
         .onChange(of: browser.sourceRevision) {
+            showingSearch = false
             renaming = nil
             creatingFolder = false
             pendingDeletion = nil
@@ -202,7 +217,7 @@ struct FileBrowserView: View {
                 .disabled(browser.path == nil)
             if let transfer {
                 tool(transfer.symbol, help: transfer.title) { transfer.run(browser.selectedFiles) }
-                    .disabled(!transfer.available || browser.selectedFiles.isEmpty)
+                    .disabled(showingSearch || !transfer.available || browser.selectedFiles.isEmpty)
             }
             tool(browser.showHidden ? "eye" : "eye.slash",
                  help: browser.showHidden ? "Hide hidden files" : "Show hidden files") {

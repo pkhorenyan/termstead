@@ -315,6 +315,17 @@ final class FileBrowser {
         Task { await load(trimmed) }
     }
 
+    func revealSearchResult(_ file: RemoteFile) async {
+        guard !stopped else { return }
+        let folder = file.kind == .directory ? file.path : RemotePath.parent(of: file.path)
+        let request = beginLoad()
+        await load(folder, request: request)
+        if file.kind != .directory, isCurrent(request), path == folder, problem == nil,
+           let match = visibleFiles.first(where: { $0.path == file.path }) {
+            select(match)
+        }
+    }
+
     /// `nil` means the home folder.
     func load(_ target: String?) async {
         guard !stopped, !Task.isCancelled else { return }
