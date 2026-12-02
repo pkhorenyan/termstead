@@ -309,7 +309,7 @@ struct FileBrowserView: View {
     }
 
     private var searchSubfoldersButton: some View {
-        Button("Search Subfolders ↵", action: searchSubfolders)
+        Button("Search subfolders ↵", action: searchSubfolders)
             .fixedSize()
             .help("Search this folder and its subfolders (Return)")
             .disabled(!browser.isFilteringByName || browser.transferClient == nil)

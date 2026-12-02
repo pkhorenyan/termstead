@@ -13,6 +13,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Open remote file search with Command-F in an SFTP tab or Option-Command-F from an SSH terminal.
 - Resize columns in the detailed SFTP file list by dragging their header dividers.
 
+### Fixed
+
+- Focus the terminal search field when opening Find with Command-F.
+
 ## [0.13.0] - 2026-11-30
 
 ### Added

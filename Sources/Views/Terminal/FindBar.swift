@@ -83,8 +83,11 @@ struct FindBar: View {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(theme.borderStrong.color, lineWidth: 1)
         )
-        .onAppear { fieldFocused = true }
-        .onChange(of: appState.findFocusToken) { fieldFocused = true }
+        .task(id: appState.findFocusToken) {
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            fieldFocused = true
+        }
     }
 
     private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
