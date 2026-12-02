@@ -474,7 +474,8 @@ struct FileBrowserView: View {
             let columns = listStyle == .detailed
                 ? FileListColumns(width: viewport.size.width, requestedMetadata: browser.metadataColumns,
                                   preferredWidths: browser.columnWidths) : nil
-            ScrollView(columns == nil ? .vertical : [.vertical, .horizontal]) {
+            let visibleWidth = max(0, viewport.size.width - SlimScroller.lane)
+            ScrollView(.vertical) {
                 VStack(spacing: 0) {
                     LazyVStack(alignment: .leading, spacing: 1, pinnedViews: .sectionHeaders) {
                         Section {
@@ -497,11 +498,11 @@ struct FileBrowserView: View {
                         }
                 }
                 .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .topLeading)
-                .frame(width: columns.map { max($0.contentWidth, viewport.size.width - SlimScroller.lane) },
-                       alignment: .leading)
+                .frame(width: columns.map { max($0.contentWidth, visibleWidth) }, alignment: .leading)
+                .frame(width: columns.map { _ in visibleWidth }, alignment: .leading)
+                .clipped()
                 .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
             }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }
         .frame(maxHeight: .infinity)
         .focusable()
@@ -813,6 +814,7 @@ struct FileListColumns {
     static let spacing: CGFloat = 7
     static let inset: CGFloat = 7
     let fields: [Field]
+    private let visibleWidth: CGFloat
     private let widths: [Field: CGFloat]
     private let minimumWidths: [Field: CGFloat]
 
@@ -829,6 +831,7 @@ struct FileListColumns {
         var minimums: [Field: CGFloat] = [.name: 64, .size: min(size, 55), .modified: min(date, 58)]
         var fields: [Field] = [.name, .size, .modified]
         let contentWidth = max(0, width - 2 * Self.inset - SlimScroller.lane)
+        visibleWidth = max(0, width - SlimScroller.lane)
         // Fit columns at their readable minimums before spending space on
         // preferred widths, including the longer date format.
         var spare = contentWidth - 100 - minimums[.size, default: 0]
@@ -856,8 +859,8 @@ struct FileListColumns {
             remaining -= extra
         }
         widths[.name, default: 0] += remaining
-        // A manual width affects only its own column. The list can scroll
-        // horizontally when these widths no longer fit the viewport.
+        // A manual width affects only its own column. The panel clips any
+        // columns that extend past its edge.
         for field in fields {
             if let preferred = preferredWidths[field] {
                 widths[field] = max(minimumWidths[field, default: 0], preferred)
@@ -867,7 +870,10 @@ struct FileListColumns {
     }
 
     func resizeRange(for field: Field) -> ClosedRange<Double> {
-        Double(minimumWidths[field, default: 0])...Double.greatestFiniteMagnitude
+        let start = fields.prefix { $0 != field }.reduce(Self.inset) { $0 + self[$1] + Self.spacing }
+        // Keep the dragged divider in reach so that its column can shrink again.
+        let limit = visibleWidth - start - Self.spacing / 2 - SidebarResizeHandle.grabWidth
+        return Double(minimumWidths[field, default: 0])...Double(max(self[field], limit))
     }
 }
 
