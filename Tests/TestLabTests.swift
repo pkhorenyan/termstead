@@ -752,7 +752,7 @@ final class TestLabTests {
     @Test func serverLoadThroughTwoJumps() async throws {
         try await expectShell(on: "lab-db-2-jumps", reaching: "db") { connection in
             connection.watchesLoad = true
-            try await self.wait { connection.serverLoad != nil }
+            try await self.wait { connection.serverLoad?.fileSystems.contains { $0.path == "/" } == true }
             let load = try #require(connection.serverLoad)
             #expect(load.memoryTotal > 0 && load.memoryUsed <= load.memoryTotal)
             #expect(load.fileSystems.contains { $0.path == "/" })

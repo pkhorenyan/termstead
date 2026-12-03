@@ -20,6 +20,9 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Verify resumed SFTP downloads with a checksum and restart from zero when remote checksums are unavailable.
+- Keep the Name column's resize handle reachable when narrowing an SFTP panel.
+- Keep CPU, memory, and network metrics updating when disk polling stalls.
 - Scroll to a file when revealing it from recursive SFTP search results.
 - Keep the title and status bars aligned at the main window's minimum height.
 - Keep SFTP metadata columns visible in narrower detailed file lists.

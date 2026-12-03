@@ -47,6 +47,16 @@ struct SFTPListingTests {
         #expect(narrow.resizeRange(for: .size).contains(Double(narrow[.size])))
     }
 
+    @MainActor
+    @Test func narrowingThePanelKeepsAnExpandedNameDividerReachable() {
+        let preferred: [FileBrowser.SortField: CGFloat] = [.name: 500]
+        let narrow = FileListColumns(width: 440, requestedMetadata: [], preferredWidths: preferred)
+        let wide = FileListColumns(width: 720, requestedMetadata: [], preferredWidths: preferred)
+        #expect(narrow[.name] + FileListColumns.inset + FileListColumns.spacing / 2
+                + SidebarResizeHandle.grabWidth + SlimScroller.lane <= 440)
+        #expect(wide[.name] == 500)
+    }
+
     /// What `sftp -b` prints for `cd`, `pwd` and `ls -la`, as captured from macOS's sftp.
     private let output = """
     sftp> cd "/srv/data"

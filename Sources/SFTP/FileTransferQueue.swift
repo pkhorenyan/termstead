@@ -360,6 +360,7 @@ final class FileTransferQueue {
             let source = try await sourceVersion(for: operation, using: client)
             let journal = (target as? SFTPClient)?.stageJournal
             var offset: Int64 = 0
+            var expectedDigest: String?
             if let previous = partial {
                 // Look up the stage in the destination so a deleted stage is
                 // distinguishable from a failed listing during another disconnect.
@@ -394,7 +395,12 @@ final class FileTransferQueue {
             try Task.checkCancellation()
             // An error may arrive after all bytes were written. Start over
             // in that case: reput requires a strictly shorter destination.
-            try await transfer(current.stage.path, offset < source.size ? offset : 0, source.size)
+            if offset >= source.size { offset = 0 }
+            if offset > 0, case .download(let file, _, _) = operation {
+                expectedDigest = try await client.remoteContentDigest(file.path)
+                if expectedDigest == nil { offset = 0 }
+            }
+            try await transfer(current.stage.path, offset, source.size)
             let finished = try await target.list(current.stage.path)
             let stagedFile = finished.files.first { $0.name == operation.name }
             guard try await sourceVersion(for: operation, using: client) == source,
@@ -402,6 +408,16 @@ final class FileTransferQueue {
                 partial = nil
                 await current.stage.discard(using: target)
                 throw SFTPError.failed("The source changed or the transferred size did not match. Retry to start over.")
+            }
+            if let expectedDigest {
+                let url = URL(fileURLWithPath: RemotePath.join(current.stage.path, operation.name))
+                let digest = try await SFTPClient.contentDigest(of: url)
+                let actual = digest.map { String(format: "%02x", $0) }.joined()
+                if actual != expectedDigest {
+                    partial = nil
+                    await current.stage.discard(using: target)
+                    throw SFTPError.failed("The continued download failed its checksum. Retry to download it from the start.")
+                }
             }
             try await publish(current.stage.path)
             await current.stage.discard(using: target)

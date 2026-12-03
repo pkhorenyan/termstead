@@ -867,11 +867,13 @@ struct FileListColumns {
             remaining -= extra
         }
         widths[.name, default: 0] += remaining
-        // A manual width affects only its own column. The panel clips any
-        // columns that extend past its edge.
+        // Keep the preferred width for wider panels. In a narrow panel an
+        // oversized column shrinks just enough to keep its divider reachable.
+        let limit = Self.dividerLimit(visibleWidth: visibleWidth, start: Self.inset)
         for field in fields {
             if let preferred = preferredWidths[field] {
-                widths[field] = max(minimumWidths[field, default: 0], preferred)
+                let minimum = minimumWidths[field, default: 0]
+                widths[field] = min(max(minimum, preferred), max(minimum, limit))
             }
         }
         self.widths = widths
@@ -880,8 +882,12 @@ struct FileListColumns {
     func resizeRange(for field: Field) -> ClosedRange<Double> {
         let start = fields.prefix { $0 != field }.reduce(Self.inset) { $0 + self[$1] + Self.spacing }
         // Keep the dragged divider in reach so that its column can shrink again.
-        let limit = visibleWidth - start - Self.spacing / 2 - SidebarResizeHandle.grabWidth
+        let limit = Self.dividerLimit(visibleWidth: visibleWidth, start: start)
         return Double(minimumWidths[field, default: 0])...Double(max(self[field], limit))
+    }
+
+    private static func dividerLimit(visibleWidth: CGFloat, start: CGFloat) -> CGFloat {
+        visibleWidth - start - spacing / 2 - SidebarResizeHandle.grabWidth
     }
 }
 

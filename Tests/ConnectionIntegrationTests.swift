@@ -336,6 +336,27 @@ final class ConnectionIntegrationTests {
         #expect(connection.serverLoad == nil)
     }
 
+    @Test func aStalledDiskWatchDoesNotBlockOtherServerMetrics() async throws {
+        try await startServer()
+        let (connection, _, store, log) = try loggingIn(directSession())
+        defer { connection.close() }
+        _ = store
+        try await awaitCondition(timeout: 20) { log.logins == 1 }
+        let client = try #require(connection.sftp)
+        var readings: [ServerLoad] = []
+        let watch = ServerLoadWatch(onLoad: { readings.append($0) }, onUnsupported: {})
+        defer { watch.stop() }
+        watch.start(arguments: client.shellArguments("""
+            printf '@stat\ncpu 100 0 0 100\n@mem\nMemTotal: 1024 kB\n@up\n10 0\n@end\n'
+            sleep 1
+            printf '@stat\ncpu 150 0 0 150\n@mem\nMemTotal: 1024 kB\n@up\n11 0\n@end\n'
+            """),
+            diskArguments: client.shellArguments("exec sleep 20"))
+        try await awaitCondition(timeout: 5) { readings.count == 2 }
+        #expect(readings.last?.cpu == 0.5)
+        #expect(readings.allSatisfy { $0.fileSystems.isEmpty })
+    }
+
     /// A server without SFTP — a switch, a router — keeps the session tree in
     /// the sidebar rather than turning to an error.
     @Test func aServerWithoutSFTPLeavesTheSidebarAlone() async throws {
@@ -695,14 +716,21 @@ final class ConnectionIntegrationTests {
         }
     }
 
-    @Test(arguments: [true, false])
-    func sftpRetainsAFilePrefixAcrossReconnect(uploading: Bool) async throws {
-        try await startServer(sftpOnly: true)
+    enum InterruptedTransfer: CaseIterable {
+        case upload, download, sshDownload, changedSFTPDownload, changedSSHDownload
+    }
+
+    @Test(arguments: InterruptedTransfer.allCases)
+    func sftpRetriesAnInterruptedFile(variant: InterruptedTransfer) async throws {
+        let uploading = variant == .upload
+        let hasShell = variant == .sshDownload || variant == .changedSSHDownload
+        let sourceChanges = variant == .changedSFTPDownload || variant == .changedSSHDownload
+        try await startServer(sftpOnly: !hasShell)
         var session = directSession()
-        session.kind = .sftp
+        session.kind = hasShell ? .ssh : .sftp
         let plan = try testConfig(SSHLaunch.plan(for: session, sessions: [:]), batch: true)
         let connection = Connection(sessionID: session.id, title: session.id, address: "",
-                                    keyDescription: "", keychain: keychain, kind: .sftp)
+                                    keyDescription: "", keychain: keychain, kind: session.kind)
         connection.start(plan)
         defer { connection.close() }
         try await awaitCondition(timeout: 10) { connection.isLoggedIn }
@@ -719,6 +747,8 @@ final class ConnectionIntegrationTests {
             try handle.write(contentsOf: block)
         }
         try handle.close()
+        let modified = Date()
+        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: source.path)
         let client = try #require(connection.sftp)
         if uploading {
             let folder = try await client.list(destination.path).path
@@ -750,8 +780,24 @@ final class ConnectionIntegrationTests {
         let final = destination.appendingPathComponent(source.lastPathComponent)
         #expect(!FileManager.default.fileExists(atPath: final.path))
 
+        if sourceChanges {
+            let writer = try FileHandle(forWritingTo: source)
+            try writer.write(contentsOf: Data([255]))
+            try writer.close()
+            try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: source.path)
+        }
         browser.transfers.retry(browser.activities.filter(browser.transfers.canRetry).map(\.id))
         connection.terminalView.send(txt: "\r")
+        if variant == .changedSSHDownload {
+            try await awaitCondition(timeout: 15) {
+                browser.activities.contains {
+                    if case .failed(let reason) = $0.state { return reason.contains("checksum") }
+                    return false
+                }
+            }
+            #expect(!FileManager.default.fileExists(atPath: final.path))
+            browser.transfers.retry(browser.activities.filter(browser.transfers.canRetry).map(\.id))
+        }
         try await awaitCondition(timeout: 15) { browser.activities.contains { $0.state == .done } }
         let sourceDigest = try await SFTPClient.contentDigest(of: source)
         #expect(try await SFTPClient.contentDigest(of: final) == sourceDigest)

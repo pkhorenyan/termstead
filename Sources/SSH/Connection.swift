@@ -681,7 +681,8 @@ final class Connection: Identifiable {
                 self?.stopLoadWatch()
             })
         loadWatch = watch
-        watch.start(arguments: client.shellArguments(ServerLoadScript.text))
+        watch.start(arguments: client.shellArguments(ServerLoadScript.text),
+                    diskArguments: client.shellArguments(ServerLoadScript.diskText))
     }
 
     private func stopLoadWatch() {

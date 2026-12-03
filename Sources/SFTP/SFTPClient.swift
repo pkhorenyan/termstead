@@ -157,6 +157,27 @@ struct SFTPClient: Equatable, Sendable {
         }
     }
 
+    /// A retry can reuse a download prefix only if the resulting file can be
+    /// verified byte for byte. SFTP-only sessions cannot run a checksum command.
+    func remoteContentDigest(_ path: String) async throws -> String? {
+        guard !usesOnlySFTP else { return nil }
+        let file = Self.shellQuote(path)
+        let script = """
+        if command -v sha256sum >/dev/null 2>&1; then
+          sha256sum < \(file)
+        elif command -v shasum >/dev/null 2>&1; then
+          shasum -a 256 < \(file)
+        fi
+        """
+        let output = try? await Self.execute(executable: SSHLaunch.executable,
+                                             arguments: shellArguments(script), input: nil)
+        try Task.checkCancellation()
+        guard let digest = output?.split(whereSeparator: \.isWhitespace).first,
+              digest.utf8.count == 64, digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        else { return nil }
+        return String(digest)
+    }
+
     func makeDirectory(_ path: String) async throws {
         try await run(["mkdir \(Self.quote(path))"])
     }

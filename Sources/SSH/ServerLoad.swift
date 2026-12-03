@@ -209,12 +209,33 @@ struct ServerLoadSample: Equatable, Sendable {
 /// and the loop ends with it.
 enum ServerLoadScript {
     static let interval = 3
+    static let diskInterval = 10
     static let unsupported = "@unsupported"
     static let blockEnd = "@end"
 
     static var text: String {
         """
         [ -r /proc/stat ] && [ -r /proc/meminfo ] || { echo \(unsupported); exit 0; }
+        while :; do
+          echo @stat
+          read -r l < /proc/stat; echo "$l"
+          echo @mem
+          while read -r k v _; do
+            case $k in MemTotal:|MemAvailable:|MemFree:|Buffers:|Cached:) echo "$k $v";; esac
+          done < /proc/meminfo
+          echo @net
+          cat /proc/net/dev 2>/dev/null
+          echo @up
+          cat /proc/uptime /proc/loadavg 2>/dev/null
+          echo \(blockEnd)
+          sleep \(interval) || exit 0
+        done
+        """
+    }
+
+    static var diskText: String {
+        """
+        [ -r /proc/mounts ] || exit 0
         # Always include root. Add directory mounts backed by local devices or
         # ZFS datasets, without querying remote or automatic mounts.
         disk_usage() {
@@ -230,34 +251,27 @@ enum ServerLoadScript {
           LC_ALL=C stat -f -c '%b %f %a %S %n' "$@" 2>/dev/null
         }
         while :; do
-          echo @stat
-          read -r l < /proc/stat; echo "$l"
-          echo @mem
-          while read -r k v _; do
-            case $k in MemTotal:|MemAvailable:|MemFree:|Buffers:|Cached:) echo "$k $v";; esac
-          done < /proc/meminfo
-          echo @net
-          cat /proc/net/dev 2>/dev/null
-          echo @fs
           disk_usage
-          echo @up
-          cat /proc/uptime /proc/loadavg 2>/dev/null
           echo \(blockEnd)
-          sleep \(interval) || exit 0
+          sleep \(diskInterval) || exit 0
         done
         """
     }
 }
 
-/// Runs `ServerLoadScript` over a tab's connection and reports each block.
+/// Runs both samplers over a tab's SSH connection. A stalled disk channel
+/// cannot delay the main samples and its old readings eventually expire.
 ///
-/// One channel that stays open, rather than a command every few seconds: each
+/// Channels stay open, rather than running a command every few seconds: each
 /// new channel is a line in the server's auth log ("Starting session:
 /// command …"), and a poll would have written thousands a day per tab.
 @MainActor
 final class ServerLoadWatch {
     private var process: Process?
+    private var diskProcess: Process?
+    private var generation = UUID()
     private var previous: ServerLoadSample?
+    private var disks: (files: [MountedFileSystem], sampledAt: ContinuousClock.Instant)?
     private let onLoad: (ServerLoad) -> Void
     private let onUnsupported: () -> Void
 
@@ -267,8 +281,17 @@ final class ServerLoadWatch {
     }
 
     /// - Parameter arguments: ssh's, joining the tab's connection master.
-    func start(arguments: [String]) {
+    func start(arguments: [String], diskArguments: [String]) {
         stop()
+        process = launch(arguments: arguments) { $0.receive($1) }
+        if process != nil {
+            diskProcess = launch(arguments: diskArguments) { $0.receiveDisks($1) }
+        }
+    }
+
+    private func launch(arguments: [String],
+                        receive: @escaping @MainActor @Sendable (ServerLoadWatch, String) -> Void) -> Process? {
+        let generation = self.generation
         let process = Process()
         process.executableURL = URL(fileURLWithPath: SSHLaunch.executable)
         process.arguments = arguments
@@ -285,24 +308,32 @@ final class ServerLoadWatch {
             }
             for block in blocks.append(data) {
                 DispatchQueue.main.async {
-                    MainActor.assumeIsolated { self?.receive(block) }
+                    MainActor.assumeIsolated {
+                        guard let self, self.generation == generation else { return }
+                        receive(self, block)
+                    }
                 }
             }
         }
         do {
             try process.run()
-            self.process = process
+            return process
         } catch {
             output.fileHandleForReading.readabilityHandler = nil
+            return nil
         }
     }
 
     func stop() {
-        guard let process else { return }
-        (process.standardOutput as? Pipe)?.fileHandleForReading.readabilityHandler = nil
-        if process.isRunning { process.terminate() }
-        self.process = nil
+        generation = UUID()
+        for child in [process, diskProcess].compactMap({ $0 }) {
+            (child.standardOutput as? Pipe)?.fileHandleForReading.readabilityHandler = nil
+            if child.isRunning { child.terminate() }
+        }
+        process = nil
+        diskProcess = nil
         previous = nil
+        disks = nil
     }
 
     private func receive(_ block: String) {
@@ -313,9 +344,20 @@ final class ServerLoadWatch {
             return
         }
         guard let sample = ServerLoadSample.parse(block) else { return }
-        let load = sample.load(since: previous)
+        var load = sample.load(since: previous)
+        if let disks, disks.sampledAt.duration(to: .now) < .seconds(ServerLoadScript.diskInterval * 3) {
+            load.fileSystems = disks.files
+        }
         previous = sample
         onLoad(load)
+    }
+
+    private func receiveDisks(_ block: String) {
+        var files: [String: MountedFileSystem] = [:]
+        for line in block.split(whereSeparator: \.isNewline) {
+            if let file = MountedFileSystem.parse(String(line)) { files[file.path] = file }
+        }
+        disks = (files.values.sorted { $0.path < $1.path }, .now)
     }
 
     /// Collects output and hands back each complete block. The reads come on
