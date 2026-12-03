@@ -7,6 +7,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-03
+
 ### Added
 
 - Filter remote files and folders by name as you type, or press Return to search the current SFTP folder and its subfolders.
@@ -17,6 +19,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Show server monitoring in compact cells with labeled icons, fixed widths, and dividers.
 - Show local file system usage in the SSH status bar, with an expandable count for mounts that do not fit.
+- Make the divider between port-forwarding sessions easier to see in dark themes.
 
 ### Fixed
 
