@@ -154,6 +154,21 @@ private struct FileControlHelp: NSViewRepresentable {
     }
 }
 
+private struct FileControlHover: ViewModifier {
+    @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isHovered && isEnabled ? theme.selected.color : Color.clear)
+            }
+            .onHover { isHovered = $0 }
+    }
+}
+
 struct FileBrowserView: View {
     struct Transfer {
         var title: String
@@ -341,6 +356,7 @@ struct FileBrowserView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 24, height: 26)))
+        .modifier(FileControlHover())
         .background(FileControlHelp(text: tooltip ?? help))
         .accessibilityLabel(help)
         .accessibilityAddTraits(isOn ? .isSelected : [])
@@ -483,6 +499,7 @@ struct FileBrowserView: View {
         .menuStyle(.borderlessButton)
         .controlSize(.small)
         .fixedSize()
+        .modifier(FileControlHover())
         .background(FileControlHelp(text: "File view options"))
         .accessibilityLabel("File view options")
         .accessibilityValue(listStyle.rawValue)

@@ -7,6 +7,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Highlight SFTP toolbar icons and file view options on hover using the current theme.
+
 ### Fixed
 
 - Use native macOS tooltips for SFTP toolbar buttons and file view options.
