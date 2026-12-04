@@ -29,14 +29,21 @@ struct AppearanceView: View {
     static let windowHeight: CGFloat = 880
 
     enum SettingsTab: String, CaseIterable, Identifiable {
-        case appearance, terminal
+        case general, appearance, terminal, files
         var id: String { rawValue }
         var label: String { rawValue.capitalized }
-        var symbol: String { self == .appearance ? "paintpalette" : "terminal" }
+        var symbol: String {
+            switch self {
+            case .general: "gearshape"
+            case .appearance: "paintpalette"
+            case .terminal: "terminal"
+            case .files: "folder"
+            }
+        }
     }
 
     /// The tab last looked at, remembered for next time.
-    @AppStorage("settings.tab") private var tab: SettingsTab = .appearance
+    @AppStorage("settings.tab") private var tab: SettingsTab = .general
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,6 +52,7 @@ struct AppearanceView: View {
                 content
                     .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
             }
+            .id(tab)
             footer
         }
         .frame(width: 760, height: Self.windowHeight)
@@ -168,8 +176,10 @@ struct AppearanceView: View {
     private var content: some View {
         Group {
             switch tab {
+            case .general: generalTab
             case .appearance: appearanceTab
             case .terminal: terminalTab
+            case .files: filesTab
             }
         }
         .padding(.horizontal, 24)
@@ -217,22 +227,10 @@ struct AppearanceView: View {
         }
     }
 
-    /// How the terminal behaves.
-    private var terminalTab: some View {
+    private var generalTab: some View {
         @Bindable var themeStore = themeStore
-        let rightClick = Binding<RightClick>(
-            get: { themeStore.rightClickPastes ? .paste : .menu },
-            set: { themeStore.rightClickPastes = $0 == .paste }
-        )
-
-        let scrollback = Binding<ScrollbackChoice>(
-            get: { ScrollbackChoice(lines: themeStore.scrollbackLines) },
-            set: { themeStore.scrollbackLines = $0.lines }
-        )
 
         return VStack(alignment: .leading, spacing: 20) {
-            // Here rather than on Appearance, which is already as tall as the
-            // window and would have to scroll for one more row.
             section("Window") {
                 settingsGroup {
                     settingsRow("Sidebar",
@@ -242,43 +240,69 @@ struct AppearanceView: View {
                             .frame(width: 160)
                     }
                     divider
-                    settingsRow("Open SFTP after login",
-                                caption: "The sidebar turns to the server's files once a new connection is in.") {
-                        settingSwitch($themeStore.showFilesAfterLogin, label: "Open SFTP after login")
-                    }
-                    divider
                     settingsRow("Reopen tabs at launch",
                                 caption: "The tabs open when Termstead quits connect again the next time it starts.") {
                         settingSwitch($themeStore.reopenTabsAtLaunch, label: "Reopen tabs at launch")
                     }
-                    divider
+                }
+            }
+
+            section("Connections") {
+                settingsGroup {
                     settingsRow("Reconnect when the connection drops",
                                 caption: "After sleep, a change of Wi-Fi or a VPN: the tab connects again by itself. Not after exit.") {
                         settingSwitch($themeStore.reconnectAutomatically, label: "Reconnect when the connection drops")
                     }
                     divider
+                    settingsRow("Ask before closing a live connection",
+                                caption: "Closing its tab or quitting Termstead ends the ssh session.") {
+                        settingSwitch($themeStore.confirmClosingConnection,
+                                      label: "Ask before closing a live connection")
+                    }
+                }
+            }
+
+            section("Monitoring") {
+                settingsGroup {
                     settingsRow("Show server load",
                                 caption: "CPU, memory, disk and network of the server in front, in the status bar. Linux servers.") {
                         settingSwitch($themeStore.showServerLoad, label: "Show server load")
                     }
                 }
             }
-            section("History") {
+        }
+    }
+
+    /// How the terminal behaves.
+    private var terminalTab: some View {
+        @Bindable var themeStore = themeStore
+        let rightClick = Binding<RightClick>(
+            get: { themeStore.rightClickPastes ? .paste : .menu },
+            set: { themeStore.rightClickPastes = $0 == .paste }
+        )
+        let scrollback = Binding<ScrollbackChoice>(
+            get: { ScrollbackChoice(lines: themeStore.scrollbackLines) },
+            set: { themeStore.scrollbackLines = $0.lines }
+        )
+
+        return VStack(alignment: .leading, spacing: 20) {
+            section("Scrolling") {
                 settingsGroup {
                     settingsRow("Scrollback", caption: "Lines each tab keeps above the screen.") {
                         segmented(ThemeStore.scrollbackChoices.map(ScrollbackChoice.init), selection: scrollback,
                                   label: \.label, title: "Scrollback lines")
                             .frame(width: 250)
                     }
-                }
-            }
-            section("Mouse & Clipboard") {
-                settingsGroup {
+                    divider
                     settingsRow("Scroll full-screen apps with arrow keys",
                                 caption: "For apps without mouse support. Scrolling may move the cursor.") {
                         settingSwitch($themeStore.scrollWithArrowKeys, label: "Scroll full-screen apps with arrow keys")
                     }
-                    divider
+                }
+            }
+
+            section("Mouse & Clipboard") {
+                settingsGroup {
                     settingsRow("Right click",
                                 caption: themeStore.rightClickPastes
                                     ? "Pastes — ⌃-click still opens the menu."
@@ -298,17 +322,6 @@ struct AppearanceView: View {
                 }
             }
 
-            section("Highlighting") {
-                settingsGroup {
-                    settingsRow("Highlight keywords",
-                                caption: highlightCaption) {
-                        segmented(KeywordHighlighter.Mode.allCases, selection: $themeStore.highlighting,
-                                  label: \.label, title: "Keyword highlighting")
-                            .frame(width: 260)
-                    }
-                }
-            }
-
             section("Keyboard") {
                 settingsGroup {
                     settingsRow("Option key as Meta",
@@ -320,37 +333,23 @@ struct AppearanceView: View {
                 }
             }
 
-            section("Alerts") {
+            section("Highlighting") {
+                settingsGroup {
+                    settingsRow("Highlight keywords",
+                                caption: highlightCaption) {
+                        segmented(KeywordHighlighter.Mode.allCases, selection: $themeStore.highlighting,
+                                  label: \.label, title: "Keyword highlighting")
+                            .frame(width: 260)
+                    }
+                }
+            }
+
+            section("Bell") {
                 settingsGroup {
                     settingsRow("Bell", caption: "When a program rings — say, Tab with nothing to complete.") {
                         segmented(ThemeStore.BellMode.allCases, selection: $themeStore.bell,
                                   label: \.label, title: "Terminal bell")
                             .frame(width: 210)
-                    }
-                    divider
-                    settingsRow("File transfer notifications",
-                                caption: "One notification per transfer batch while Termstead is in the background.") {
-                        Picker("File transfer notifications", selection: $themeStore.transferNotifications) {
-                            ForEach(TransferNotifications.Mode.allCases) { mode in
-                                Text(mode.label).tag(mode)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 210)
-                        .onChange(of: themeStore.transferNotifications) { _, mode in
-                            if mode != .off {
-                                Task { await TransferNotifications.shared.requestAuthorization() }
-                            }
-                        }
-                    }
-                    if themeStore.transferNotifications != .off {
-                        notificationPermission
-                    }
-                    divider
-                    settingsRow("Ask before closing a live connection",
-                                caption: "Closing its tab or quitting Termstead ends the ssh session.") {
-                        settingSwitch($themeStore.confirmClosingConnection,
-                                      label: "Ask before closing a live connection")
                     }
                 }
             }
@@ -375,6 +374,44 @@ struct AppearanceView: View {
                             .buttonStyle(SecondaryButtonStyle(theme: theme, height: 28, horizontalPadding: 12,
                                                               fontSize: 12.5, filled: true))
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    private var filesTab: some View {
+        @Bindable var themeStore = themeStore
+
+        return VStack(alignment: .leading, spacing: 20) {
+            section("Browsing") {
+                settingsGroup {
+                    settingsRow("Open SFTP after login",
+                                caption: "The sidebar turns to the server's files once a new connection is in.") {
+                        settingSwitch($themeStore.showFilesAfterLogin, label: "Open SFTP after login")
+                    }
+                }
+            }
+
+            section("Notifications") {
+                settingsGroup {
+                    settingsRow("File transfer notifications",
+                                caption: "One notification per transfer batch while Termstead is in the background.") {
+                        Picker("File transfer notifications", selection: $themeStore.transferNotifications) {
+                            ForEach(TransferNotifications.Mode.allCases) { mode in
+                                Text(mode.label).tag(mode)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 210)
+                        .onChange(of: themeStore.transferNotifications) { _, mode in
+                            if mode != .off {
+                                Task { await TransferNotifications.shared.requestAuthorization() }
+                            }
+                        }
+                    }
+                    if themeStore.transferNotifications != .off {
+                        notificationPermission
                     }
                 }
             }
