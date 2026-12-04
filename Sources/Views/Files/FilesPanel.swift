@@ -142,19 +142,43 @@ private struct FileSidebarInput: NSViewRepresentable {
 /// Register tooltips with AppKit for the custom SwiftUI toolbar controls.
 private struct FileControlHelp: NSViewRepresentable {
     let text: String
+    var onHover: (Bool) -> Void
 
     func makeNSView(context: Context) -> TooltipView { TooltipView() }
 
     func updateNSView(_ view: TooltipView, context: Context) {
         if view.toolTip != text { view.toolTip = text }
+        view.onHover = onHover
     }
 
     final class TooltipView: NSView {
+        var onHover: (Bool) -> Void = { _ in }
+        private var hoverArea: NSTrackingArea?
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let hoverArea { removeTrackingArea(hoverArea) }
+            let area = NSTrackingArea(rect: .zero,
+                                      options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                      owner: self, userInfo: nil)
+            addTrackingArea(area)
+            hoverArea = area
+        }
+
+        override func mouseEntered(with event: NSEvent) { onHover(true) }
+        override func mouseExited(with event: NSEvent) { onHover(false) }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil { onHover(false) }
+        }
+
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 
 private struct FileControlHover: ViewModifier {
+    let help: String
     @Environment(\.theme) private var theme
     @State private var isHovered = false
 
@@ -164,7 +188,7 @@ private struct FileControlHover: ViewModifier {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(isHovered ? theme.selected.color : Color.clear)
             }
-            .onHover { isHovered = $0 }
+            .background(FileControlHelp(text: help) { isHovered = $0 })
     }
 }
 
@@ -355,8 +379,7 @@ struct FileBrowserView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 24, height: 26)))
-        .modifier(FileControlHover())
-        .background(FileControlHelp(text: tooltip ?? help))
+        .modifier(FileControlHover(help: tooltip ?? help))
         .accessibilityLabel(help)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
@@ -498,8 +521,7 @@ struct FileBrowserView: View {
         .menuStyle(.borderlessButton)
         .controlSize(.small)
         .fixedSize()
-        .modifier(FileControlHover())
-        .background(FileControlHelp(text: "File view options"))
+        .modifier(FileControlHover(help: "File view options"))
         .accessibilityLabel("File view options")
         .accessibilityValue(listStyle.rawValue)
     }
