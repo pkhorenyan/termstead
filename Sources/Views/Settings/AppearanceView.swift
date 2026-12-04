@@ -18,15 +18,8 @@ struct AppearanceView: View {
     @State private var original: ThemeStore.Snapshot?
     @State private var didSave = false
 
-    /// A fixed height with the settings scrolling under it: with every row
-    /// shown at once the window grew past 1,100pt and put Save off the bottom
-    /// of a laptop screen. The footer stays pinned.
-    ///
-    /// 880 is the Appearance tab's own height (measured: it ended 16pt below
-    /// an 860pt window, so it scrolled for the sake of a sliver) with a little
-    /// room. With its titlebar the window is 912pt, still inside a 13" Air's
-    /// ~919pt of usable height.
-    static let windowHeight: CGFloat = 880
+    /// Keep the footer visible while longer settings tabs scroll.
+    static let windowHeight: CGFloat = 680
 
     enum SettingsTab: String, CaseIterable, Identifiable {
         case general, appearance, terminal, files
