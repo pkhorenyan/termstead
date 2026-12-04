@@ -156,14 +156,13 @@ private struct FileControlHelp: NSViewRepresentable {
 
 private struct FileControlHover: ViewModifier {
     @Environment(\.theme) private var theme
-    @Environment(\.isEnabled) private var isEnabled
     @State private var isHovered = false
 
     func body(content: Content) -> some View {
         content
             .background {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isHovered && isEnabled ? theme.selected.color : Color.clear)
+                    .fill(isHovered ? theme.selected.color : Color.clear)
             }
             .onHover { isHovered = $0 }
     }
