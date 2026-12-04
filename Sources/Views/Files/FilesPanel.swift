@@ -139,6 +139,21 @@ private struct FileSidebarInput: NSViewRepresentable {
     }
 }
 
+/// Register tooltips with AppKit for the custom SwiftUI toolbar controls.
+private struct FileControlHelp: NSViewRepresentable {
+    let text: String
+
+    func makeNSView(context: Context) -> TooltipView { TooltipView() }
+
+    func updateNSView(_ view: TooltipView, context: Context) {
+        if view.toolTip != text { view.toolTip = text }
+    }
+
+    final class TooltipView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
 struct FileBrowserView: View {
     struct Transfer {
         var title: String
@@ -322,9 +337,11 @@ struct FileBrowserView: View {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: isOn ? .semibold : .medium))
                 .foregroundStyle((isOn ? theme.accent : theme.textSecondary).color)
+                .frame(width: 24, height: 26)
+                .contentShape(Rectangle())
         }
         .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 24, height: 26)))
-        .help(tooltip ?? help)
+        .background(FileControlHelp(text: tooltip ?? help))
         .accessibilityLabel(help)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
@@ -460,11 +477,13 @@ struct FileBrowserView: View {
             Image(systemName: listStyle == .compact ? "list.bullet" : "list.bullet.rectangle")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(theme.textSecondary.color)
+                .frame(width: 24, height: 26)
+                .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
         .controlSize(.small)
         .fixedSize()
-        .help("File view options")
+        .background(FileControlHelp(text: "File view options"))
         .accessibilityLabel("File view options")
         .accessibilityValue(listStyle.rawValue)
     }
