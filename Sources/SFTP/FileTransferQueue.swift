@@ -39,6 +39,7 @@ final class FileTransferQueue {
     private struct Job {
         let operation: Operation
         let batch: UUID
+        var notificationBatch: UUID
         var choice: Choice?
         var confirmedDestination: RemoteFile?
         var needsNewChoice = false
@@ -69,6 +70,7 @@ final class FileTransferQueue {
     private weak var browser: FileBrowser?
     @ObservationIgnored private var jobs: [UUID: Job] = [:]
     @ObservationIgnored private var pending: [UUID] = []
+    @ObservationIgnored private var batches: [UUID: TransferBatchResult] = [:]
     @ObservationIgnored private var choices: [UUID: Choice] = [:]
     @ObservationIgnored private var active: (id: UUID, task: Task<Void, Never>)?
     @ObservationIgnored private var sourceRevision = UUID()
@@ -87,11 +89,14 @@ final class FileTransferQueue {
     private func enqueue(_ operations: [Operation]) {
         guard let browser, !stopped else { return }
         let batch = UUID()
+        var ids: [UUID] = []
         for operation in operations {
             let id = browser.addActivity(operation.title, state: .queued, isTransfer: true)
-            jobs[id] = Job(operation: operation, batch: batch)
+            jobs[id] = Job(operation: operation, batch: batch, notificationBatch: batch)
             pending.append(id)
+            ids.append(id)
         }
+        if !ids.isEmpty { batches[batch] = TransferBatchResult(ids: ids) }
         startNext()
     }
 
@@ -111,12 +116,17 @@ final class FileTransferQueue {
     func retry(_ ids: [UUID]) {
         guard let browser, !stopped else { return }
         let wanted = Set(ids)
+        let batch = UUID()
+        var retried: [UUID] = []
         for activity in browser.activities where wanted.contains(activity.id) && canRetry(activity) {
+            jobs[activity.id]?.notificationBatch = batch
+            retried.append(activity.id)
             jobs[activity.id]?.choice = nil
             jobs[activity.id]?.confirmedDestination = nil
             browser.updateActivity(activity.id) { $0.state = .queued }
             pending.append(activity.id)
         }
+        if !retried.isEmpty { batches[batch] = TransferBatchResult(ids: retried) }
         startNext()
     }
 
@@ -161,6 +171,7 @@ final class FileTransferQueue {
 
     func stop() {
         stopped = true
+        batches.removeAll()
         active?.task.cancel()
         pending.removeAll()
         conflict = nil
@@ -171,10 +182,23 @@ final class FileTransferQueue {
     /// A VNC session can be reconfigured to browse a different SSH host.
     func sourceChanged() {
         sourceRevision = UUID()
+        batches.removeAll()
         pending.removeAll()
         conflict = nil
         active?.task.cancel()
         for id in Array(jobs.keys) { browser?.dismiss(id) }
+    }
+
+    func sourceDisconnected() {
+        guard !stopped else { return }
+        var interrupted = pending
+        if let conflict { interrupted.append(conflict.id) }
+        pending.removeAll()
+        conflict = nil
+        for id in interrupted {
+            browser?.updateActivity(id) { $0.state = .failed("Connection lost. Reconnect and retry.") }
+            recordResult(id, outcome: .failed)
+        }
     }
 
     func sourceReady() {
@@ -194,8 +218,14 @@ final class FileTransferQueue {
                 if revision == self.sourceRevision {
                     let message = (error as? SFTPError)?.description ?? error.localizedDescription
                     if Task.isCancelled { self.finish(id, state: .cancelled) }
-                    else { self.browser?.updateActivity(id) { $0.state = .failed(message) } }
+                    else {
+                        self.browser?.updateActivity(id) { $0.state = .failed(message) }
+                        self.recordResult(id, outcome: .failed)
+                    }
                 }
+            }
+            if revision == self.sourceRevision, !self.stopped, self.browser?.transferClient == nil {
+                self.sourceDisconnected()
             }
             self.finishing = nil
             self.active = nil
@@ -205,8 +235,27 @@ final class FileTransferQueue {
     }
 
     private func finish(_ id: UUID, state: FileBrowser.Activity.State, result: URL? = nil) {
+        switch state {
+        case .done: recordResult(id, outcome: .done)
+        case .skipped: recordResult(id, outcome: .skipped)
+        case .cancelled: recordResult(id, outcome: .cancelled)
+        default: break
+        }
         forget(id)
         browser?.completeActivity(id, state: state, result: result)
+    }
+
+    private func recordResult(_ id: UUID, outcome: TransferBatchResult.Outcome) {
+        guard let batch = jobs[id]?.notificationBatch, var result = batches[batch] else { return }
+        result.record(id, outcome: outcome)
+        guard result.remaining.isEmpty else {
+            batches[batch] = result
+            return
+        }
+        batches[batch] = nil
+        guard let browser, !browser.isLocal, let connectionID = browser.notificationConnectionID else { return }
+        TransferNotifications.shared.send(batch: batch, result: result,
+                                          connectionID: connectionID, host: browser.notificationHost)
     }
 
     private func run(_ id: UUID, job: Job, client: any FileSource, revision: UUID) async throws {

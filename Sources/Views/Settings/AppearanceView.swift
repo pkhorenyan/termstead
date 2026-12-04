@@ -78,6 +78,27 @@ struct AppearanceView: View {
         }
     }
 
+    private var notificationPermission: some View {
+        let notifications = TransferNotifications.shared
+        return HStack {
+            if let error = notifications.authorizationError {
+                Text(error).font(SBFont.ui(11)).foregroundStyle(theme.textMuted.color)
+            }
+            if notifications.authorization == .denied {
+                Text("Allow Termstead in System Settings → Notifications.")
+                    .font(SBFont.ui(11)).foregroundStyle(theme.textMuted.color)
+            } else if notifications.authorization == .notDetermined {
+                Button("Allow Notifications…") {
+                    Task { await notifications.requestAuthorization() }
+                }
+                .controlSize(.small)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .task { await notifications.refreshAuthorization() }
+    }
+
     /// Icon-over-label tabs, as in macOS's own settings windows.
     private var tabBar: some View {
         HStack(spacing: 4) {
@@ -305,6 +326,25 @@ struct AppearanceView: View {
                         segmented(ThemeStore.BellMode.allCases, selection: $themeStore.bell,
                                   label: \.label, title: "Terminal bell")
                             .frame(width: 210)
+                    }
+                    divider
+                    settingsRow("File transfer notifications",
+                                caption: "One notification per transfer batch while Termstead is in the background.") {
+                        Picker("File transfer notifications", selection: $themeStore.transferNotifications) {
+                            ForEach(TransferNotifications.Mode.allCases) { mode in
+                                Text(mode.label).tag(mode)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 210)
+                        .onChange(of: themeStore.transferNotifications) { _, mode in
+                            if mode != .off {
+                                Task { await TransferNotifications.shared.requestAuthorization() }
+                            }
+                        }
+                    }
+                    if themeStore.transferNotifications != .off {
+                        notificationPermission
                     }
                     divider
                     settingsRow("Ask before closing a live connection",

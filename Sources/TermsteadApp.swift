@@ -32,6 +32,24 @@ struct TermsteadApp: App {
             MainView()
                 .background(SessionAutosave(storage: storage))
                 .onAppear {
+                    TransferNotifications.shared.start()
+                    let store = connectionStore
+                    let state = appState
+                    TransferNotifications.shared.onOpen = { [weak store, weak state] id in
+                        guard let store, let state else { return }
+                        if store.connections.contains(where: { $0.id == id }) {
+                            store.presentsDesktop = false
+                            store.activeID = id
+                            state.showLocalFiles()
+                        }
+                        let window = NSApp.windows.first { window in
+                            window.titlebarAccessoryViewControllers.contains {
+                                $0.identifier?.rawValue == "sb.titlebar.actions"
+                            }
+                        }
+                        window?.deminiaturize(nil)
+                        window?.makeKeyAndOrderFront(nil)
+                    }
                     appDelegate.connectionStore = connectionStore
                     appDelegate.themeStore = themeStore
                     appDelegate.remembersTabs = storage.isTheUsersOwn

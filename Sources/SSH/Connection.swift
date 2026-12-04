@@ -394,6 +394,7 @@ final class Connection: Identifiable {
         access.onEnded = { [weak self, weak access] in
             guard let self, self.fileAccess === access else { return }
             self.fileAccessProblem = "SSH file access disconnected. Reconnect file access to try again."
+            self.browser?.transfers.sourceDisconnected()
             if self.browser?.isShown == true { self.browser?.refresh() }
         }
         access.start(plan)
@@ -703,6 +704,7 @@ final class Connection: Identifiable {
         state = .exited(code: exitCode)
         if kind == .vnc { stopFileAccess() }
         isLoggedIn = false
+        browser?.transfers.sourceDisconnected()
         if kind == .sftp { browser?.resetForNewSource() }
         onEnded?()
         stopLoadWatch()

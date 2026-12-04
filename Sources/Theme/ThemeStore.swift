@@ -185,6 +185,10 @@ final class ThemeStore {
         didSet { UserDefaults.standard.set(showServerLoad, forKey: Key.showServerLoad) }
     }
 
+    var transferNotifications: TransferNotifications.Mode {
+        didSet { UserDefaults.standard.set(transferNotifications.rawValue, forKey: TransferNotifications.preferenceKey) }
+    }
+
     /// Closing a tab, or quitting, with a live ssh session asks first.
     var confirmClosingConnection: Bool {
         didSet { UserDefaults.standard.set(confirmClosingConnection, forKey: Key.confirmClosingConnection) }
@@ -201,6 +205,7 @@ final class ThemeStore {
     /// A new user gets Graphite, dark, whatever macOS is set to: following the
     /// system is a choice in Settings, not the default.
     init(defaults: UserDefaults = .standard) {
+        transferNotifications = defaults.string(forKey: TransferNotifications.preferenceKey).flatMap(TransferNotifications.Mode.init) ?? .errors
         selectedID = defaults.string(forKey: Key.theme) ?? Theme.graphite.id
         followSystem = Self.bool(defaults, Key.followSystem, default: false)
         let storedSize = defaults.integer(forKey: Key.fontSize)
@@ -444,6 +449,7 @@ extension ThemeStore {
         var fontLigatures: Bool
         var reconnectAutomatically: Bool
         var logFolderPath: String
+        var transferNotifications: TransferNotifications.Mode
     }
 
     var snapshot: Snapshot {
@@ -457,7 +463,8 @@ extension ThemeStore {
                  scrollbackLines: scrollbackLines, sidebarSide: sidebarSide,
                  showFilesAfterLogin: showFilesAfterLogin, reopenTabsAtLaunch: reopenTabsAtLaunch,
                  showServerLoad: showServerLoad, fontLigatures: fontLigatures,
-                 reconnectAutomatically: reconnectAutomatically, logFolderPath: logFolderPath)
+                 reconnectAutomatically: reconnectAutomatically, logFolderPath: logFolderPath,
+                 transferNotifications: transferNotifications)
     }
 
     func restore(_ snapshot: Snapshot) {
@@ -483,5 +490,6 @@ extension ThemeStore {
         fontLigatures = snapshot.fontLigatures
         reconnectAutomatically = snapshot.reconnectAutomatically
         logFolderPath = snapshot.logFolderPath
+        transferNotifications = snapshot.transferNotifications
     }
 }

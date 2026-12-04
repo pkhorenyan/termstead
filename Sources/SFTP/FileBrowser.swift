@@ -57,6 +57,9 @@ final class FileBrowser {
         var localURL: URL?
     }
 
+    var notificationConnectionID: UUID? { connection?.id }
+    var notificationHost: String { connection?.fileAccessTitle ?? connection?.title ?? "" }
+
     private(set) var path: String? {
         didSet { if path != oldValue && !nameFilter.isEmpty { nameFilter = "" } }
     }
