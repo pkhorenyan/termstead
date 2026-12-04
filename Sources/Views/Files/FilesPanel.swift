@@ -512,13 +512,21 @@ struct FileBrowserView: View {
                 Text("Descending").tag(false)
             }
         } label: {
-            Image(systemName: listStyle == .compact ? "list.bullet" : "list.bullet.rectangle")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(theme.textSecondary.color)
-                .frame(width: 24, height: 26)
-                .contentShape(Rectangle())
+            HStack(spacing: 3) {
+                Image(systemName: listStyle == .compact ? "list.bullet" : "list.bullet.rectangle")
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 24)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .foregroundStyle(theme.textSecondary.color)
+            .padding(.trailing, 4)
+            .frame(height: 26)
+            .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .controlSize(.small)
         .fixedSize()
         .modifier(FileControlHover(help: "File view options"))
