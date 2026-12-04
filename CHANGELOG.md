@@ -20,6 +20,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Keep padding around the Settings terminal preview at larger font sizes and align the notification permission button with other settings rows.
 - Use native macOS tooltips for SFTP toolbar buttons and file view options.
 
 ## [0.14.0] - 2026-12-03

@@ -88,22 +88,24 @@ struct AppearanceView: View {
 
     private var notificationPermission: some View {
         let notifications = TransferNotifications.shared
-        return HStack {
-            if let error = notifications.authorizationError {
-                Text(error).font(SBFont.ui(11)).foregroundStyle(theme.textMuted.color)
-            }
-            if notifications.authorization == .denied {
-                Text("Allow Termstead in System Settings → Notifications.")
-                    .font(SBFont.ui(11)).foregroundStyle(theme.textMuted.color)
-            } else if notifications.authorization == .notDetermined {
-                Button("Allow Notifications…") {
-                    Task { await notifications.requestAuthorization() }
+        return Group {
+            if notifications.authorization == .notDetermined || notifications.authorization == .denied
+                || notifications.authorizationError != nil {
+                divider
+                settingsRow("macOS permission", caption: notifications.authorizationError
+                            ?? (notifications.authorization == .denied
+                                ? "Allow Termstead in System Settings → Notifications."
+                                : "Allow macOS to show transfer notifications.")) {
+                    if notifications.authorization != .denied {
+                        Button("Allow Notifications…") {
+                            Task { await notifications.requestAuthorization() }
+                        }
+                        .buttonStyle(SecondaryButtonStyle(theme: theme, height: 28,
+                                                          horizontalPadding: 12, fontSize: 12.5, filled: true))
+                    }
                 }
-                .controlSize(.small)
             }
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
         .task { await notifications.refreshAuthorization() }
     }
 
@@ -222,7 +224,6 @@ struct AppearanceView: View {
                 // Three lines: enough to show the theme's colours, the font
                 // and the cursor, without the tab outgrowing the window.
                 preview
-                    .frame(height: 96)
             }
         }
     }
@@ -582,11 +583,10 @@ struct AppearanceView: View {
                       ("/var/www/app", sample.ansiBlue), ("$ ", sample.ansiText)], size: size)
                 previewCursor(color: sample.accent, size: size)
             }
-            Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(sample.terminal.color)
@@ -614,6 +614,7 @@ struct AppearanceView: View {
         }
         // The chosen family, so the preview shows what the terminal will.
         .font(Font(themeStore.terminalFont as CTFont))
+        .lineLimit(1)
         .frame(height: size * 1.55, alignment: .leading)
     }
 }
