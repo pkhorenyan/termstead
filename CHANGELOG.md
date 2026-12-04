@@ -14,7 +14,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Organize Settings into General, Appearance, Terminal, and Files tabs in a more compact window.
+- Organize Settings into General, Appearance, Terminal, and Files tabs.
 
 - Highlight SFTP toolbar icons and file view options on hover using the current theme.
 

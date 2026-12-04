@@ -19,7 +19,7 @@ struct AppearanceView: View {
     @State private var didSave = false
 
     /// Keep the footer visible while longer settings tabs scroll.
-    static let windowHeight: CGFloat = 680
+    static let windowHeight: CGFloat = 880
 
     enum SettingsTab: String, CaseIterable, Identifiable {
         case general, appearance, terminal, files
