@@ -543,8 +543,19 @@ final class FileBrowser {
     }
 
     var selectedFiles: [RemoteFile] {
-        let paths = selectedPaths.isEmpty ? Set(selection.map { [$0] } ?? []) : selectedPaths
-        return visibleFiles.filter { paths.contains($0.path) }
+        guard !selectedPaths.isEmpty else {
+            guard let selection, let file = visibleFiles.first(where: { $0.path == selection }) else { return [] }
+            return [file]
+        }
+        return visibleFiles.filter { selectedPaths.contains($0.path) }
+    }
+
+    var hasSelectedFiles: Bool {
+        if selectedPaths.isEmpty {
+            guard let selection else { return false }
+            return visibleFiles.contains { $0.path == selection }
+        }
+        return visibleFiles.contains { selectedPaths.contains($0.path) }
     }
 
     func filesForAction(on file: RemoteFile) -> [RemoteFile] {

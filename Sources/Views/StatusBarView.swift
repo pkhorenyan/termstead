@@ -65,11 +65,9 @@ struct StatusBarView: View {
                 RDPTransferStatusItem()
                 VNCTransferStatusItem()
 
-                if themeStore.showServerLoad, let load = tab.serverLoad {
-                    ServerLoadView(load: load, theme: theme)
+                if themeStore.showServerLoad {
+                    ActiveServerLoadItem(tab: tab)
                         .id(tab.id)
-                        // Offered room before the address, which truncates.
-                        .layoutPriority(1)
                 }
 
                 // Only the size: "UTF-8 · xterm-256color" was the same on
@@ -142,6 +140,20 @@ struct StatusBarView: View {
         case .running: "Connected"
         case .exited: "Disconnected"
         case .failed: "Could not connect"
+        }
+    }
+}
+
+/// Keep periodic metric updates out of the parent status bar's body.
+private struct ActiveServerLoadItem: View {
+    @Environment(\.theme) private var theme
+    let tab: Connection
+
+    var body: some View {
+        if let load = tab.serverLoad {
+            // Offered room before the address, which truncates.
+            ServerLoadView(load: load, theme: theme)
+                .layoutPriority(1)
         }
     }
 }

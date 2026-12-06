@@ -376,7 +376,7 @@ struct FileBrowserView: View {
                 .disabled(browser.path == nil)
             if let transfer {
                 tool(transfer.symbol, help: transfer.title) { transfer.run(browser.selectedFiles) }
-                    .disabled(recursiveSearch != nil || !transfer.available || browser.selectedFiles.isEmpty)
+                    .disabled(recursiveSearch != nil || !transfer.available || !browser.hasSelectedFiles)
             }
             tool(browser.showHidden ? "eye" : "eye.slash",
                  help: browser.showHidden ? "Hide hidden files" : "Show hidden files") {
@@ -615,7 +615,7 @@ struct FileBrowserView: View {
             guard press.modifiers == .command else { return .ignored }
             switch press.key {
             case "c":
-                guard !browser.selectedFiles.isEmpty else { return .ignored }
+                guard browser.hasSelectedFiles else { return .ignored }
                 browser.copySelected()
                 return .handled
             case "v":
@@ -888,18 +888,19 @@ struct FileActivityStrip: View {
     var body: some View {
         if !browser.activities.isEmpty {
             let queue = browser.transfers
-            let failed = browser.activities.filter(queue.canRetry)
+            let failed = browser.activities.lazy.filter(queue.canRetry)
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(browser.activities.allSatisfy(\.isTransfer) ? "Transfers" : "File Operations")
                         .font(SBFont.ui(11, .semibold))
                     Spacer()
-                    if failed.count > 1 {
-                        Button("Retry Failed") { queue.retry(failed.map(\.id)) }.controlSize(.small)
+                    if failed.dropFirst().first != nil {
+                        Button("Retry Failed") { queue.retry(browser.activities.filter(queue.canRetry).map(\.id)) }
+                            .controlSize(.small)
                     }
                 }
                 ScrollView {
-                    VStack(spacing: 4) {
+                    LazyVStack(spacing: 4) {
                         ForEach(browser.activities) { activity in
                             ActivityRow(activity: activity, theme: theme, queue: queue, onResolve: onResolve,
                                         onDismiss: { browser.dismiss(activity.id) })
