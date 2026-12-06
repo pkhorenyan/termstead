@@ -217,6 +217,7 @@ struct FileBrowserView: View {
     @State private var transferConflict: FileTransferQueue.Conflict?
     @State private var showingSearch = false
     @State private var recursiveSearch: RemoteFileSearchView.Request?
+    @State private var isRevealingSearchResult = false
     @FocusState private var listFocused: Bool
     @FocusState private var searchFocused: Bool
 
@@ -246,6 +247,11 @@ struct FileBrowserView: View {
                     .id(recursiveSearch.id)
             } else {
                 list
+                    .opacity(isRevealingSearchResult ? 0 : 1)
+                    .allowsHitTesting(!isRevealingSearchResult)
+                    .overlay {
+                        if isRevealingSearchResult { ProgressView().controlSize(.small) }
+                    }
             }
             // Its own view, so a progress tick re-renders the strip and not
             // the file list above it.
@@ -273,6 +279,7 @@ struct FileBrowserView: View {
         .onDisappear {
             if appState.focusedFileBrowser === browser { appState.focusedFileBrowser = nil }
             browser.isShown = false
+            isRevealingSearchResult = false
             closeSearch()
         }
         .onChange(of: browser.path) {
@@ -450,8 +457,13 @@ struct FileBrowserView: View {
     }
 
     private func revealSearchResult(_ file: RemoteFile) {
+        isRevealingSearchResult = true
         closeSearch()
-        Task { await browser.revealSearchResult(file) }
+        Task {
+            await browser.revealSearchResult(file)
+            // Folders and failed or superseded requests have no row to scroll to.
+            if browser.searchReveal == nil { isRevealingSearchResult = false }
+        }
     }
 
     private func openSearch() {
@@ -583,7 +595,15 @@ struct FileBrowserView: View {
                     guard let reveal = browser.searchReveal else { return }
                     await Task.yield()
                     guard !Task.isCancelled, browser.searchReveal == reveal else { return }
-                    proxy.scrollTo(reveal.path, anchor: .center)
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        proxy.scrollTo(reveal.path, anchor: .center)
+                    }
+                    // Keep the list hidden until its new scroll position is applied.
+                    await Task.yield()
+                    guard !Task.isCancelled, browser.searchReveal == reveal else { return }
+                    isRevealingSearchResult = false
                 }
             }
         }
