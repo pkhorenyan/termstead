@@ -148,6 +148,10 @@ final class ConnectionStore {
 
     var canBroadcast: Bool { layout.paneCount > 1 }
 
+    func supportsBroadcastInput(in pane: Int) -> Bool {
+        active(in: pane)?.kind.hasTerminal == true
+    }
+
     func toggleBroadcast() {
         isBroadcasting = canBroadcast && !isBroadcasting
         paneLog.debug("broadcast input \(self.isBroadcasting ? "on" : "off", privacy: .public)")
@@ -155,6 +159,7 @@ final class ConnectionStore {
     }
 
     func toggleBroadcast(pane: Int) {
+        guard supportsBroadcastInput(in: pane) else { return }
         if broadcastExcluded.contains(pane) {
             broadcastExcluded.remove(pane)
         } else {
@@ -178,7 +183,7 @@ final class ConnectionStore {
     func receivesBroadcast(pane: Int) -> Bool {
         // Typing reaches a terminal; a remote desktop takes keys, not text.
         isBroadcasting && canBroadcast && !broadcastExcluded.contains(pane)
-            && active(in: pane).map { $0.kind.hasTerminal } == true
+            && supportsBroadcastInput(in: pane)
     }
 
     /// Whether typing now reaches this pane: the focused one, and with

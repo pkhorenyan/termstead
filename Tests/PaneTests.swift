@@ -249,6 +249,26 @@ struct PaneTests {
         #expect(store.focusedPane == 2, "there are no connected recipients left")
     }
 
+    @Test func onlyTerminalTabsOfferBroadcastInput() {
+        let store = ConnectionStore()
+        store.setLayout(.grid)
+        store.add(tab("shell"))
+        store.toggleBroadcast()
+        #expect(store.supportsBroadcastInput(in: 0))
+        #expect(!store.supportsBroadcastInput(in: 1))
+
+        for (index, kind) in [SessionKind.sftp, .rdp, .vnc].enumerated() {
+            let pane = index + 1
+            store.focus(pane: pane)
+            let tab = Connection(sessionID: nil, title: "Non-terminal tab", address: "", keyDescription: "", kind: kind)
+            store.add(tab)
+            #expect(!store.supportsBroadcastInput(in: pane))
+            #expect(!store.receivesBroadcast(pane: pane))
+            store.toggleBroadcast(pane: pane)
+        }
+        #expect(store.broadcastExcluded.isEmpty)
+    }
+
     @Test func oneLayoutOrAnotherEndsOrResetsBroadcast() {
         let store = ConnectionStore()
         store.setLayout(.sideBySide)

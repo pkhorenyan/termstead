@@ -21,6 +21,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Show per-pane broadcast controls only on terminal tabs.
 - Keep broadcast input active in the remaining panes when the focused pane leaves the group.
 - Show active terminal carets in all panes receiving broadcast input.
 - Reveal recursive search results after the file list has scrolled to the selected file, avoiding a flash of the previous directory or scroll position.

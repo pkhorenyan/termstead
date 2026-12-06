@@ -93,7 +93,8 @@ struct TabBarView: View {
 
             Spacer(minLength: 0)
 
-            if connectionStore.isBroadcasting && connectionStore.canBroadcast {
+            if connectionStore.isBroadcasting && connectionStore.canBroadcast
+                && connectionStore.supportsBroadcastInput(in: pane) {
                 broadcastToggle
             }
         }
