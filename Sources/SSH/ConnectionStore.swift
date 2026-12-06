@@ -158,7 +158,10 @@ final class ConnectionStore {
         if broadcastExcluded.contains(pane) {
             broadcastExcluded.remove(pane)
         } else {
+            // Hand the keyboard to a remaining recipient if the source leaves the group.
+            let nextSource = pane == focusedPane ? active.flatMap { broadcastTargets(from: $0).first } : nil
             broadcastExcluded.insert(pane)
+            if let nextSource { focus(pane: nextSource.pane) }
         }
     }
 

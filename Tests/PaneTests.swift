@@ -225,6 +225,30 @@ struct PaneTests {
         #expect(store.focusedPane == 1, "with broadcast off an empty pane may keep the focus")
     }
 
+    @Test func excludingTheBroadcastSourceKeepsInputWithTheRemainingPanes() throws {
+        let store = ConnectionStore()
+        store.setLayout(.grid)
+        for pane in 0..<4 {
+            store.focus(pane: pane)
+            store.add(tab("p\(pane)"))
+        }
+        store.focus(pane: 0)
+        store.toggleBroadcast()
+        store.active(in: 1)?.fail("Disconnected")
+
+        store.toggleBroadcast(pane: 0)
+
+        #expect(store.focusedPane == 2)
+        #expect(store.broadcastExcluded == [0])
+        let source = try #require(store.active)
+        #expect(store.broadcastTargets(from: source).map(\.pane) == [3])
+
+        store.toggleBroadcast(pane: 3)
+        #expect(store.focusedPane == 2, "excluding another pane leaves the source in focus")
+        store.toggleBroadcast(pane: 2)
+        #expect(store.focusedPane == 2, "there are no connected recipients left")
+    }
+
     @Test func oneLayoutOrAnotherEndsOrResetsBroadcast() {
         let store = ConnectionStore()
         store.setLayout(.sideBySide)
