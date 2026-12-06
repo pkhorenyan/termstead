@@ -9,6 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Enable optional horizontal scrolling in the detailed SFTP file view to keep all selected columns accessible.
 - Search terminal output across the broadcast group and show how many terminals have a match.
 - Receive native macOS notifications for SFTP transfer errors or completed batches while Termstead is in the background. Choose Off, Errors Only (the default), or Completion and Errors in Settings → Files → Notifications, and allow notifications when prompted.
 - Click a transfer notification to bring its open connection and file panel forward. Interrupted queued transfers remain available for retry after reconnecting.

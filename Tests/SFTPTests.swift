@@ -48,6 +48,22 @@ struct SFTPListingTests {
     }
 
     @MainActor
+    @Test func horizontalScrollingKeepsSelectedColumnsAndTheirWidthsInANarrowPanel() {
+        let preferred: [FileBrowser.SortField: CGFloat] = [.name: 500, .owner: 125]
+        let columns = FileListColumns(width: 240, requestedMetadata: [.permissions, .owner],
+                                      preferredWidths: preferred, scrollsHorizontally: true)
+        #expect(columns.fields == [.name, .size, .modified, .permissions, .owner])
+        #expect(columns[.name] == 500)
+        #expect(columns[.owner] == 125)
+        #expect(columns.contentWidth > 240)
+        #expect(columns.resizeRange(for: .owner).contains(150))
+
+        let wide = FileListColumns(width: 940, requestedMetadata: [.owner],
+                                   preferredWidths: [:], scrollsHorizontally: true)
+        #expect(abs(wide.contentWidth - (940 - SlimScroller.lane)) < 0.001)
+    }
+
+    @MainActor
     @Test func narrowingThePanelKeepsAnExpandedNameDividerReachable() {
         let preferred: [FileBrowser.SortField: CGFloat] = [.name: 500]
         let narrow = FileListColumns(width: 440, requestedMetadata: [], preferredWidths: preferred)

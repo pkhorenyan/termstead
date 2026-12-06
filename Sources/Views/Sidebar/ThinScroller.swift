@@ -18,6 +18,7 @@ struct ThinScroller: NSViewRepresentable {
     /// nothing else says there is more below; the sidebar keeps the quiet
     /// overlay behaviour.
     var alwaysVisible = false
+    var includesHorizontal = false
 
     func makeNSView(context: Context) -> Probe {
         Probe()
@@ -26,12 +27,14 @@ struct ThinScroller: NSViewRepresentable {
     func updateNSView(_ view: Probe, context: Context) {
         view.isDark = isDark
         view.alwaysVisible = alwaysVisible
+        view.includesHorizontal = includesHorizontal
         view.apply()
     }
 
     final class Probe: NSView {
         var isDark = true
         var alwaysVisible = false
+        var includesHorizontal = false
         private var observer: (any NSObjectProtocol)?
 
         override func viewDidMoveToWindow() {
@@ -62,9 +65,14 @@ struct ThinScroller: NSViewRepresentable {
             if scroll.scrollerStyle != style { scroll.scrollerStyle = style }
             scroll.autohidesScrollers = true
             let color = isDark ? NSColor.white.withAlphaComponent(0.28) : NSColor.black.withAlphaComponent(0.25)
-            if scroller.knobColor != color {
-                scroller.knobColor = color
-                scroller.needsDisplay = true
+            scroller.updateKnobColor(color)
+            if includesHorizontal {
+                let horizontal = scroll.horizontalScroller as? SlimScroller ?? {
+                    let slim = SlimScroller(frame: NSRect(x: 0, y: 0, width: 100, height: SlimScroller.lane))
+                    scroll.horizontalScroller = slim
+                    return slim
+                }()
+                horizontal.updateKnobColor(color)
             }
         }
 
@@ -84,6 +92,12 @@ final class SlimScroller: NSScroller {
 
     var knobColor: NSColor = NSColor.white.withAlphaComponent(0.28)
 
+    func updateKnobColor(_ color: NSColor) {
+        guard knobColor != color else { return }
+        knobColor = color
+        needsDisplay = true
+    }
+
     /// Required for a scroller subclass to be used in the overlay style.
     override class var isCompatibleWithOverlayScrollers: Bool {
         self == SlimScroller.self
@@ -100,10 +114,14 @@ final class SlimScroller: NSScroller {
     override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
 
     override func drawKnob() {
-        let rect = Self.knobRect(slot: rect(for: .knob), in: bounds)
-        guard rect.height > 0 else { return }
+        let slot = rect(for: .knob)
+        let rect = bounds.width > bounds.height
+            ? NSRect(x: slot.minX + 2, y: bounds.midY - Self.knobWidth / 2,
+                     width: max(0, slot.width - 4), height: Self.knobWidth)
+            : Self.knobRect(slot: slot, in: bounds)
+        guard !rect.isEmpty else { return }
         knobColor.setFill()
-        NSBezierPath(roundedRect: rect, xRadius: rect.width / 2, yRadius: rect.width / 2).fill()
+        NSBezierPath(roundedRect: rect, xRadius: Self.knobWidth / 2, yRadius: Self.knobWidth / 2).fill()
     }
 
     /// The same width whatever width AppKit gives the scroller — it widens it

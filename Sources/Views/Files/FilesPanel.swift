@@ -204,6 +204,8 @@ struct FileBrowserView: View {
     var defaultListStyle: FileBrowser.ListStyle = .compact
     var searchShortcut = "⌘F"
 
+    @AppStorage("files.horizontalScrolling") private var horizontalScrolling = false
+
     private let listOutlineOutset: CGFloat = 3
     private let panelCornerRadius: CGFloat = 8
 
@@ -524,6 +526,7 @@ struct FileBrowserView: View {
                     Button("Reset Column Widths") { browser.columnWidths.removeAll() }
                         .disabled(browser.columnWidths.isEmpty)
                 }
+                Toggle("Horizontal Scrolling", isOn: $horizontalScrolling)
             }
             Divider()
             Picker("Sort by", selection: $browser.sortField) {
@@ -560,12 +563,14 @@ struct FileBrowserView: View {
 
     private var list: some View {
         GeometryReader { viewport in
+            let scrollsHorizontally = listStyle == .detailed && horizontalScrolling
             let columns = listStyle == .detailed
                 ? FileListColumns(width: viewport.size.width, requestedMetadata: browser.metadataColumns,
-                                  preferredWidths: browser.columnWidths) : nil
+                                  preferredWidths: browser.columnWidths, scrollsHorizontally: scrollsHorizontally) : nil
             let visibleWidth = max(0, viewport.size.width - SlimScroller.lane)
+            let needsHorizontalScroller = scrollsHorizontally && (columns?.contentWidth ?? 0) > visibleWidth + 0.5
             ScrollViewReader { proxy in
-                ScrollView(.vertical) {
+                ScrollView(needsHorizontalScroller ? [.vertical, .horizontal] : .vertical) {
                     VStack(spacing: 0) {
                         LazyVStack(alignment: .leading, spacing: 1, pinnedViews: .sectionHeaders) {
                             Section {
@@ -587,11 +592,14 @@ struct FileBrowserView: View {
                                 if !browser.visibleFiles.isEmpty { dropTarget() }
                             }
                     }
-                    .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .topLeading)
+                    .frame(maxWidth: .infinity,
+                           minHeight: max(0, viewport.size.height - (needsHorizontalScroller ? SlimScroller.lane : 0)),
+                           alignment: .topLeading)
                     .frame(width: columns.map { max($0.contentWidth, visibleWidth) }, alignment: .leading)
-                    .frame(width: columns.map { _ in visibleWidth }, alignment: .leading)
+                    .frame(width: columns != nil && !needsHorizontalScroller ? visibleWidth : nil, alignment: .leading)
                     .clipped()
-                    .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
+                    .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true,
+                                             includesHorizontal: needsHorizontalScroller))
                 }
                 .task(id: browser.searchReveal?.id) {
                     guard let reveal = browser.searchReveal else { return }
@@ -600,7 +608,7 @@ struct FileBrowserView: View {
                     var transaction = Transaction()
                     transaction.disablesAnimations = true
                     withTransaction(transaction) {
-                        proxy.scrollTo(reveal.path, anchor: .center)
+                        proxy.scrollTo(reveal.path, anchor: UnitPoint(x: 0, y: 0.5))
                     }
                     // Keep the list hidden until its new scroll position is applied.
                     await Task.yield()
@@ -924,6 +932,7 @@ struct FileListColumns {
     private let visibleWidth: CGFloat
     private let widths: [Field: CGFloat]
     private let minimumWidths: [Field: CGFloat]
+    private let scrollsHorizontally: Bool
 
     var contentWidth: CGFloat {
         fields.reduce(2 * Self.inset) { $0 + self[$1] } + CGFloat(fields.count - 1) * Self.spacing
@@ -931,14 +940,35 @@ struct FileListColumns {
 
     subscript(field: Field) -> CGFloat { widths[field, default: 0] }
 
-    init(width: CGFloat, requestedMetadata: Set<Field>, preferredWidths: [Field: CGFloat]) {
+    init(width: CGFloat, requestedMetadata: Set<Field>, preferredWidths: [Field: CGFloat],
+         scrollsHorizontally: Bool = false) {
+        self.scrollsHorizontally = scrollsHorizontally
+        visibleWidth = max(0, width - SlimScroller.lane)
+        if scrollsHorizontally {
+            fields = [.name, .size, .modified] + Field.metadata.filter { requestedMetadata.contains($0) }
+            let minimums: [Field: CGFloat] = [.name: 64, .size: 55, .modified: 58,
+                                              .permissions: 68, .owner: 44, .group: 44]
+            minimumWidths = minimums
+            let defaults: [Field: CGFloat] = [.name: 160, .size: 84, .modified: 164,
+                                              .permissions: 84, .owner: 96, .group: 96]
+            var widths: [Field: CGFloat] = [:]
+            for field in fields {
+                widths[field] = max(minimums[field, default: 0], preferredWidths[field] ?? defaults[field, default: 0])
+            }
+            if preferredWidths[.name] == nil {
+                let otherWidths = fields.dropFirst().reduce(CGFloat.zero) { $0 + widths[$1, default: 0] }
+                let gaps = 2 * Self.inset + CGFloat(fields.count - 1) * Self.spacing
+                widths[.name] = max(widths[.name, default: 0], visibleWidth - otherWidths - gaps)
+            }
+            self.widths = widths
+            return
+        }
         let size = min(84, width * 0.21)
         let date = min(164, width * 0.34, 58 + max(0, width - 270) * 0.5)
         var defaults: [Field: CGFloat] = [.size: size, .modified: date]
         var minimums: [Field: CGFloat] = [.name: 64, .size: min(size, 55), .modified: min(date, 58)]
         var fields: [Field] = [.name, .size, .modified]
         let contentWidth = max(0, width - 2 * Self.inset - SlimScroller.lane)
-        visibleWidth = max(0, width - SlimScroller.lane)
         // Fit columns at their readable minimums before spending space on
         // preferred widths, including the longer date format.
         var spare = contentWidth - 100 - minimums[.size, default: 0]
@@ -979,10 +1009,12 @@ struct FileListColumns {
     }
 
     func resizeRange(for field: Field) -> ClosedRange<Double> {
+        let minimum = Double(minimumWidths[field, default: 0])
+        if scrollsHorizontally { return minimum ... Double.greatestFiniteMagnitude }
         let start = fields.prefix { $0 != field }.reduce(Self.inset) { $0 + self[$1] + Self.spacing }
         // Keep the dragged divider in reach so that its column can shrink again.
         let limit = Self.dividerLimit(visibleWidth: visibleWidth, start: start)
-        return Double(minimumWidths[field, default: 0])...Double(max(self[field], limit))
+        return minimum ... Double(max(self[field], limit))
     }
 
     private static func dividerLimit(visibleWidth: CGFloat, start: CGFloat) -> CGFloat {
