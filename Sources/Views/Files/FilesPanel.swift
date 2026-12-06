@@ -226,17 +226,19 @@ struct FileBrowserView: View {
             toolbar
             HStack(spacing: 8) {
                 pathField
-                tool("magnifyingglass", help: "Search Files", isOn: showingSearch,
-                     tooltip: "Search Files (\(searchShortcut))") {
-                    if showingSearch {
-                        onFocus()
-                        closeSearch()
-                    } else {
-                        openSearch()
+                HStack(spacing: 4) {
+                    tool("magnifyingglass", help: "Search Files", isOn: showingSearch,
+                         tooltip: "Search Files (\(searchShortcut))") {
+                        if showingSearch {
+                            onFocus()
+                            closeSearch()
+                        } else {
+                            openSearch()
+                        }
                     }
+                    .disabled(!browser.canSearchFiles)
+                    viewMenu
                 }
-                .disabled(!browser.canSearchFiles)
-                viewMenu
             }
             if showingSearch {
                 searchField
