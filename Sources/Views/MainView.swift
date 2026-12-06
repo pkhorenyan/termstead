@@ -287,14 +287,13 @@ struct MainView: View {
         return title.map { "Close the connection to \($0)?" } ?? "Close the connection?"
     }
 
-    /// The panes, each with its own tabs (`PaneLayoutView`). Find follows the
-    /// focused pane's tab in front.
+    /// The panes, each with its own tabs (`PaneLayoutView`).
     private var terminalColumn: some View {
         PaneLayoutView()
             // A tab dragged off its strip follows the pointer, inside the
             // panes only: not over the sidebar or the status bar.
             .overlay { TabGhostLayer() }
-            .onChange(of: connectionStore.active?.id) { appState.activeTerminalChanged() }
+            .onChange(of: Set(connectionStore.terminalSearchTargets.map(\.id))) { appState.clearFindResults() }
     }
 }
 

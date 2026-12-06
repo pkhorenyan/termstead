@@ -148,13 +148,17 @@ struct TermsteadApp: App {
             }
             .keyboardShortcut("f", modifiers: .command)
             .disabled(formIsOpen || (appState.searchBrowser(in: connectionStore) == nil && !activeIsTerminal))
-            Button("Find in Active Pane…") { appState.openContextFind(in: connectionStore) }
+            let searchesGroup = appState.searchBrowser(in: connectionStore) == nil
+                && connectionStore.terminalSearchTargets.count > 1
+            Button(searchesGroup ? "Find in Broadcast Panes…" : "Find in Active Pane…") {
+                appState.openContextFind(in: connectionStore)
+            }
                 .keyboardShortcut("f", modifiers: [.command, .option])
                 .disabled(formIsOpen || (appState.searchBrowser(in: connectionStore) == nil && !activeIsTerminal))
-            Button("Find Next") { appState.find(in: connectionStore.active?.terminalView, upward: true) }
+            Button("Find Next") { appState.find(in: connectionStore.terminalSearchTargets.map(\.terminalView), upward: true) }
                 .keyboardShortcut("g", modifiers: .command)
                 .disabled(!activeIsTerminal || appState.findQuery.isEmpty || formIsOpen)
-            Button("Find Previous") { appState.find(in: connectionStore.active?.terminalView, upward: false) }
+            Button("Find Previous") { appState.find(in: connectionStore.terminalSearchTargets.map(\.terminalView), upward: false) }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
                 .disabled(!activeIsTerminal || appState.findQuery.isEmpty || formIsOpen)
         }

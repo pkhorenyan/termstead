@@ -205,6 +205,11 @@ final class ConnectionStore {
         }
     }
 
+    var terminalSearchTargets: [Connection] {
+        guard let source = active, source.kind.hasTerminal else { return [] }
+        return [source] + broadcastTargets(from: source)
+    }
+
     func broadcast(_ data: ArraySlice<UInt8>, from source: Connection) {
         for target in broadcastTargets(from: source) {
             target.terminalView.receiveBroadcast(data)

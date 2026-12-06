@@ -249,7 +249,7 @@ final class AppState {
 
     // MARK: - Find in the terminal
 
-    enum FindStatus { case idle, found, notFound }
+    enum FindStatus: Equatable { case idle, found(Int), notFound }
 
     var isFindOpen = false
     var findQuery = ""
@@ -257,9 +257,8 @@ final class AppState {
     var findStatus: FindStatus = .idle
     /// Bumped by ⌘F so the bar takes focus again when it is already open.
     var findFocusToken = 0
-    /// The terminal the last search ran in, so switching tabs can clear its
-    /// highlight instead of leaving a stale selection behind.
-    @ObservationIgnored private weak var searchedTerminal: SSHTerminalView?
+    /// Keep track of highlights without retaining closed terminal tabs.
+    @ObservationIgnored private let searchedTerminals = NSHashTable<SSHTerminalView>.weakObjects()
 
     func openFind() {
         paneLog.debug("find opened")
@@ -269,26 +268,29 @@ final class AppState {
 
     /// `upward` searches toward older output, which is where anything worth
     /// finding in a terminal usually is — so it is what Return and ⌘G do.
-    func find(in terminal: SSHTerminalView?, upward: Bool) {
-        guard let terminal, !findQuery.isEmpty else { return }
-        if let previous = searchedTerminal, previous !== terminal { previous.endFind() }
-        searchedTerminal = terminal
-        let found = terminal.find(findQuery, upward: upward, caseSensitive: findCaseSensitive)
-        findStatus = found ? .found : .notFound
+    func find(in terminals: [SSHTerminalView], upward: Bool) {
+        guard !terminals.isEmpty, !findQuery.isEmpty else { return }
+        for previous in searchedTerminals.allObjects where !terminals.contains(where: { $0 === previous }) {
+            if previous.showsMatch { previous.endFind() }
+            searchedTerminals.remove(previous)
+        }
+        var matches = 0
+        for terminal in terminals {
+            searchedTerminals.add(terminal)
+            if terminal.find(findQuery, upward: upward, caseSensitive: findCaseSensitive) { matches += 1 }
+        }
+        findStatus = matches > 0 ? .found(matches) : .notFound
     }
 
-    /// Another tab came forward: the query stays, the old tab's match goes.
-    func activeTerminalChanged() {
-        searchedTerminal?.endFind()
-        searchedTerminal = nil
+    func clearFindResults() {
+        for terminal in searchedTerminals.allObjects where terminal.showsMatch { terminal.endFind() }
+        searchedTerminals.removeAllObjects()
         findStatus = .idle
     }
 
     func closeFind() {
         isFindOpen = false
-        findStatus = .idle
-        searchedTerminal?.endFind()
-        searchedTerminal = nil
+        clearFindResults()
     }
 
     /// Closes a tab, or asks first when it still has a live session.

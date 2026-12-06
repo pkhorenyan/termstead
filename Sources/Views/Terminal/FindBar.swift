@@ -1,16 +1,22 @@
 import AppKit
 import SwiftUI
 
-/// Find in the active tab's output, scrollback included (⌘F).
+/// Find in terminal output and scrollback (⌘F).
 ///
 /// SwiftTerm ships a find bar of its own; this one exists because that one
 /// takes its colours from AppKit rather than the theme.
 struct FindBar: View {
     @Environment(AppState.self) private var appState
+    @Environment(ConnectionStore.self) private var connectionStore
     var theme: Theme
     var terminal: SSHTerminalView
 
     @FocusState private var fieldFocused: Bool
+
+    private var scopeLabel: String {
+        let count = connectionStore.terminalSearchTargets.count
+        return count > 1 ? "Find in \(count) terminals" : "Find"
+    }
 
     var body: some View {
         @Bindable var appState = appState
@@ -22,7 +28,7 @@ struct FindBar: View {
                 .padding(.leading, 8)
 
             TextField("", text: $appState.findQuery,
-                      prompt: Text("Find").foregroundStyle(theme.textFaint.color))
+                      prompt: Text(scopeLabel).foregroundStyle(theme.textFaint.color))
                 .textFieldStyle(.plain)
                 .font(SBFont.ui(13))
                 .foregroundStyle(theme.text.color)
@@ -32,23 +38,29 @@ struct FindBar: View {
                     // Return searches up, ⇧Return down; `onSubmit` carries no
                     // event, so the modifier is read from the current one.
                     let down = NSApp.currentEvent?.modifierFlags.contains(.shift) == true
-                    appState.find(in: terminal, upward: !down)
+                    find(upward: !down)
                     fieldFocused = true
                 }
                 .onExitCommand { close() }
-                .onChange(of: appState.findQuery) { appState.findStatus = .idle }
-                .accessibilityLabel("Find in terminal")
+                .onChange(of: appState.findQuery) { appState.clearFindResults() }
+                .accessibilityLabel(scopeLabel)
 
             if appState.findStatus == .notFound {
                 Text("Not found")
                     .font(SBFont.ui(12))
                     .foregroundStyle(theme.ansiRed.color)
                     .fixedSize()
+            } else if case .found(let count) = appState.findStatus,
+                      connectionStore.terminalSearchTargets.count > 1 {
+                Text("\(count)/\(connectionStore.terminalSearchTargets.count) terminals")
+                    .font(SBFont.ui(12))
+                    .foregroundStyle(theme.textMuted.color)
+                    .fixedSize()
             }
 
             Button {
                 appState.findCaseSensitive.toggle()
-                appState.findStatus = .idle
+                appState.clearFindResults()
             } label: {
                 Text("Aa")
                     .font(SBFont.ui(12, .semibold))
@@ -65,10 +77,10 @@ struct FindBar: View {
             .accessibilityAddTraits(appState.findCaseSensitive ? .isSelected : [])
 
             iconButton("chevron.up", help: "Find next — older output (Return, ⌘G)") {
-                appState.find(in: terminal, upward: true)
+                find(upward: true)
             }
             iconButton("chevron.down", help: "Find previous — newer output (⇧Return, ⇧⌘G)") {
-                appState.find(in: terminal, upward: false)
+                find(upward: false)
             }
             iconButton("xmark", help: "Close (Esc)") { close() }
                 .padding(.trailing, 4)
@@ -99,6 +111,10 @@ struct FindBar: View {
         .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 24, height: 24)))
         .help(help)
         .accessibilityLabel(help)
+    }
+
+    private func find(upward: Bool) {
+        appState.find(in: connectionStore.terminalSearchTargets.map(\.terminalView), upward: upward)
     }
 
     private func close() {
