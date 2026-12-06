@@ -139,7 +139,7 @@ final class AppState {
     }
 
     var sidebarTab: SidebarTab = .sessions
-    var fileSearchSidebarFocus: UUID?
+    var focusedFileBrowser: FileBrowser?
     let localFiles = FileBrowser(localFiles: LocalFiles())
 
     /// The sidebar can be put away (View ▸ Hide Sidebar, ⌘B, or the button
@@ -159,6 +159,32 @@ final class AppState {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         isSidebarHidden = defaults.bool(forKey: Self.sidebarHiddenKey)
+    }
+
+    func searchBrowser(in store: ConnectionStore) -> FileBrowser? {
+        guard let tab = store.active else { return nil }
+        if !isSidebarHidden, sidebarTab == .files, let browser = focusedFileBrowser,
+           browser.connectionID == tab.id || (browser === localFiles && tab.kind == .sftp) {
+            return browser
+        }
+        if let browser = focusedFileBrowser, browser.connectionID == tab.id,
+           tab.kind == .sftp {
+            return browser
+        }
+        return tab.kind == .sftp ? tab.fileBrowser : nil
+    }
+
+    @discardableResult
+    func openContextFind(in store: ConnectionStore) -> Bool {
+        guard !isModalOpen else { return false }
+        if let browser = searchBrowser(in: store) {
+            guard browser.canSearchFiles else { return false }
+            browser.searchFocusRequested = true
+            return true
+        }
+        guard store.active?.kind.hasTerminal == true else { return false }
+        openFind()
+        return true
     }
 
     func showLocalFiles() {

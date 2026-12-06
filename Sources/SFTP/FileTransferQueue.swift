@@ -253,7 +253,7 @@ final class FileTransferQueue {
             return
         }
         batches[batch] = nil
-        guard let browser, !browser.isLocal, let connectionID = browser.notificationConnectionID else { return }
+        guard let browser, !browser.isLocal, let connectionID = browser.connectionID else { return }
         TransferNotifications.shared.send(batch: batch, result: result,
                                           connectionID: connectionID, host: browser.notificationHost)
     }

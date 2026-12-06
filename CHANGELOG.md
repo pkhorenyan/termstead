@@ -20,6 +20,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Route Option-F, Command-F, and Option-Command-F to the active local file panel, remote file panel, or terminal. Local file panels now support folder filtering and subfolder search.
+
 - Keep padding around the Settings terminal preview at larger font sizes and align the notification permission button with other settings rows.
 - Use native macOS tooltips for SFTP toolbar buttons and file view options.
 

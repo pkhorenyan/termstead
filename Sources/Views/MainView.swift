@@ -99,6 +99,7 @@ struct MainView: View {
         // the titlebar strip (see `.clipped()` above), so it sets the strip's
         // tone — the sidebar's, which the strip has always shown beside it.
         .background(theme.sidebar.color)
+        .background(PaneSearchInput(onFind: { appState.openContextFind(in: connectionStore) }))
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
             connectionStore.presentsDesktop = false
         }

@@ -112,7 +112,7 @@ struct RemoteFileSearchView: View {
         .help(file.path)
         .contextMenu {
             Button(file.kind == .directory ? "Open Folder" : "Go to Enclosing Folder") { onReveal(file) }
-            Button("Download to Downloads") { browser.download(file) }
+            Button(browser.isLocal ? "Copy to Downloads" : "Download to Downloads") { browser.download(file) }
                 .disabled(browser.transferClient == nil)
             Button("Copy Path") {
                 NSPasteboard.general.clearContents()

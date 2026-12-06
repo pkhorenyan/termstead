@@ -57,7 +57,7 @@ final class FileBrowser {
         var localURL: URL?
     }
 
-    var notificationConnectionID: UUID? { connection?.id }
+    var connectionID: UUID? { connection?.id }
     var notificationHost: String { connection?.fileAccessTitle ?? connection?.title ?? "" }
 
     private(set) var path: String? {
@@ -89,7 +89,7 @@ final class FileBrowser {
 
     private(set) var searchReveal: SearchReveal?
 
-    var canSearchRemoteFiles: Bool { !isLocal && path != nil }
+    var canSearchFiles: Bool { path != nil }
 
     var listStyle: ListStyle?
     var metadataColumns = Set(SortField.metadata)

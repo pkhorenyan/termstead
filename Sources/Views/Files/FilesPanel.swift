@@ -46,7 +46,7 @@ struct FilesPanel: View {
                     FileBrowserView(browser: connection.fileBrowser, title: connection.title)
                         .id(connection.id)
                 } else {
-                    remoteBrowser(for: connection)
+                    FileBrowserView(browser: connection.fileBrowser, title: connection.title)
                         .id(connection.id)
                 }
             } else {
@@ -56,23 +56,6 @@ struct FilesPanel: View {
         } else {
             placeholder("No open tab", "Connect to a session to browse its files here.")
         }
-    }
-
-    private func remoteBrowser(for connection: Connection) -> some View {
-        FileBrowserView(browser: connection.fileBrowser, title: connection.title, searchShortcut: "⌘F")
-            .background(FileSidebarInput(
-                onClick: { inside in appState.fileSearchSidebarFocus = inside ? connection.id : nil },
-                onFind: {
-                    guard !appState.isModalOpen, appState.fileSearchSidebarFocus == connection.id,
-                          connectionStore.active === connection, connection.fileBrowser.canSearchRemoteFiles
-                    else { return false }
-                    connection.fileBrowser.searchFocusRequested = true
-                    return true
-                }
-            ))
-            .onDisappear {
-                if appState.fileSearchSidebarFocus == connection.id { appState.fileSearchSidebarFocus = nil }
-            }
     }
 
     private func placeholder(_ title: String, _ detail: String) -> some View {
@@ -94,15 +77,19 @@ struct FilesPanel: View {
     }
 }
 
-/// Keep the sidebar's Find shortcut ahead of text fields' native Find handling.
-private struct FileSidebarInput: NSViewRepresentable {
-    let onClick: (Bool) -> Void
-    let onFind: () -> Bool
+/// Track the active file panel and handle Find before native text fields.
+struct PaneSearchInput: NSViewRepresentable {
+    var onClick: (Bool) -> Void = { _ in }
+    var onFind: () -> Bool = { false }
 
     func makeNSView(context: Context) -> InputView { InputView() }
     func updateNSView(_ view: InputView, context: Context) {
         view.onClick = onClick
         view.onFind = onFind
+    }
+
+    static func dismantleNSView(_ view: InputView, coordinator: ()) {
+        view.stopMonitoring()
     }
 
     final class InputView: NSView {
@@ -112,10 +99,21 @@ private struct FileSidebarInput: NSViewRepresentable {
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
+        static func isFindShortcut(_ event: NSEvent) -> Bool {
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            guard modifiers == .command || modifiers == .option || modifiers == [.command, .option] else { return false }
+            let key = event.characters(byApplyingModifiers: modifiers.subtracting(.option))?.lowercased()
+            return key == "f" || (event.keyCode == 3 && key == "а")
+        }
+
+        func stopMonitoring() {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stopMonitoring()
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
                 let handled = MainActor.assumeIsolated {
@@ -126,12 +124,8 @@ private struct FileSidebarInput: NSViewRepresentable {
                         self.onClick(self.bounds.contains(self.convert(event.locationInWindow, from: nil)))
                         return false
                     }
-                    guard window.attachedSheet == nil,
-                          event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command
-                    else { return false }
-                    let key = event.charactersIgnoringModifiers?.lowercased()
-                    // Russian layouts can report Cyrillic а for the F key.
-                    return (key == "f" || (event.keyCode == 3 && key == "а")) && self.onFind()
+                    guard window.attachedSheet == nil, Self.isFindShortcut(event) else { return false }
+                    return self.onFind()
                 }
                 return handled ? nil : event
             }
@@ -202,12 +196,13 @@ struct FileBrowserView: View {
 
     @Environment(\.theme) private var theme
     @Environment(ConnectionStore.self) private var connectionStore
+    @Environment(AppState.self) private var appState
     @Bindable var browser: FileBrowser
     var title: String
     var transfer: Transfer? = nil
     var onFocus: () -> Void = {}
     var defaultListStyle: FileBrowser.ListStyle = .compact
-    var searchShortcut = "⌥⌘F"
+    var searchShortcut = "⌘F"
 
     private let listOutlineOutset: CGFloat = 3
     private let panelCornerRadius: CGFloat = 8
@@ -230,18 +225,16 @@ struct FileBrowserView: View {
             toolbar
             HStack(spacing: 8) {
                 pathField
-                if !browser.isLocal {
-                    tool("magnifyingglass", help: "Search Remote Files", isOn: showingSearch,
-                         tooltip: "Search Remote Files (\(searchShortcut))") {
-                        if showingSearch {
-                            onFocus()
-                            closeSearch()
-                        } else {
-                            openSearch()
-                        }
+                tool("magnifyingglass", help: "Search Files", isOn: showingSearch,
+                     tooltip: "Search Files (\(searchShortcut))") {
+                    if showingSearch {
+                        onFocus()
+                        closeSearch()
+                    } else {
+                        openSearch()
                     }
-                    .disabled(!browser.canSearchRemoteFiles)
                 }
+                .disabled(!browser.canSearchFiles)
                 viewMenu
             }
             if showingSearch {
@@ -263,12 +256,22 @@ struct FileBrowserView: View {
 
     var body: some View {
         browserContent
+        .background(PaneSearchInput(onClick: { inside in
+            guard !appState.isModalOpen else { return }
+            if inside {
+                onFocus()
+                appState.focusedFileBrowser = browser
+            } else if appState.focusedFileBrowser === browser {
+                appState.focusedFileBrowser = nil
+            }
+        }))
         .onAppear {
             browser.isShown = true
             browser.start()
             pathText = browser.path ?? ""
         }
         .onDisappear {
+            if appState.focusedFileBrowser === browser { appState.focusedFileBrowser = nil }
             browser.isShown = false
             closeSearch()
         }
@@ -282,6 +285,12 @@ struct FileBrowserView: View {
             renaming = nil
             creatingFolder = false
             pendingDeletion = nil
+        }
+        .onChange(of: listFocused || searchFocused) { _, focused in
+            if focused {
+                onFocus()
+                appState.focusedFileBrowser = browser
+            }
         }
         .onChange(of: browser.nameFilter) { recursiveSearch = nil }
         .onChange(of: browser.showHidden) { recursiveSearch = nil }
@@ -446,8 +455,9 @@ struct FileBrowserView: View {
     }
 
     private func openSearch() {
-        guard browser.canSearchRemoteFiles else { return }
+        guard browser.canSearchFiles else { return }
         onFocus()
+        appState.focusedFileBrowser = browser
         if showingSearch {
             searchFocused = true
         } else {
@@ -456,7 +466,7 @@ struct FileBrowserView: View {
     }
 
     private func applySearchFocusRequest() {
-        guard browser.searchFocusRequested, browser.canSearchRemoteFiles else { return }
+        guard browser.searchFocusRequested, browser.canSearchFiles else { return }
         browser.searchFocusRequested = false
         openSearch()
     }
@@ -753,6 +763,7 @@ struct FileBrowserView: View {
     private func focusList() {
         listFocused = true
         onFocus()
+        appState.focusedFileBrowser = browser
     }
 
     private func dropTarget(into folder: String? = nil) -> some View {

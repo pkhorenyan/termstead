@@ -251,7 +251,10 @@ struct PaneView: View {
                              scrollbackLines: themeStore.scrollbackLines,
                              onStopConfirmingPaste: { themeStore.confirmMultilinePaste = false },
                              takesFocus: isFocused,
-                             onFocus: { connectionStore.focus(pane: pane) })
+                             onFocus: {
+                                 appState.focusedFileBrowser = nil
+                                 connectionStore.focus(pane: pane)
+                             })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .topTrailing) {
                         if appState.isFindOpen && isFocused {
