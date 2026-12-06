@@ -23,6 +23,7 @@ struct TerminalPane: NSViewRepresentable {
     var highlighting: KeywordHighlighter.Mode
     var scrollbackLines: Int
     var onStopConfirmingPaste: () -> Void
+    var receivesBroadcast = false
     /// This pane has the focus: its terminal takes the keyboard when it is
     /// mounted or the focus comes to the pane. The other panes' terminals
     /// leave it where it is.
@@ -46,6 +47,7 @@ struct TerminalPane: NSViewRepresentable {
         TerminalStyle.apply(theme: theme, font: font, to: terminal)
         terminal.copyOnSelect = copyOnSelect
         terminal.applyCursor(shape: cursorShape, blinks: cursorBlinks)
+        terminal.caretViewTracksFocus = !receivesBroadcast
         terminal.rightClickPastes = rightClickPastes
         terminal.scrollWithArrowKeys = scrollWithArrowKeys
         terminal.confirmMultilinePaste = confirmMultilinePaste

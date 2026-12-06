@@ -21,6 +21,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Show active terminal carets in all panes receiving broadcast input.
 - Reveal recursive search results after the file list has scrolled to the selected file, avoiding a flash of the previous directory or scroll position.
 
 - Route Option-F, Command-F, and Option-Command-F to the active local file panel, remote file panel, or terminal. Local file panels now support folder filtering and subfolder search.

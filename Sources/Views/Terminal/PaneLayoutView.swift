@@ -250,6 +250,9 @@ struct PaneView: View {
                              highlighting: themeStore.highlighting,
                              scrollbackLines: themeStore.scrollbackLines,
                              onStopConfirmingPaste: { themeStore.confirmMultilinePaste = false },
+                             receivesBroadcast: connection.state.isRunning
+                                && connectionStore.receivesBroadcast(pane: connectionStore.focusedPane)
+                                && connectionStore.typingReaches(pane: pane),
                              takesFocus: isFocused,
                              onFocus: {
                                  appState.focusedFileBrowser = nil

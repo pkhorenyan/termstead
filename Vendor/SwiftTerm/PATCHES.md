@@ -7,6 +7,11 @@ need Xcode's separately downloaded Metal Toolchain to build.
 Only `Sources/SwiftTerm` is kept (without `Documentation.docc`), and
 `Package.swift` declares the library alone.
 
+## Redraw the macOS caret when focus tracking changes
+
+Changing `caretViewTracksFocus` invalidates the caret immediately. Termstead
+uses this to highlight panes receiving broadcast input as the group changes.
+
 ## Scroll down uses the full width with horizontal margins disabled
 
 `CSI Ps T` used the stored horizontal margins even when margin mode was off.
