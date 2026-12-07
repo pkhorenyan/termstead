@@ -1,10 +1,61 @@
 import AppKit
-import SwiftTerm
+@testable import SwiftTerm
 import Testing
 @testable import Termstead
 
 @MainActor
 struct TerminalBehaviourTests {
+    @Test func broadcastCaretsKeepBlinkingAcrossFocusChanges() throws {
+        for shape in [ThemeStore.CursorShape.block, .underline, .bar] {
+            let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480))
+            view.applyCursor(shape: shape, blinks: true)
+            let layer = try #require(view.caretView.layer)
+            view.caretViewTracksFocus = false
+            #expect(layer.animation(forKey: "opacity") != nil, "joining broadcast starts blinking")
+            #expect(view.becomeFirstResponder())
+            #expect(view.resignFirstResponder())
+            #expect(layer.animation(forKey: "opacity") != nil, "broadcast recipients blink without keyboard focus")
+
+            view.caretViewTracksFocus = true
+            #expect(layer.animation(forKey: "opacity") == nil, "leaving broadcast restores inactive cursor behavior")
+            #expect(view.becomeFirstResponder())
+            #expect(layer.animation(forKey: "opacity") != nil)
+            #expect(view.resignFirstResponder())
+            #expect(layer.animation(forKey: "opacity") == nil)
+
+            view.applyCursor(shape: shape, blinks: false)
+            view.caretViewTracksFocus = false
+            #expect(view.becomeFirstResponder())
+            #expect(view.resignFirstResponder())
+            #expect(layer.animation(forKey: "opacity") == nil, "broadcast honors steady cursor styles")
+        }
+    }
+
+    @Test func broadcastBlinkingFollowsItsOwnWindow() throws {
+        class TestWindow: NSWindow {
+            var key = true
+            override var isKeyWindow: Bool { key }
+        }
+        let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 480),
+                                styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = SSHTerminalView(frame: window.contentView!.bounds)
+        window.contentView!.addSubview(view)
+        view.applyCursor(shape: .block, blinks: true)
+        view.caretViewTracksFocus = false
+        let layer = try #require(view.caretView.layer)
+        #expect(layer.animation(forKey: "opacity") != nil)
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: NSWindow())
+        #expect(layer.animation(forKey: "opacity") != nil, "other windows must not stop this cursor")
+        window.key = false
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        #expect(layer.animation(forKey: "opacity") == nil)
+        window.key = true
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        #expect(layer.animation(forKey: "opacity") != nil)
+    }
+
     @Test func scrollingDownMovesEntireRowsInTheAlternateScreen() {
         let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480))
         let terminal = view.getTerminal()

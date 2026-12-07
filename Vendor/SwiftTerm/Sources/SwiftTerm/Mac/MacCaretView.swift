@@ -21,7 +21,7 @@ class CaretView: NSView, CALayerDelegate {
     var bgColor: CGColor
     var tracksFocus = true {
         didSet {
-            if tracksFocus != oldValue { updateView() }
+            if tracksFocus != oldValue { updateCursorStyle() }
         }
     }
     
@@ -59,7 +59,8 @@ class CaretView: NSView, CALayerDelegate {
     func updateCursorStyle () {
         switch style {
         case .blinkUnderline, .blinkBlock, .blinkBar:
-            updateAnimation(to: true)
+            let activeWindow = terminal?.window?.isKeyWindow ?? true
+            updateAnimation(to: activeWindow && (!tracksFocus || (terminal?.hasFocus ?? true)))
         case .steadyBar, .steadyBlock, .steadyUnderline:
             updateAnimation(to: false)
         }
@@ -104,7 +105,7 @@ class CaretView: NSView, CALayerDelegate {
 
     public var focused: Bool = false {
         didSet {
-            updateView()
+            if focused != oldValue { updateCursorStyle() }
         }
     }
 

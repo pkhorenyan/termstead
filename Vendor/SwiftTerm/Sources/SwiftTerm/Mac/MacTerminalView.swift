@@ -200,24 +200,26 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         // Not used on Mac
     }
     
-    var becomeMainObserver, resignMainObserver: NSObjectProtocol?
+    var becomeKeyObserver, resignKeyObserver: NSObjectProtocol?
     
     deinit {
-        if let becomeMainObserver {
-            NotificationCenter.default.removeObserver (becomeMainObserver)
+        if let becomeKeyObserver {
+            NotificationCenter.default.removeObserver (becomeKeyObserver)
         }
-        if let resignMainObserver {
-            NotificationCenter.default.removeObserver (resignMainObserver)
+        if let resignKeyObserver {
+            NotificationCenter.default.removeObserver (resignKeyObserver)
         }
         progressReportTimer?.invalidate()
         selectionScrollTimer?.invalidate()
     }
     
     func setupFocusNotification() {
-        becomeMainObserver = NotificationCenter.default.addObserver(forName: .init("NSWindowDidBecomeMainNotification"), object: nil, queue: nil) { [unowned self] notification in
+        becomeKeyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: nil) { [weak self] notification in
+            guard let self, notification.object as? NSWindow === self.window else { return }
             self.caretView.updateCursorStyle()
         }
-        resignMainObserver = NotificationCenter.default.addObserver(forName: .init("NSWindowDidResignMainNotification"), object: nil, queue: nil) { [unowned self] notification in
+        resignKeyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: nil) { [weak self] notification in
+            guard let self, notification.object as? NSWindow === self.window else { return }
             self.caretView.disableAnimations()
             self.caretView.updateView()
         }
@@ -611,7 +613,6 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     public override func resignFirstResponder() -> Bool {
         let response = super.resignFirstResponder()
         if response {
-            caretView.disableAnimations()
             hasFocus = false
             terminal.setTerminalFocus(false)
         }

@@ -19,6 +19,10 @@ matches, allowing the last deferred resize to settle correctly. The standard
 
 Changing `caretViewTracksFocus` invalidates the caret immediately. Termstead
 uses this to highlight panes receiving broadcast input as the group changes.
+It also reapplies the blink style when focus or broadcast participation changes,
+so broadcast recipients keep blinking after another pane takes the keyboard.
+Blinking pauses when the terminal's own window loses key status and resumes
+when it becomes key again. Steady cursor styles remain steady.
 
 ## Scroll down uses the full width with horizontal margins disabled
 
