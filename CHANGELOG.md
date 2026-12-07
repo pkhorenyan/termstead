@@ -24,6 +24,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Keep horizontal SFTP scrolling working when resized columns begin to overflow the panel.
 - Show per-pane broadcast controls only on terminal tabs.
 - Keep broadcast input active in the remaining panes when the focused pane leaves the group.
 - Show active terminal carets in all panes receiving broadcast input.

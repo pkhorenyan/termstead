@@ -592,7 +592,8 @@ struct FileBrowserView: View {
             let contentWidth = max(visibleWidth, columns?.contentWidth ?? compactContentWidth)
             let needsHorizontalScroller = horizontalScrolling && contentWidth > visibleWidth + 0.5
             ScrollViewReader { proxy in
-                ScrollView(needsHorizontalScroller ? [.vertical, .horizontal] : .vertical) {
+                // Keep the axes stable as column resizing creates or removes overflow.
+                ScrollView(horizontalScrolling ? [.vertical, .horizontal] : .vertical) {
                     VStack(spacing: 0) {
                         LazyVStack(alignment: .leading, spacing: 1, pinnedViews: .sectionHeaders) {
                             Section {
@@ -623,6 +624,7 @@ struct FileBrowserView: View {
                     .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true,
                                              includesHorizontal: needsHorizontalScroller))
                 }
+                .id(horizontalScrolling)
                 .task(id: browser.searchReveal?.id) {
                     guard let reveal = browser.searchReveal else { return }
                     await Task.yield()
