@@ -24,6 +24,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Keep the terminal scrollbar aligned with the pane during sidebar and window resizing while throttling scrollback reflow.
 - Center the sidebar resize target on its visible divider.
 - Keep horizontal scrolling independent for each file browser, alongside its view mode, sorting, and column widths.
 

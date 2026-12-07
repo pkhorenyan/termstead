@@ -559,11 +559,21 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
 
     open override func setFrameSize(_ newSize: NSSize) {
+        setFrameSize(newSize, resizeTerminal: true)
+    }
+
+    /// Keep the canvas and scroller at the viewport's size while a host
+    /// throttles expensive grid reflows during an interactive resize.
+    /// Call again with `resizeTerminal: true` to apply the final grid size,
+    /// even if the frame itself has not changed. (Termstead patch.)
+    public func setFrameSize(_ newSize: NSSize, resizeTerminal: Bool) {
         super.setFrameSize(newSize)
         updateScrollerFrame()
         updateCursorPosition()
         updateProgressBarFrame()
-        processSizeChange(newSize: frame.size)
+        if resizeTerminal {
+            processSizeChange(newSize: frame.size)
+        }
     }
 
     public override func resizeSubviews(withOldSize oldSize: NSSize) {

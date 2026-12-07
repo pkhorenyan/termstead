@@ -7,6 +7,14 @@ need Xcode's separately downloaded Metal Toolchain to build.
 Only `Sources/SwiftTerm` is kept (without `Documentation.docc`), and
 `Package.swift` declares the library alone.
 
+## Resize the canvas separately from the terminal grid
+
+The macOS view offers `setFrameSize(_:resizeTerminal:)` so the host can move
+the canvas and its trailing scrollbar on every drag event while throttling
+scrollback reflow. Applying the grid size also works when the frame already
+matches, allowing the last deferred resize to settle correctly. The standard
+`setFrameSize(_:)` continues to resize both immediately.
+
 ## Redraw the macOS caret when focus tracking changes
 
 Changing `caretViewTracksFocus` invalidates the caret immediately. Termstead

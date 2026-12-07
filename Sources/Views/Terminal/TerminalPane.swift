@@ -100,6 +100,7 @@ struct TerminalPane: NSViewRepresentable {
             if holdsMounted { mounted?.removeFromSuperview() }
             addSubview(view, positioned: .below, relativeTo: shield)
             mounted = view
+            lastGridSize = nil
             shield.scroller = view.subviews.compactMap { $0 as? NSScroller }.first
             needsLayout = true
             // A tab brought to the front takes the keyboard, the way Terminal's
@@ -166,13 +167,14 @@ struct TerminalPane: NSViewRepresentable {
             }
         }
 
-        /// While a drag resizes the terminal — the sidebar's edge, the
-        /// window's — its size follows at most every `resizeInterval`, then
-        /// lands on the final one. Each change of width makes SwiftTerm reflow
+        /// The canvas follows every drag movement so its scroller stays at
+        /// the viewport's edge. The terminal grid follows at most every
+        /// `resizeInterval`, then lands on the final size. A column change reflows
         /// the whole scrollback: 57 ms a column with 10k lines (Debug), and a
         /// drag changes the width on nearly every mouse move.
         static let resizeInterval: TimeInterval = 0.1
         private var lastResize = Date.distantPast
+        private var lastGridSize: NSSize?
         private var trailingResize = false
 
         override func layout() {
@@ -181,12 +183,19 @@ struct TerminalPane: NSViewRepresentable {
             let target = NSRect(x: inset.left, y: inset.bottom,
                                 width: max(0, bounds.width - inset.left - inset.right),
                                 height: max(0, bounds.height - inset.top - inset.bottom))
-            if mounted.frame.size != target.size, isInteractiveResize,
-               Date().timeIntervalSince(lastResize) < Self.resizeInterval {
-                mounted.frame.origin = target.origin
-                scheduleTrailingResize()
+            mounted.setFrameOrigin(target.origin)
+            if let terminal = mounted as? SwiftTerm.TerminalView {
+                let gridChanged = lastGridSize != target.size
+                let deferGrid = gridChanged && lastGridSize != nil && isInteractiveResize &&
+                    Date().timeIntervalSince(lastResize) < Self.resizeInterval
+                terminal.setFrameSize(target.size, resizeTerminal: !deferGrid)
+                if deferGrid {
+                    scheduleTrailingResize()
+                } else if gridChanged {
+                    lastResize = Date()
+                    lastGridSize = target.size
+                }
             } else {
-                if mounted.frame.size != target.size { lastResize = Date() }
                 mounted.frame = target
             }
             mounted.layoutSubtreeIfNeeded()
