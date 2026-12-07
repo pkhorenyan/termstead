@@ -24,6 +24,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Center the sidebar resize target on its visible divider.
 - Keep horizontal scrolling independent for each file browser, alongside its view mode, sorting, and column widths.
 
 - Keep compact file rows at least as wide as the panel when horizontal scrolling is enabled.

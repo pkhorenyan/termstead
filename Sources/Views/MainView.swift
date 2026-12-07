@@ -44,7 +44,9 @@ struct MainView: View {
                                     growsLeftward: side == .right)
                     .frame(width: SidebarResizeHandle.grabWidth)
                     .resizeCursor()
+                    .offset(x: (side == .left ? 1 : -1) * SidebarResizeHandle.grabWidth / 2)
             }
+            .zIndex(1)
     }
 
     /// The welcome screen whenever no tab is open — saved hosts or not. Its
