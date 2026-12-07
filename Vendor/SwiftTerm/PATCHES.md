@@ -40,6 +40,10 @@ mode. Trackpad deltas accumulate by cell height. DEC private mode 1007 can be
 set, reset and queried by applications and defaults to enabled after a reset.
 The normal buffer also accumulates precise deltas by cell height, including
 momentum. Discrete mouse wheels retain the existing scrollback acceleration.
+Fractional line deltas from non-precise scrolling devices accumulate before
+applying that acceleration or sending application input. A partial positive
+step previously truncated to zero and incorrectly scrolled downward. Remainders
+are cleared when switching between pixel and line units.
 Legacy mouse coordinates are clamped before conversion to a byte so wide
 terminal windows can report wheel input without an integer overflow.
 

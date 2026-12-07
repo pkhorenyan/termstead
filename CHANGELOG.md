@@ -24,6 +24,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Accumulate fractional line scrolling events so tablet input does not stall or scroll in the wrong direction.
 - Keep blinking cursors active in every terminal participating in broadcast input when switching pane focus.
 - Keep the terminal scrollbar aligned with the pane during sidebar and window resizing while throttling scrollback reflow.
 - Center the sidebar resize target on its visible divider.

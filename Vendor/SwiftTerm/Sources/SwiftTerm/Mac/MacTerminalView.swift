@@ -502,6 +502,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         }
     }
     private var pendingScrollDelta: CGFloat = 0
+    private var scrollDeltaIsPrecise = false
 
     /**
      * If set to true, this will call the TerminalViewDelegate's rangeChanged method
@@ -1474,6 +1475,12 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
     
     open override func scrollWheel(with event: NSEvent) {
+        // Pixel and line deltas use different units. Never carry a remainder
+        // from one input type into the other (Termstead patch).
+        if scrollDeltaIsPrecise != event.hasPreciseScrollingDeltas {
+            pendingScrollDelta = 0
+            scrollDeltaIsPrecise = event.hasPreciseScrollingDeltas
+        }
         if event.phase == .began || event.phase == .cancelled { pendingScrollDelta = 0 }
         guard event.phase != .cancelled, event.scrollingDeltaY != 0 else { return }
         let reportsMouse = allowMouseReporting && terminal.mouseMode != .off
@@ -1494,8 +1501,14 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             lines = Int(pendingScrollDelta / rowHeight)
             pendingScrollDelta -= CGFloat(lines) * rowHeight
         } else {
-            pendingScrollDelta = 0
-            let delta = Int(event.scrollingDeltaY)
+            // Tablet drivers can send fractional line deltas without the
+            // precise-scrolling flag. Accumulate them just like pixel input;
+            // truncating each event lost motion and made a positive fraction
+            // take the zero-delta branch of the acceleration curve (downward).
+            pendingScrollDelta += event.scrollingDeltaY
+            let delta = Int(pendingScrollDelta)
+            pendingScrollDelta -= CGFloat(delta)
+            guard delta != 0 else { return }
             if sendsInput {
                 lines = delta
             } else {

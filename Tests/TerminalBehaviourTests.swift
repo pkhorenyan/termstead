@@ -163,6 +163,64 @@ struct TerminalBehaviourTests {
         return (view, recorder)
     }
 
+    private func fractionalWheel(_ delta: Double) throws -> NSEvent {
+        let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                                        wheel1: 0, wheel2: 0, wheel3: 0))
+        event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: delta)
+        let result = try #require(NSEvent(cgEvent: event))
+        try #require(!result.hasPreciseScrollingDeltas && result.scrollingDeltaY == delta)
+        return result
+    }
+
+    @Test func fractionalLineScrollingAccumulatesInBothDirections() throws {
+        let view = terminalWithHistory(scrollback: 1000)
+        view.scroll(toPosition: 0.5)
+        let terminal = view.getTerminal()
+        let start = terminal.getTopVisibleRow()
+        for delta in [0.25, -0.25] {
+            let before = terminal.getTopVisibleRow()
+            for _ in 0..<3 { view.scrollWheel(with: try fractionalWheel(delta)) }
+            #expect(terminal.getTopVisibleRow() == before, "a partial step must not move in either direction")
+            view.scrollWheel(with: try fractionalWheel(delta))
+            #expect(terminal.getTopVisibleRow() == before + (delta > 0 ? -1 : 1))
+        }
+        #expect(terminal.getTopVisibleRow() == start)
+        view.scrollWheel(with: try wheel(2))
+        #expect(terminal.getTopVisibleRow() == start - 3, "keep ordinary mouse-wheel acceleration")
+        view.scrollWheel(with: try wheel(-2))
+        #expect(terminal.getTopVisibleRow() == start)
+    }
+
+    @Test func fractionalLineScrollingWorksForTerminalApplications() throws {
+        let (view, recorder) = recordedTerminal()
+        defer { view.terminate() }
+        view.feed(text: "\u{1b}[?1049h")
+        view.scrollWheel(with: try fractionalWheel(0.5))
+        #expect(recorder.input.isEmpty)
+        view.scrollWheel(with: try fractionalWheel(0.5))
+        #expect(recorder.input == ["\u{1b}[A"])
+
+        view.feed(text: "\u{1b}[?1000h\u{1b}[?1006h")
+        recorder.input = []
+        view.scrollWheel(with: try fractionalWheel(-0.5))
+        #expect(recorder.input.isEmpty)
+        view.scrollWheel(with: try fractionalWheel(-0.5))
+        #expect(recorder.input.count == 1)
+        #expect(recorder.input.first?.hasPrefix("\u{1b}[<65;") == true)
+    }
+
+    @Test func changingScrollUnitsDiscardsTheOldRemainder() throws {
+        let view = terminalWithHistory(scrollback: 1000)
+        let terminal = view.getTerminal()
+        let start = terminal.getTopVisibleRow()
+        let rowHeight = view.getOptimalFrameSize().height / CGFloat(terminal.rows)
+        view.scrollWheel(with: try wheel(Int32(ceil(rowHeight)) - 1, units: .pixel))
+        view.scrollWheel(with: try fractionalWheel(0.75))
+        #expect(terminal.getTopVisibleRow() == start, "pixel remainders must not turn into line deltas")
+        view.scrollWheel(with: try wheel(1, units: .pixel))
+        #expect(terminal.getTopVisibleRow() == start, "line remainders must not turn into pixels")
+    }
+
     @Test func fullScreenScrollingUsesTheCursorModeAndHonorsTheSetting() throws {
         let (view, recorder) = recordedTerminal()
         defer { view.terminate() }
