@@ -5,7 +5,7 @@
 <h1 align="center">Termstead</h1>
 
 <p align="center">
-  <a href="https://github.com/pkhorenyan/termstead/releases/latest"><img src="https://img.shields.io/badge/version-0.14.0-2F6FB5" alt="Version 0.14.0"></a>
+  <a href="https://github.com/pkhorenyan/termstead/releases/latest"><img src="https://img.shields.io/badge/version-0.15.0-2F6FB5" alt="Version 0.15.0"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-2F6FB5?logo=apple&logoColor=white" alt="macOS 14 or later">
   <a href="https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution"><img src="https://img.shields.io/badge/Apple-Notarized-3DA639?logo=apple&logoColor=white" alt="Notarized by Apple"></a>
   <img src="https://img.shields.io/badge/universal-Apple%20Silicon%20%2B%20Intel-2F6FB5" alt="Universal: Apple Silicon and Intel">
@@ -109,7 +109,9 @@
   Mac's files open on the left and the server's files open in the connected
   tab. Drag files and folders between the panels to copy them. The transfer
   queue shows progress, supports cancellation and retry, and stays visible
-  if the connection drops.
+  if the connection drops. Optional macOS notifications report transfer errors
+  or completed batches while the app is in the background. Each file panel has
+  its own view mode, column widths and optional horizontal scrolling.
 - **SFTP beside the terminal and VNC desktop.** The SFTP tab reuses an SSH
   terminal's connection. A VNC tab opens its configured SSH file connection in
   the background, with separate credentials. When enabled, the sidebar opens on
@@ -120,7 +122,9 @@
   the shell's folder the same way.
 - **Import from `~/.ssh/config`** — your existing hosts become sessions in one
   click.
-- **Find in the output** (⌘F), with the scrollback size of your choice.
+- **Find where you are** (⌘F or ⌥F). Search terminal output, or all participating
+  terminals during broadcast input. In a file panel, filter the current folder
+  as you type and press Return to search its subfolders.
 - **Select through the scrollback.** Drag a text selection above or below
   the terminal to scroll automatically. Selections stay readable in light
   themes and stop before the scrollbar.

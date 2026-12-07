@@ -7,10 +7,11 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-07
+
 ### Added
 
-- Enable optional horizontal scrolling in the detailed SFTP file view to keep all selected columns accessible.
-- Offer horizontal scrolling in compact file lists, including the left panel, to reveal long file names.
+- Enable optional horizontal scrolling in compact and detailed file lists, independently for each local or remote panel.
 - Search terminal output across the broadcast group and show how many terminals have a match.
 - Receive native macOS notifications for SFTP transfer errors or completed batches while Termstead is in the background. Choose Off, Errors Only (the default), or Completion and Errors in Settings → Files → Notifications, and allow notifications when prompted.
 - Click a transfer notification to bring its open connection and file panel forward. Interrupted queued transfers remain available for retry after reconnecting.
@@ -18,7 +19,6 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Organize Settings into General, Appearance, Terminal, and Files tabs.
-
 - Highlight SFTP toolbar icons and file view options on hover using the current theme.
 - Reduce work in large SFTP folders and transfer queues, and update server metrics independently of the rest of the status bar.
 
@@ -29,16 +29,13 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Keep the terminal scrollbar aligned with the pane during sidebar and window resizing while throttling scrollback reflow.
 - Center the sidebar resize target on its visible divider.
 - Keep horizontal scrolling independent for each file browser, alongside its view mode, sorting, and column widths.
-
 - Keep compact file rows at least as wide as the panel when horizontal scrolling is enabled.
 - Keep horizontal SFTP scrolling working when resized columns begin to overflow the panel.
 - Show per-pane broadcast controls only on terminal tabs.
 - Keep broadcast input active in the remaining panes when the focused pane leaves the group.
 - Show active terminal carets in all panes receiving broadcast input.
 - Reveal recursive search results after the file list has scrolled to the selected file, avoiding a flash of the previous directory or scroll position.
-
 - Route Option-F, Command-F, and Option-Command-F to the active local file panel, remote file panel, or terminal. Local file panels now support folder filtering and subfolder search.
-
 - Keep padding around the Settings terminal preview at larger font sizes and align the notification permission button with other settings rows.
 - Use native macOS tooltips for SFTP toolbar buttons and file view options.
 
