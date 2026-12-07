@@ -220,6 +220,7 @@ struct FileBrowserView: View {
     @State private var showingSearch = false
     @State private var recursiveSearch: RemoteFileSearchView.Request?
     @State private var isRevealingSearchResult = false
+    @State private var compactContentWidth: CGFloat = 0
     @FocusState private var listFocused: Bool
     @FocusState private var searchFocused: Bool
 
@@ -304,6 +305,9 @@ struct FileBrowserView: View {
             }
         }
         .onChange(of: browser.nameFilter) { recursiveSearch = nil }
+        .onChange(of: browser.visibleFiles, initial: true) { updateCompactContentWidth() }
+        .onChange(of: horizontalScrolling) { updateCompactContentWidth() }
+        .onChange(of: listStyle) { updateCompactContentWidth() }
         .onChange(of: browser.showHidden) { recursiveSearch = nil }
         .onChange(of: browser.transfers.conflict?.id, initial: true) {
             transferConflict = browser.transfers.conflict
@@ -526,8 +530,8 @@ struct FileBrowserView: View {
                     Button("Reset Column Widths") { browser.columnWidths.removeAll() }
                         .disabled(browser.columnWidths.isEmpty)
                 }
-                Toggle("Horizontal Scrolling", isOn: $horizontalScrolling)
             }
+            Toggle("Horizontal Scrolling", isOn: $horizontalScrolling)
             Divider()
             Picker("Sort by", selection: $browser.sortField) {
                 ForEach(FileBrowser.SortField.allCases) { field in
@@ -561,6 +565,23 @@ struct FileBrowserView: View {
         .accessibilityValue(listStyle.rawValue)
     }
 
+    private func updateCompactContentWidth() {
+        guard horizontalScrolling, listStyle == .compact else {
+            compactContentWidth = 0
+            return
+        }
+        let nameAttributes: [NSAttributedString.Key: Any] = [.font: SBFont.nsUI(12.5)]
+        let sizeAttributes: [NSAttributedString.Key: Any] = [.font: SBFont.nsMono(10.5)]
+        compactContentWidth = browser.visibleFiles.reduce(CGFloat.zero) { widest, file in
+            let nameWidth = (file.name as NSString).size(withAttributes: nameAttributes).width
+            let size = file.kind == .file
+                ? ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file) : ""
+            let sizeWidth = (size as NSString).size(withAttributes: sizeAttributes).width
+            let padding = 2 * FileListColumns.inset + 16 + 7 + FileListColumns.spacing
+            return max(widest, ceil(nameWidth + sizeWidth + padding))
+        }
+    }
+
     private var list: some View {
         GeometryReader { viewport in
             let scrollsHorizontally = listStyle == .detailed && horizontalScrolling
@@ -568,7 +589,8 @@ struct FileBrowserView: View {
                 ? FileListColumns(width: viewport.size.width, requestedMetadata: browser.metadataColumns,
                                   preferredWidths: browser.columnWidths, scrollsHorizontally: scrollsHorizontally) : nil
             let visibleWidth = max(0, viewport.size.width - SlimScroller.lane)
-            let needsHorizontalScroller = scrollsHorizontally && (columns?.contentWidth ?? 0) > visibleWidth + 0.5
+            let contentWidth = max(visibleWidth, columns?.contentWidth ?? compactContentWidth)
+            let needsHorizontalScroller = horizontalScrolling && contentWidth > visibleWidth + 0.5
             ScrollViewReader { proxy in
                 ScrollView(needsHorizontalScroller ? [.vertical, .horizontal] : .vertical) {
                     VStack(spacing: 0) {
@@ -595,7 +617,7 @@ struct FileBrowserView: View {
                     .frame(maxWidth: .infinity,
                            minHeight: max(0, viewport.size.height - (needsHorizontalScroller ? SlimScroller.lane : 0)),
                            alignment: .topLeading)
-                    .frame(width: columns.map { max($0.contentWidth, visibleWidth) }, alignment: .leading)
+                    .frame(width: columns != nil || needsHorizontalScroller ? contentWidth : nil, alignment: .leading)
                     .frame(width: columns != nil && !needsHorizontalScroller ? visibleWidth : nil, alignment: .leading)
                     .clipped()
                     .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true,
