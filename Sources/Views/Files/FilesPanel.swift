@@ -618,8 +618,8 @@ struct FileBrowserView: View {
                     .frame(maxWidth: .infinity,
                            minHeight: max(0, viewport.size.height - (needsHorizontalScroller ? SlimScroller.lane : 0)),
                            alignment: .topLeading)
-                    .frame(width: columns != nil || needsHorizontalScroller ? contentWidth : nil, alignment: .leading)
-                    .frame(width: columns != nil && !needsHorizontalScroller ? visibleWidth : nil, alignment: .leading)
+                    .frame(width: contentWidth, alignment: .leading)
+                    .frame(width: horizontalScrolling ? contentWidth : visibleWidth, alignment: .leading)
                     .clipped()
                     .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true,
                                              includesHorizontal: needsHorizontalScroller))
