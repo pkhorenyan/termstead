@@ -24,6 +24,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Keep horizontal scrolling independent for each file browser, alongside its view mode, sorting, and column widths.
+
 - Keep compact file rows at least as wide as the panel when horizontal scrolling is enabled.
 - Keep horizontal SFTP scrolling working when resized columns begin to overflow the panel.
 - Show per-pane broadcast controls only on terminal tabs.

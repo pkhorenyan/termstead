@@ -204,8 +204,6 @@ struct FileBrowserView: View {
     var defaultListStyle: FileBrowser.ListStyle = .compact
     var searchShortcut = "⌘F"
 
-    @AppStorage("files.horizontalScrolling") private var horizontalScrolling = false
-
     private let listOutlineOutset: CGFloat = 3
     private let panelCornerRadius: CGFloat = 8
 
@@ -306,7 +304,7 @@ struct FileBrowserView: View {
         }
         .onChange(of: browser.nameFilter) { recursiveSearch = nil }
         .onChange(of: browser.visibleFiles, initial: true) { updateCompactContentWidth() }
-        .onChange(of: horizontalScrolling) { updateCompactContentWidth() }
+        .onChange(of: browser.horizontalScrolling) { updateCompactContentWidth() }
         .onChange(of: listStyle) { updateCompactContentWidth() }
         .onChange(of: browser.showHidden) { recursiveSearch = nil }
         .onChange(of: browser.transfers.conflict?.id, initial: true) {
@@ -531,7 +529,7 @@ struct FileBrowserView: View {
                         .disabled(browser.columnWidths.isEmpty)
                 }
             }
-            Toggle("Horizontal Scrolling", isOn: $horizontalScrolling)
+            Toggle("Horizontal Scrolling", isOn: $browser.horizontalScrolling)
             Divider()
             Picker("Sort by", selection: $browser.sortField) {
                 ForEach(FileBrowser.SortField.allCases) { field in
@@ -566,7 +564,7 @@ struct FileBrowserView: View {
     }
 
     private func updateCompactContentWidth() {
-        guard horizontalScrolling, listStyle == .compact else {
+        guard browser.horizontalScrolling, listStyle == .compact else {
             compactContentWidth = 0
             return
         }
@@ -584,16 +582,16 @@ struct FileBrowserView: View {
 
     private var list: some View {
         GeometryReader { viewport in
-            let scrollsHorizontally = listStyle == .detailed && horizontalScrolling
+            let scrollsHorizontally = listStyle == .detailed && browser.horizontalScrolling
             let columns = listStyle == .detailed
                 ? FileListColumns(width: viewport.size.width, requestedMetadata: browser.metadataColumns,
                                   preferredWidths: browser.columnWidths, scrollsHorizontally: scrollsHorizontally) : nil
             let visibleWidth = max(0, viewport.size.width - SlimScroller.lane)
             let contentWidth = max(visibleWidth, columns?.contentWidth ?? compactContentWidth)
-            let needsHorizontalScroller = horizontalScrolling && contentWidth > visibleWidth + 0.5
+            let needsHorizontalScroller = browser.horizontalScrolling && contentWidth > visibleWidth + 0.5
             ScrollViewReader { proxy in
                 // Keep the axes stable as column resizing creates or removes overflow.
-                ScrollView(horizontalScrolling ? [.vertical, .horizontal] : .vertical) {
+                ScrollView(browser.horizontalScrolling ? [.vertical, .horizontal] : .vertical) {
                     VStack(spacing: 0) {
                         LazyVStack(alignment: .leading, spacing: 1, pinnedViews: .sectionHeaders) {
                             Section {
@@ -619,12 +617,12 @@ struct FileBrowserView: View {
                            minHeight: max(0, viewport.size.height - (needsHorizontalScroller ? SlimScroller.lane : 0)),
                            alignment: .topLeading)
                     .frame(width: contentWidth, alignment: .leading)
-                    .frame(width: horizontalScrolling ? contentWidth : visibleWidth, alignment: .leading)
+                    .frame(width: browser.horizontalScrolling ? contentWidth : visibleWidth, alignment: .leading)
                     .clipped()
                     .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true,
                                              includesHorizontal: needsHorizontalScroller))
                 }
-                .id(horizontalScrolling)
+                .id(browser.horizontalScrolling)
                 .task(id: browser.searchReveal?.id) {
                     guard let reveal = browser.searchReveal else { return }
                     await Task.yield()

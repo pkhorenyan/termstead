@@ -92,6 +92,7 @@ final class FileBrowser {
     var canSearchFiles: Bool { path != nil }
 
     var listStyle: ListStyle?
+    var horizontalScrolling = false
     var metadataColumns = Set(SortField.metadata)
     var columnWidths: [SortField: CGFloat] = [:]
     var selection: String?
