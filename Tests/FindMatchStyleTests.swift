@@ -19,9 +19,8 @@ struct FindMatchStyleTests {
         let secondary = background.mix(highlight, 0.8)
         var activePixels = 0
         var secondaryPixels = 0
-        let canvasPixels = Int(view.getEffectiveWidth(size: view.bounds.size) * CGFloat(rep.pixelsWide) / view.bounds.width)
         for y in 0..<rep.pixelsHigh {
-            for x in 0..<canvasPixels {
+            for x in 0..<rep.pixelsWide {
                 guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
                 let rgb = RGB(r: Double(c.redComponent), g: Double(c.greenComponent), b: Double(c.blueComponent))
                 if rgb.distance(to: highlight) < 0.03 { activePixels += 1 }
@@ -107,9 +106,8 @@ struct FindMatchStyleTests {
         // The fill's bounding box is the match; inside it, every glyph pixel
         // must be the match's text color, not the cells' own.
         var box: (minX: Int, minY: Int, maxX: Int, maxY: Int)?
-        let canvasPixels = Int(view.getEffectiveWidth(size: view.bounds.size) * CGFloat(rep.pixelsWide) / view.bounds.width)
         for y in 0..<rep.pixelsHigh {
-            for x in 0..<canvasPixels where rgb(x, y).map({ $0.distance(to: theme.findMatch) < 0.02 }) == true {
+            for x in 0..<rep.pixelsWide where rgb(x, y).map({ $0.distance(to: theme.findMatch) < 0.02 }) == true {
                 box = box.map { (min($0.minX, x), min($0.minY, y), max($0.maxX, x), max($0.maxY, y)) } ?? (x, y, x, y)
             }
         }

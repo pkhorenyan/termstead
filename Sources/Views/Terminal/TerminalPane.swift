@@ -130,7 +130,6 @@ struct TerminalPane: NSViewRepresentable {
             paneLog.debug("click in terminal \(ObjectIdentifier(view).hashValue % 10000, privacy: .public): hit \(hit.map { String(describing: type(of: $0)) } ?? "nil", privacy: .public), claims \(hit.map { $0 === view || $0.isDescendant(of: self) } ?? false, privacy: .public)")
             guard let hit, hit === view || hit.isDescendant(of: self) else { return }
             onFocus()
-            if let terminal = view as? SwiftTerm.TerminalView, terminal.isSearchOverviewEvent(event) { return }
             if let keyboardView, window.firstResponder !== keyboardView { window.makeFirstResponder(keyboardView) }
         }
 
@@ -255,7 +254,6 @@ enum TerminalStyle {
         view.matchStyle = .init(fill: theme.findMatch.nsColor, text: theme.onFindMatch.nsColor)
         view.searchHighlightBackgroundColor = theme.terminal.mix(theme.findMatch, 0.8).nsColor
         view.searchHighlightForegroundColor = theme.onFindMatch.nsColor
-        view.searchOverviewColor = theme.findMatch.nsColor
         view.installColors(theme.terminalPalette.map(\.terminalColor))
         // SwiftTerm's font setter clears the selection, so a theme change
         // that set the same font again dropped a find match off the screen.

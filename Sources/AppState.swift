@@ -289,10 +289,6 @@ final class AppState {
     }
 
     func previewFind(in terminals: [SSHTerminalView]) {
-        // Moving the find bar to the clicked pane must keep a marker's result.
-        if !terminals.isEmpty,
-           terminals.allSatisfy({ $0.searchHighlightTerm == findQuery && $0.searchHighlightOptions.caseSensitive == findCaseSensitive }),
-           terminals.contains(where: \.showsMatch) { return }
         clearFindResults()
         guard !findQuery.isEmpty else { return }
         for terminal in terminals {

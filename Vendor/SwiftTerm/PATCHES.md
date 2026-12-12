@@ -18,14 +18,6 @@ end row so a redraw never scans unrelated scrollback or stops after the first
 discarding a manual selection. The existing navigation and copy behavior stays
 separate from the secondary highlights.
 
-The macOS search marks occupy a separate seven-point lane beside the native
-scrollbar. Each mark is aligned with the center of a visible matching text row
-and moves with that row during scrolling. The marks share the visible-search
-cache with text highlighting; no full-history indexing is needed. Wrapped
-continuations also get marks, and clicking one selects the entire original
-match through the host's callback so copy-on-select remains suppressed. The
-scrollbar keeps its original drag target, and wheel events go to the terminal.
-
 ## Resize the canvas separately from the terminal grid
 
 The macOS view offers `setFrameSize(_:resizeTerminal:)` so the host can move

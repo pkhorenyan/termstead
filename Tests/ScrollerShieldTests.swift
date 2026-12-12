@@ -1,22 +1,10 @@
 import AppKit
-@testable import SwiftTerm
+import SwiftTerm
 import Testing
 @testable import Termstead
 
 @MainActor
 struct ScrollerShieldTests {
-    @Test func searchMarksHaveASeparateClickTargetFromTheScrollbar() throws {
-        let (container, terminal) = mounted()
-        terminal.highlightFind("line", caseSensitive: true)
-        terminal.layoutSubtreeIfNeeded()
-        container.layout()
-        let overview = try #require(terminal.searchOverviewView)
-        overview.refresh()
-        let markerFrame = terminal.convert(overview.frame, to: container)
-        #expect(markerFrame.maxX <= container.scrollerShield.frame.minX)
-        let point = NSPoint(x: markerFrame.midX, y: markerFrame.midY)
-        #expect(container.hitTest(point) === overview)
-    }
     private func mounted() -> (TerminalPane.Container, SSHTerminalView) {
         let container = TerminalPane.Container(frame: NSRect(x: 0, y: 0, width: 700, height: 400))
         let terminal = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 700, height: 400))
