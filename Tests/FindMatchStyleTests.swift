@@ -16,9 +16,7 @@ struct FindMatchStyleTests {
         view.cacheDisplay(in: view.bounds, to: rep)
         let background = Theme.graphite.terminal
         let highlight = Theme.graphite.findMatch
-        let secondary = RGB(r: highlight.r * 0.3 + background.r * 0.7,
-                            g: highlight.g * 0.3 + background.g * 0.7,
-                            b: highlight.b * 0.3 + background.b * 0.7)
+        let secondary = background.mix(highlight, 0.8)
         var activePixels = 0
         var secondaryPixels = 0
         for y in 0..<rep.pixelsHigh {
