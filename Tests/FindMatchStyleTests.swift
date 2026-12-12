@@ -1,11 +1,37 @@
 import AppKit
 import Testing
+@testable import SwiftTerm
 @testable import Termstead
 
 /// A find match is drawn as a solid fill with its own text color; a selection
 /// made with the mouse uses the theme's accent tint.
 @MainActor
 struct FindMatchStyleTests {
+    @Test func secondaryMatchesAreDrawnAndTheSelectedMatchStaysBrighter() throws {
+        let (view, pasteboard) = terminal()
+        defer { pasteboard.releaseGlobally() }
+        view.feed(text: "error error")
+        #expect(view.find("error", upward: true, caseSensitive: true))
+        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let background = Theme.graphite.terminal
+        let highlight = Theme.graphite.findMatch
+        let secondary = RGB(r: highlight.r * 0.3 + background.r * 0.7,
+                            g: highlight.g * 0.3 + background.g * 0.7,
+                            b: highlight.b * 0.3 + background.b * 0.7)
+        var activePixels = 0
+        var secondaryPixels = 0
+        for y in 0..<rep.pixelsHigh {
+            for x in 0..<rep.pixelsWide {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let rgb = RGB(r: Double(c.redComponent), g: Double(c.greenComponent), b: Double(c.blueComponent))
+                if rgb.distance(to: highlight) < 0.03 { activePixels += 1 }
+                if rgb.distance(to: secondary) < 0.03 { secondaryPixels += 1 }
+            }
+        }
+        #expect(activePixels > 50)
+        #expect(secondaryPixels > 50, "the unselected occurrence must also be highlighted")
+    }
     // The cursor is hidden: in High contrast it is the yellow of the match.
     private static let output = "boot ok\r\nnginx: \u{1B}[31mERROR\u{1B}[0m upstream timed out\r\ndisk ok\r\n\u{1B}[?25l"
 

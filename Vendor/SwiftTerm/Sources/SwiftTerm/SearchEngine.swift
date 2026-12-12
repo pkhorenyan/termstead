@@ -29,7 +29,7 @@ final class SearchEngine {
         self.lineCache = lineCache
     }
 
-    func find (term: String, startRow: Int, startCol: Int, searchOptions: SearchOptions? = nil) -> SearchResult? {
+    func find (term: String, startRow: Int, startCol: Int, searchOptions: SearchOptions? = nil, endRow: Int? = nil) -> SearchResult? {
         if term.isEmpty {
             return nil
         }
@@ -38,12 +38,13 @@ final class SearchEngine {
         }
 
         lineCache.initLinesCache()
+        let maxRow = min(endRow ?? terminal.displayBuffer.lines.count, terminal.displayBuffer.lines.count)
+        guard startRow < maxRow else { return nil }
 
         var searchPosition = SearchPosition(startCol: startCol, startRow: startRow)
 
         var result = findInLine(term: term, searchPosition: &searchPosition, searchOptions: searchOptions, isReverseSearch: false)
         if result == nil {
-            let maxRow = terminal.displayBuffer.lines.count
             if startRow + 1 < maxRow {
                 for y in (startRow + 1)..<maxRow {
                     searchPosition.startRow = y
@@ -55,7 +56,7 @@ final class SearchEngine {
                 }
             }
         }
-        return result
+        return result.flatMap { $0.row < maxRow ? $0 : nil }
     }
 
     func findNextWithSelection (term: String, searchOptions: SearchOptions? = nil, cachedSearchTerm: String?, previousSelection: SearchSelection?) -> SearchResult? {

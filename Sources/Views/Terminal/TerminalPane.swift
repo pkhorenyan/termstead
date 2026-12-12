@@ -252,6 +252,8 @@ enum TerminalStyle {
         view.selectionStyle = .init(fill: theme.terminalSelection.nsColor,
                                     text: theme.onTerminalSelection?.nsColor)
         view.matchStyle = .init(fill: theme.findMatch.nsColor, text: theme.onFindMatch.nsColor)
+        view.searchHighlightBackgroundColor = theme.terminal.mix(theme.findMatch, 0.3).nsColor
+        view.searchHighlightForegroundColor = theme.ansiText.nsColor
         view.installColors(theme.terminalPalette.map(\.terminalColor))
         // SwiftTerm's font setter clears the selection, so a theme change
         // that set the same font again dropped a find match off the screen.

@@ -52,9 +52,13 @@ extension TerminalView {
     }
 
     /// Clears the current search state and selection.
-    public func clearSearch () {
+    public func clearSearch (clearSelection: Bool = true) {
         search?.reset()
-        selection?.selectNone()
+        if clearSelection { selection?.selectNone() }
+        #if os(macOS)
+        searchHighlightTerm = ""
+        needsDisplay = true
+        #endif
     }
 
     private func applySearchResult (_ result: SearchResult, selection: SelectionService, scrollToResult: Bool) -> Bool {

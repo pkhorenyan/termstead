@@ -19,6 +19,46 @@ final class SearchService {
     private var lastSelection: SearchSelection?
 
     private(set) var lastResult: SearchResult?
+    private var highlightKey: HighlightKey?
+    private var highlightColumns: [Int: IndexSet] = [:]
+
+    private struct HighlightKey: Equatable {
+        var term: String
+        var options: SearchOptions
+        var rows: Range<Int>
+    }
+
+    /// Highlight only visible rows, independently of navigation and selection.
+    /// Cache until the query, viewport or terminal contents change.
+    func highlightedColumns(term: String, options: SearchOptions, rows: Range<Int>) -> [Int: IndexSet] {
+        let key = HighlightKey(term: term, options: options, rows: rows)
+        if highlightKey == key { return highlightColumns }
+        highlightKey = key
+        highlightColumns = [:]
+        let buffer = terminal.displayBuffer
+        guard !term.isEmpty, !rows.isEmpty, rows.lowerBound < buffer.lines.count else { return [:] }
+        var startRow = max(0, rows.lowerBound)
+        // A match may start above the viewport and wrap onto its first row.
+        while startRow > 0 && buffer.lines[startRow].isWrapped { startRow -= 1 }
+        var position = Position(col: 0, row: startRow)
+        while let match = engine.find(term: term, startRow: position.row, startCol: position.col,
+                                      searchOptions: options, endRow: rows.upperBound) {
+            let range = selectionRange(for: match)
+            let first = max(rows.lowerBound, range.start.row)
+            let last = min(rows.upperBound - 1, range.end.row)
+            if first <= last {
+                for row in first...last {
+                    let lower = row == range.start.row ? range.start.col : 0
+                    let upper = row == range.end.row ? range.end.col : terminal.cols
+                    if lower < upper { highlightColumns[row, default: IndexSet()].insert(integersIn: lower..<upper) }
+                }
+            }
+            let next = advancePosition(from: range.start, by: max(match.size, 1))
+            guard Position.compare(position, next) == .before else { break }
+            position = next
+        }
+        return highlightColumns
+    }
 
     init (terminal: Terminal) {
         self.terminal = terminal
@@ -33,12 +73,16 @@ final class SearchService {
      * because the snapshot has direct mappings to buffer line and locations.
     */
     func invalidate () {
+        highlightKey = nil
+        highlightColumns = [:]
         lineCache.invalidate()
         lastResult = nil
         lastSelection = nil
     }
 
     func reset () {
+        highlightKey = nil
+        highlightColumns = [:]
         lineCache.invalidate()
         state.reset()
         lastResult = nil

@@ -271,7 +271,7 @@ final class AppState {
     func find(in terminals: [SSHTerminalView], upward: Bool) {
         guard !terminals.isEmpty, !findQuery.isEmpty else { return }
         for previous in searchedTerminals.allObjects where !terminals.contains(where: { $0 === previous }) {
-            if previous.showsMatch { previous.endFind() }
+            previous.endFind()
             searchedTerminals.remove(previous)
         }
         var matches = 0
@@ -283,9 +283,18 @@ final class AppState {
     }
 
     func clearFindResults() {
-        for terminal in searchedTerminals.allObjects where terminal.showsMatch { terminal.endFind() }
+        for terminal in searchedTerminals.allObjects { terminal.endFind() }
         searchedTerminals.removeAllObjects()
         findStatus = .idle
+    }
+
+    func previewFind(in terminals: [SSHTerminalView]) {
+        clearFindResults()
+        guard !findQuery.isEmpty else { return }
+        for terminal in terminals {
+            searchedTerminals.add(terminal)
+            terminal.highlightFind(findQuery, caseSensitive: findCaseSensitive)
+        }
     }
 
     func closeFind() {

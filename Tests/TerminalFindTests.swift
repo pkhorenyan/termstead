@@ -1,9 +1,86 @@
 import AppKit
 import Testing
+@testable import SwiftTerm
 @testable import Termstead
 
 @MainActor
 struct TerminalFindTests {
+    private func highlights(_ view: SSHTerminalView, rows: Range<Int>) -> [Int: IndexSet] {
+        view.search.highlightedColumns(term: view.searchHighlightTerm, options: view.searchHighlightOptions, rows: rows)
+    }
+
+    @Test func everyOccurrenceIsHighlightedWhileOnlyOneIsSelected() {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        view.feed(text: "error error\r\nERROR\r\n")
+        #expect(view.find("error", upward: true, caseSensitive: false))
+        let columns = highlights(view, rows: 0..<3)
+        #expect(columns[0] == IndexSet(integersIn: 0..<5).union(IndexSet(integersIn: 6..<11)))
+        #expect(columns[1] == IndexSet(integersIn: 0..<5))
+        #expect(view.getSelection()?.lowercased() == "error")
+        view.endFind()
+        #expect(highlights(view, rows: 0..<3).isEmpty)
+    }
+
+    @Test func livePreviewDoesNotMoveScrollbackOrCopyText() async throws {
+        let (view, pasteboard) = terminal()
+        defer { pasteboard.releaseGlobally() }
+        view.feed(text: String(repeating: "ok\r\n", count: 100))
+        view.scroll(toPosition: 0.5)
+        let top = view.getTerminal().getTopVisibleRow()
+        let state = AppState()
+        state.findQuery = "ok"
+        state.previewFind(in: [view])
+        #expect(!view.selectionActive)
+        #expect(view.getTerminal().getTopVisibleRow() == top)
+        #expect(!highlights(view, rows: top..<(top + 3)).isEmpty)
+        try await settle()
+        #expect(pasteboard.string(forType: .string) == nil)
+        state.closeFind()
+        #expect(view.searchHighlightTerm.isEmpty)
+    }
+
+    @Test func highlightsFollowCaseChangesNewOutputAndScrollingPastManyMatches() {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        view.scrollbackLines = 10_000
+        view.feed(text: String(repeating: "error\r\n", count: 1500) + "ERROR\r\n")
+        view.highlightFind("error", caseSensitive: true)
+        #expect(highlights(view, rows: 1499..<1502)[1499] == IndexSet(integersIn: 0..<5))
+        #expect(highlights(view, rows: 1499..<1502)[1500] == nil)
+        view.highlightFind("error", caseSensitive: false)
+        #expect(highlights(view, rows: 1499..<1502)[1500] == IndexSet(integersIn: 0..<5))
+        #expect(highlights(view, rows: 1501..<1502).isEmpty)
+        view.feed(text: "error")
+        #expect(highlights(view, rows: 1501..<1502)[1501] == IndexSet(integersIn: 0..<5))
+    }
+
+    @Test func wrappedAndWideMatchesKeepTheirCellPositions() {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        view.resize(cols: 8, rows: 4)
+        view.feed(text: "123456error\r\n界error")
+        view.highlightFind("error", caseSensitive: true)
+        #expect(highlights(view, rows: 0..<3)[0] == IndexSet(integersIn: 6..<8))
+        #expect(highlights(view, rows: 1..<3)[1] == IndexSet(integersIn: 0..<3), "include a match beginning above the viewport")
+        #expect(highlights(view, rows: 0..<3)[2] == IndexSet(integersIn: 2..<7))
+        view.resize(cols: 20, rows: 4)
+        #expect(highlights(view, rows: 0..<3)[0] == IndexSet(integersIn: 6..<11))
+    }
+
+    @Test func closingPreviewKeepsAManualSelectionAndChangingTargetsClearsHighlights() {
+        let (first, firstBoard) = terminal()
+        let (second, secondBoard) = terminal()
+        defer { firstBoard.releaseGlobally(); secondBoard.releaseGlobally() }
+        let state = AppState()
+        state.findQuery = "ok"
+        state.previewFind(in: [first])
+        first.selectAll(nil)
+        let selected = first.getSelection()
+        state.previewFind(in: [second])
+        #expect(first.searchHighlightTerm.isEmpty)
+        #expect(first.getSelection() == selected)
+        #expect(second.searchHighlightTerm == "ok")
+        state.closeFind()
+        #expect(second.searchHighlightTerm.isEmpty)
+    }
     private func terminal() -> (SSHTerminalView, NSPasteboard) {
         let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("termstead-test-\(UUID().uuidString)"))

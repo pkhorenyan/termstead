@@ -855,14 +855,21 @@ final class SSHTerminalView: LocalProcessTerminalView {
         // already uses the match's colors.
         showsMatch = true
         let options = SearchOptions(caseSensitive: caseSensitive)
+        highlightFind(term, caseSensitive: caseSensitive)
         return upward ? findPrevious(term, options: options) : findNext(term, options: options)
+    }
+
+    /// Preview every visible occurrence without moving the viewport or selection.
+    func highlightFind(_ term: String, caseSensitive: Bool) {
+        searchHighlightOptions = SearchOptions(caseSensitive: caseSensitive)
+        searchHighlightTerm = term
     }
 
     /// Drops the match highlight and the search position.
     func endFind() {
         isFinding = true
         defer { isFinding = false }
-        clearSearch()
+        clearSearch(clearSelection: showsMatch)
         showsMatch = false
     }
 

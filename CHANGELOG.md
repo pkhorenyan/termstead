@@ -7,6 +7,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Highlight every visible terminal search match as you type, with a brighter selected match and independent text selection. Works across broadcast panes and scrollback.
+
 ## [0.15.0] - 2026-12-07
 
 ### Added

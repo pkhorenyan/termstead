@@ -376,6 +376,12 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     /// (Termstead patch, see PATCHES.md)
     public var selectedTextForegroundColor: NSColor?
 
+    /// Termstead: secondary find highlights, independent of the selected match.
+    public var searchHighlightTerm = "" { didSet { if oldValue != searchHighlightTerm { needsDisplay = true } } }
+    public var searchHighlightOptions = SearchOptions() { didSet { if oldValue != searchHighlightOptions { needsDisplay = true } } }
+    public var searchHighlightBackgroundColor = NSColor.findHighlightColor.withAlphaComponent(0.3) { didSet { needsDisplay = true } }
+    public var searchHighlightForegroundColor: NSColor? { didSet { needsDisplay = true } }
+
     func backingScaleFactor () -> CGFloat
     {
         window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1

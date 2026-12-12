@@ -519,7 +519,7 @@ extension TerminalView {
     //
     // Given a line of text with attributes, returns column-aware segments that can be drawn later.
     //
-    func buildAttributedString (row: Int, line: BufferLine, cols: Int) -> ViewLineInfo
+    func buildAttributedString (row: Int, line: BufferLine, cols: Int, searchColumns: IndexSet = []) -> ViewLineInfo
     {
         var segments: [ViewLineSegment] = []
         let selectionColumns = selectedColumnsRange(row: row, cols: cols)
@@ -537,6 +537,14 @@ extension TerminalView {
         var lastAttr: Attribute? = nil
         var lastHasUrl = false
         var lastIsSelected = false
+        var lastIsSearchMatch = false
+        #if os(macOS)
+        let searchFill = searchHighlightBackgroundColor
+        let searchText = searchHighlightForegroundColor
+        #else
+        let searchFill = selectedTextBackgroundColor
+        let searchText: TTColor? = nil
+        #endif
 
         func flushPending() {
             if !pendingText.isEmpty, let attrs = pendingAttrs {
@@ -571,13 +579,15 @@ extension TerminalView {
             }
 
             let isSelected = isColumnSelected(selectionColumns, column: col, width: width)
+            let isSearchMatch = searchColumns.contains(col)
 
             // Flush batch when attributes change
-            if attr != lastAttr || hasUrl != lastHasUrl || isSelected != lastIsSelected {
+            if attr != lastAttr || hasUrl != lastHasUrl || isSelected != lastIsSelected || isSearchMatch != lastIsSearchMatch {
                 flushPending()
                 lastAttr = attr
                 lastHasUrl = hasUrl
                 lastIsSelected = isSelected
+                lastIsSearchMatch = isSearchMatch
             }
 
             let currentAttributes: [NSAttributedString.Key: Any]
@@ -587,6 +597,11 @@ extension TerminalView {
                 if let selectedTextForegroundColor {
                     mutable[.foregroundColor] = selectedTextForegroundColor
                 }
+                currentAttributes = mutable
+            } else if isSearchMatch {
+                var mutable = attributes
+                mutable[.selectionBackgroundColor] = searchFill
+                if let searchText { mutable[.foregroundColor] = searchText }
                 currentAttributes = mutable
             } else {
                 currentAttributes = attributes
@@ -918,6 +933,14 @@ extension TerminalView {
         #endif
 
         let isAltBuffer = terminal.isCurrentBufferAlternate
+        #if os(macOS)
+        let highlightStart = min(max(0, firstRow), displayBuffer.lines.count)
+        let highlightEnd = min(max(highlightStart, lastRow + 1), displayBuffer.lines.count)
+        let highlightedColumns = search.highlightedColumns(term: searchHighlightTerm, options: searchHighlightOptions,
+            rows: highlightStart..<highlightEnd)
+        #else
+        let highlightedColumns: [Int: IndexSet] = [:]
+        #endif
         var virtualPlacementsByImageId: [UInt32: [KittyPlacementRecord]] = [:]
         if !terminal.kittyGraphicsState.placementsByKey.isEmpty {
             for record in terminal.kittyGraphicsState.placementsByKey.values where record.isVirtual && record.isAlternateBuffer == isAltBuffer {
@@ -987,7 +1010,7 @@ extension TerminalView {
             } 
             #endif
             let line = displayBuffer.lines [row]
-            let lineInfo = buildAttributedString(row: row, line: line, cols: displayBuffer.cols)
+            let lineInfo = buildAttributedString(row: row, line: line, cols: displayBuffer.cols, searchColumns: highlightedColumns[row] ?? [])
             let rowBase = lineOrigin.y + cellDimension.height
             var underTextImages: [AppleImage] = []
             var overTextKittyImages: [AppleImage] = []
@@ -1638,6 +1661,7 @@ extension TerminalView {
     public func resize (cols: Int, rows: Int)
     {
         terminal.resize (cols: cols, rows: rows)
+        search?.invalidate()
         sizeChanged (source: terminal)
         terminal.softReset()
     }

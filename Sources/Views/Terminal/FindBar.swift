@@ -13,6 +13,17 @@ struct FindBar: View {
 
     @FocusState private var fieldFocused: Bool
 
+    private struct Preview: Equatable {
+        var query: String
+        var caseSensitive: Bool
+        var targets: [UUID]
+    }
+
+    private var preview: Preview {
+        Preview(query: appState.findQuery, caseSensitive: appState.findCaseSensitive,
+                targets: connectionStore.terminalSearchTargets.map(\.id))
+    }
+
     private var scopeLabel: String {
         let count = connectionStore.terminalSearchTargets.count
         return count > 1 ? "Find in \(count) terminals" : "Find"
@@ -99,6 +110,11 @@ struct FindBar: View {
             await Task.yield()
             guard !Task.isCancelled else { return }
             fieldFocused = true
+        }
+        .task(id: preview) {
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            guard !Task.isCancelled, appState.isFindOpen, appState.findStatus == .idle else { return }
+            appState.previewFind(in: connectionStore.terminalSearchTargets.map(\.terminalView))
         }
     }
 
