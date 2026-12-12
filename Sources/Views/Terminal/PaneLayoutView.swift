@@ -261,10 +261,10 @@ struct PaneView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .topTrailing) {
                         if appState.isFindOpen && isFocused {
-                            // Clear of the scroll bar on the right.
+                            // Leave both the search marks and scrollbar exposed.
                             FindBar(theme: theme, terminal: connection.terminalView)
                                 .padding(.top, 8)
-                                .padding(.trailing, 20)
+                                .padding(.trailing, 32)
                         }
                     }
                     .safeAreaInset(edge: .bottom, spacing: 0) {

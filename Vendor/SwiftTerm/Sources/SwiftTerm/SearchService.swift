@@ -19,6 +19,18 @@ final class SearchService {
     private var lastSelection: SearchSelection?
 
     private(set) var lastResult: SearchResult?
+    private(set) var revision: UInt = 0
+
+    func firstMatch(term: String, options: SearchOptions, startRow: Int, endRow: Int) -> SearchResult? {
+        engine.find(term: term, startRow: startRow, startCol: 0, searchOptions: options, endRow: endRow)
+    }
+
+    func selectResult(_ result: SearchResult, options: SearchOptions) {
+        state.cachedSearchTerm = result.term
+        state.lastSearchOptions = options
+        lastResult = result
+        lastSelection = selection(for: result)
+    }
     private var highlightKey: HighlightKey?
     private var highlightColumns: [Int: IndexSet] = [:]
 
@@ -73,6 +85,7 @@ final class SearchService {
      * because the snapshot has direct mappings to buffer line and locations.
     */
     func invalidate () {
+        revision &+= 1
         highlightKey = nil
         highlightColumns = [:]
         lineCache.invalidate()
@@ -81,6 +94,7 @@ final class SearchService {
     }
 
     func reset () {
+        revision &+= 1
         highlightKey = nil
         highlightColumns = [:]
         lineCache.invalidate()

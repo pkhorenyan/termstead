@@ -861,6 +861,13 @@ final class SSHTerminalView: LocalProcessTerminalView {
 
     /// Preview every visible occurrence without moving the viewport or selection.
     func highlightFind(_ term: String, caseSensitive: Bool) {
+        onSearchOverviewResult = { [weak self] row, column, size in
+            guard let self else { return }
+            self.isFinding = true
+            defer { self.isFinding = false }
+            self.showsMatch = true
+            self.revealSearchResult(row: row, column: column, size: size)
+        }
         searchHighlightOptions = SearchOptions(caseSensitive: caseSensitive)
         searchHighlightTerm = term
     }

@@ -9,6 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Show clickable search marks beside the terminal scrollbar for matches throughout the history, coalescing nearby results and emphasizing the selected match.
 - Highlight every visible terminal search match as you type with bright fills and contrasting text, a stronger selected match, and independent text selection. Works across broadcast panes and scrollback.
 
 ## [0.15.0] - 2026-12-07

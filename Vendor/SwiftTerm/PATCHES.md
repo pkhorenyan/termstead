@@ -18,6 +18,13 @@ end row so a redraw never scans unrelated scrollback or stops after the first
 discarding a manual selection. The existing navigation and copy behavior stays
 separate from the secondary highlights.
 
+The macOS search overview occupies a separate seven-point lane beside the
+native scrollbar. It indexes history in short main-loop batches, coalesces
+nearby matches, and cancels indexing when the query, contents or geometry
+change. Clicking a mark reveals and selects its representative match through
+the host's callback so copy-on-select remains suppressed. The scrollbar keeps
+its original drag target and the overview forwards wheel events to the terminal.
+
 ## Resize the canvas separately from the terminal grid
 
 The macOS view offers `setFrameSize(_:resizeTerminal:)` so the host can move

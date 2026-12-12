@@ -117,6 +117,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
 
     var selection: SelectionService!
     private var scroller: NSScroller!
+    var searchOverviewView: SearchOverviewView?
     
     // Attribute dictionary, maps a console attribute (color, flags) to the corresponding dictionary
     // of attributes for an NSAttributedString
@@ -377,10 +378,17 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     public var selectedTextForegroundColor: NSColor?
 
     /// Termstead: secondary find highlights, independent of the selected match.
-    public var searchHighlightTerm = "" { didSet { if oldValue != searchHighlightTerm { needsDisplay = true } } }
-    public var searchHighlightOptions = SearchOptions() { didSet { if oldValue != searchHighlightOptions { needsDisplay = true } } }
+    public var searchHighlightTerm = "" { didSet { if oldValue != searchHighlightTerm { needsDisplay = true; searchOverviewView?.refresh() } } }
+    public var searchHighlightOptions = SearchOptions() { didSet { if oldValue != searchHighlightOptions { needsDisplay = true; searchOverviewView?.refresh() } } }
     public var searchHighlightBackgroundColor = NSColor.findHighlightColor.withAlphaComponent(0.3) { didSet { needsDisplay = true } }
     public var searchHighlightForegroundColor: NSColor? { didSet { needsDisplay = true } }
+    public var searchOverviewColor = NSColor.findHighlightColor { didSet { searchOverviewView?.needsDisplay = true } }
+    public var onSearchOverviewResult: ((Int, Int, Int) -> Void)?
+
+    public func isSearchOverviewEvent(_ event: NSEvent) -> Bool {
+        guard let overview = searchOverviewView, !overview.isHidden else { return false }
+        return overview.frame.contains(convert(event.locationInWindow, from: nil))
+    }
 
     func backingScaleFactor () -> CGFloat
     {
@@ -432,8 +440,18 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
                 scroller.trailingAnchor.constraint(equalTo: trailingAnchor),
                 scroller.topAnchor.constraint(equalTo: topAnchor),
                 scroller.bottomAnchor.constraint(equalTo: bottomAnchor),
-                scroller.widthAnchor.constraint(equalToConstant: scrollerWidth)
+                scroller.widthAnchor.constraint(equalToConstant: NSScroller.scrollerWidth(for: .regular, scrollerStyle: scrollerStyle))
             ])
+            let overview = SearchOverviewView(terminal: self)
+            overview.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(overview)
+            NSLayoutConstraint.activate([
+                overview.trailingAnchor.constraint(equalTo: scroller.leadingAnchor),
+                overview.topAnchor.constraint(equalTo: topAnchor),
+                overview.bottomAnchor.constraint(equalTo: bottomAnchor),
+                overview.widthAnchor.constraint(equalToConstant: SearchOverviewView.laneWidth)
+            ])
+            searchOverviewView = overview
         }
         scroller.scrollerStyle = scrollerStyle
         scroller.knobProportion = 0.1
@@ -467,7 +485,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
         
     private var scrollerWidth: CGFloat {
-        NSScroller.scrollerWidth(for: .regular, scrollerStyle: scrollerStyle)
+        NSScroller.scrollerWidth(for: .regular, scrollerStyle: scrollerStyle) + SearchOverviewView.laneWidth
     }
 
     /**
@@ -525,6 +543,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         scroller.isEnabled = canScroll
         scroller.doubleValue = scrollPosition
         scroller.knobProportion = scrollThumbsize
+        searchOverviewView?.refresh()
     }
     
     var userScrolling = false
@@ -551,6 +570,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
     
     override public func draw (_ dirtyRect: NSRect) {
+        searchOverviewView?.refresh()
         guard let currentContext = getCurrentGraphicsContext() else {
             return
         }
@@ -1160,6 +1180,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     
     open func selectionChanged(source: Terminal) {
         needsDisplay = true
+        searchOverviewView?.needsDisplay = true
     }
     
     func cut (sender: Any?) {}

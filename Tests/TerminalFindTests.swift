@@ -5,6 +5,75 @@ import Testing
 
 @MainActor
 struct TerminalFindTests {
+    private func waitForOverview(_ overview: SearchOverviewView, until ready: () -> Bool) async throws {
+        for _ in 0..<150 {
+            if ready() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(ready(), "search overview did not finish updating")
+    }
+
+    @Test func overviewFindsHistoryMatchesAndCoalescesDenseMarks() async throws {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        view.scrollbackLines = 5000
+        view.feed(text: (0..<1200).map { [10, 450, 1100].contains($0) ? "error \($0)" : "ok \($0)" }.joined(separator: "\r\n"))
+        view.layoutSubtreeIfNeeded()
+        let overview = try #require(view.searchOverviewView)
+        view.highlightFind("error", caseSensitive: true)
+        overview.refresh()
+        try await waitForOverview(overview) { overview.results.count == 3 }
+        #expect(overview.results.map(\.row) == [10, 450, 1100])
+        #expect(overview.y(forRow: 10) < overview.y(forRow: 1100))
+
+        view.feed(text: "\r\n" + String(repeating: "error\r\n", count: 2000))
+        try await waitForOverview(overview) { (overview.results.last?.row ?? 0) > 3100 }
+        #expect(overview.results.count <= Int(overview.bounds.height / 2) + 2,
+                "dense results should form groups rather than a marker per match")
+        view.endFind()
+        #expect(overview.isHidden && overview.results.isEmpty)
+    }
+
+    @Test func clickingOverviewSelectsAResultWithoutCopyingOrLosingItOnPreview() async throws {
+        let (view, pasteboard) = terminal()
+        defer { pasteboard.releaseGlobally() }
+        view.feed(text: (0..<300).map { $0 == 200 ? "needle" : "line \($0)" }.joined(separator: "\r\n"))
+        view.layoutSubtreeIfNeeded()
+        let state = AppState()
+        state.findQuery = "needle"
+        state.previewFind(in: [view])
+        let overview = try #require(view.searchOverviewView)
+        overview.refresh()
+        try await waitForOverview(overview) { !overview.results.isEmpty }
+        let result = try #require(overview.results.first)
+        #expect(overview.jump(at: NSPoint(x: 3, y: overview.y(forRow: result.row))))
+        #expect(view.showsMatch && view.getSelection() == "needle")
+        #expect(view.getTerminal().getTopVisibleRow() <= result.row)
+        #expect(view.getTerminal().getTopVisibleRow() + view.getTerminal().rows > result.row)
+        state.previewFind(in: [view])
+        #expect(view.getSelection() == "needle", "moving the find bar must not clear a marker click")
+        try await settle()
+        #expect(pasteboard.string(forType: .string) == nil)
+        state.closeFind()
+        #expect(overview.isHidden)
+    }
+
+    @Test func overviewCancelsOldQueriesAndUpdatesOnNewOutput() async throws {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        view.feed(text: "old\r\nnew")
+        view.layoutSubtreeIfNeeded()
+        let overview = try #require(view.searchOverviewView)
+        view.highlightFind("old", caseSensitive: true)
+        view.highlightFind("new", caseSensitive: true)
+        overview.refresh()
+        try await waitForOverview(overview) { overview.results.map(\.row) == [1] }
+        view.feed(text: "\r\nnew")
+        try await waitForOverview(overview) { overview.results.map(\.row) == [1, 2] }
+        view.highlightFind("old", caseSensitive: true)
+        view.endFind()
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(overview.isHidden && overview.results.isEmpty)
+    }
+
     private func highlights(_ view: SSHTerminalView, rows: Range<Int>) -> [Int: IndexSet] {
         view.search.highlightedColumns(term: view.searchHighlightTerm, options: view.searchHighlightOptions, rows: rows)
     }

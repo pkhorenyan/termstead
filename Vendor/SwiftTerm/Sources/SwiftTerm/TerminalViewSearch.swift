@@ -51,7 +51,17 @@ extension TerminalView {
         return false
     }
 
-    /// Clears the current search state and selection.
+    #if os(macOS)
+    /// Selects and reveals a result chosen from the search overview.
+    public func revealSearchResult(row: Int, column: Int, size: Int) {
+        guard !searchHighlightTerm.isEmpty, let selection else { return }
+        let result = SearchResult(term: searchHighlightTerm, col: column, row: row, size: size)
+        search.selectResult(result, options: searchHighlightOptions)
+        _ = applySearchResult(result, selection: selection, scrollToResult: true)
+    }
+    #endif
+
+    /// Clears the current search state and, optionally, selection.
     public func clearSearch (clearSelection: Bool = true) {
         search?.reset()
         if clearSelection { selection?.selectNone() }

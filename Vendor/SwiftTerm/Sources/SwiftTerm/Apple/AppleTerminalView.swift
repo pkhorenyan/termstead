@@ -1635,6 +1635,9 @@ extension TerminalView {
     
     func feedFinish ()
     {
+        #if os(macOS)
+        searchOverviewView?.refresh()
+        #endif
         suspendDisplayUpdates ()
         queuePendingDisplay()
     }
