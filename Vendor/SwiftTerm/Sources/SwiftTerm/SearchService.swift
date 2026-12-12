@@ -21,10 +21,6 @@ final class SearchService {
     private(set) var lastResult: SearchResult?
     private(set) var revision: UInt = 0
 
-    func firstMatch(term: String, options: SearchOptions, startRow: Int, endRow: Int) -> SearchResult? {
-        engine.find(term: term, startRow: startRow, startCol: 0, searchOptions: options, endRow: endRow)
-    }
-
     func selectResult(_ result: SearchResult, options: SearchOptions) {
         state.cachedSearchTerm = result.term
         state.lastSearchOptions = options
@@ -33,6 +29,12 @@ final class SearchService {
     }
     private var highlightKey: HighlightKey?
     private var highlightColumns: [Int: IndexSet] = [:]
+    private var highlightResults: [SearchResult] = []
+
+    func visibleResults(term: String, options: SearchOptions, rows: Range<Int>) -> [SearchResult] {
+        _ = highlightedColumns(term: term, options: options, rows: rows)
+        return highlightResults
+    }
 
     private struct HighlightKey: Equatable {
         var term: String
@@ -47,6 +49,7 @@ final class SearchService {
         if highlightKey == key { return highlightColumns }
         highlightKey = key
         highlightColumns = [:]
+        highlightResults = []
         let buffer = terminal.displayBuffer
         guard !term.isEmpty, !rows.isEmpty, rows.lowerBound < buffer.lines.count else { return [:] }
         var startRow = max(0, rows.lowerBound)
@@ -58,13 +61,18 @@ final class SearchService {
             let range = selectionRange(for: match)
             let first = max(rows.lowerBound, range.start.row)
             let last = min(rows.upperBound - 1, range.end.row)
+            var visible = false
             if first <= last {
                 for row in first...last {
                     let lower = row == range.start.row ? range.start.col : 0
                     let upper = row == range.end.row ? range.end.col : terminal.cols
-                    if lower < upper { highlightColumns[row, default: IndexSet()].insert(integersIn: lower..<upper) }
+                    if lower < upper {
+                        highlightColumns[row, default: IndexSet()].insert(integersIn: lower..<upper)
+                        visible = true
+                    }
                 }
             }
+            if visible { highlightResults.append(match) }
             let next = advancePosition(from: range.start, by: max(match.size, 1))
             guard Position.compare(position, next) == .before else { break }
             position = next
@@ -88,6 +96,7 @@ final class SearchService {
         revision &+= 1
         highlightKey = nil
         highlightColumns = [:]
+        highlightResults = []
         lineCache.invalidate()
         lastResult = nil
         lastSelection = nil
@@ -97,6 +106,7 @@ final class SearchService {
         revision &+= 1
         highlightKey = nil
         highlightColumns = [:]
+        highlightResults = []
         lineCache.invalidate()
         state.reset()
         lastResult = nil

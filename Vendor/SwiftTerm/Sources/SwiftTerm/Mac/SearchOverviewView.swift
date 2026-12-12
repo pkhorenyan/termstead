@@ -1,16 +1,16 @@
 #if os(macOS)
 import AppKit
 
-/// A separate click target beside the native scrollbar. Indexing yields to
-/// the main run loop between small batches and cancels when its input changes.
+/// A separate click target beside the scrollbar, aligned with visible text rows.
 final class SearchOverviewView: NSView {
     static let laneWidth: CGFloat = 7
     private weak var terminalView: TerminalView?
     private var key: Key?
-    private var generation: UInt = 0
-    private var pending: DispatchWorkItem?
-    private var groups: [Int: SearchResult] = [:]
-    private(set) var results: [SearchResult] = []
+    struct Mark {
+        var row: Int
+        var result: SearchResult
+    }
+    private(set) var marks: [Mark] = []
 
     private struct Key: Equatable {
         var term: String
@@ -18,6 +18,8 @@ final class SearchOverviewView: NSView {
         var revision: UInt
         var columns: Int
         var lineCount: Int
+        var topRow: Int
+        var cellHeight: CGFloat
         var height: CGFloat
     }
 
@@ -27,12 +29,11 @@ final class SearchOverviewView: NSView {
         isHidden = true
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel("Search matches in terminal history")
+        setAccessibilityLabel("Search matches in visible terminal rows")
         toolTip = "Click a search mark to jump to its match"
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
-    deinit { pending?.cancel() }
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -41,52 +42,37 @@ final class SearchOverviewView: NSView {
         guard let view = terminalView, let search = view.search else { return }
         let next = Key(term: view.searchHighlightTerm, options: view.searchHighlightOptions,
                        revision: search.revision, columns: view.terminal.cols,
-                       lineCount: view.terminal.displayBuffer.lines.count, height: bounds.height)
+                       lineCount: view.terminal.displayBuffer.lines.count,
+                       topRow: view.terminal.displayBuffer.yDisp,
+                       cellHeight: view.cellDimension.height, height: bounds.height)
         isHidden = next.term.isEmpty
         guard key != next else { return }
         needsDisplay = true
         key = next
-        generation &+= 1
-        pending?.cancel()
-        groups.removeAll(keepingCapacity: true)
-        results = []
-        guard !isHidden, next.height > 4, next.lineCount > 0 else { return }
-        let token = generation
-        let job = DispatchWorkItem { [weak self] in self?.scan(from: 0, generation: token) }
-        pending = job
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: job)
-    }
-
-    private func scan(from firstRow: Int, generation token: UInt) {
-        guard token == generation, let key, let view = terminalView,
-              view.search.revision == key.revision, !isHidden else { return }
-        let deadline = ProcessInfo.processInfo.systemUptime + 0.004
-        var row = firstRow
-        while row < key.lineCount {
-            let end = min(row + 128, key.lineCount)
-            if let result = view.search.firstMatch(term: key.term, options: key.options,
-                                                  startRow: row, endRow: end) {
-                // At most one representative per four-point band, even when
-                // a short query matches millions of cells in the scrollback.
-                let bucket = Int(y(forRow: result.row) / 4)
-                if groups[bucket] == nil { groups[bucket] = result }
-                row = max(row + 1, result.row + 1)
-            } else {
-                row = end
+        marks = []
+        guard !isHidden, next.height > 0, next.cellHeight > 0 else { return }
+        let rows = next.topRow..<max(next.topRow, min(next.lineCount,
+            next.topRow + Int(ceil(next.height / next.cellHeight))))
+        var byRow: [Int: SearchResult] = [:]
+        for result in search.visibleResults(term: next.term, options: next.options, rows: rows) {
+            let range = search.selectionRange(for: result)
+            let first = max(rows.lowerBound, range.start.row)
+            let last = min(rows.upperBound - 1, range.end.row)
+            guard first <= last else { continue }
+            for row in first...last {
+                let lower = row == range.start.row ? range.start.col : 0
+                let upper = row == range.end.row ? range.end.col : next.columns
+                if lower < upper, byRow[row] == nil, y(forRow: row) < bounds.height {
+                    byRow[row] = result
+                }
             }
-            if ProcessInfo.processInfo.systemUptime >= deadline { break }
         }
-        results = groups.values.sorted { $0.row < $1.row }
-        needsDisplay = true
-        if row < key.lineCount {
-            let nextRow = row
-            DispatchQueue.main.async { [weak self] in self?.scan(from: nextRow, generation: token) }
-        }
+        marks = byRow.map { Mark(row: $0.key, result: $0.value) }.sorted { $0.row < $1.row }
     }
 
     func y(forRow row: Int) -> CGFloat {
-        let count = max(1, (key?.lineCount ?? 1) - 1)
-        return 2 + CGFloat(max(0, min(row, count))) / CGFloat(count) * max(0, bounds.height - 4)
+        guard let key else { return 0 }
+        return (CGFloat(row - key.topRow) + 0.5) * key.cellHeight
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -94,26 +80,31 @@ final class SearchOverviewView: NSView {
         view.nativeBackgroundColor.setFill()
         bounds.fill()
         view.searchOverviewColor.withAlphaComponent(0.85).setFill()
-        for result in results {
-            NSRect(x: 2, y: y(forRow: result.row) - 1, width: 3, height: 2).fill()
+        for mark in marks {
+            NSRect(x: 2, y: y(forRow: mark.row) - 1, width: 3, height: 2).fill()
         }
         if let result = view.search.lastResult, view.selection.active,
            view.selection.start.row == result.row, view.selection.start.col == result.col {
-            let rect = NSRect(x: 0.5, y: y(forRow: result.row) - 2, width: bounds.width - 1, height: 4)
-            view.searchOverviewColor.setFill()
-            rect.fill()
-            view.nativeForegroundColor.setStroke()
-            let outline = NSBezierPath(rect: rect)
-            outline.lineWidth = 0.5
-            outline.stroke()
+            let range = view.search.selectionRange(for: result)
+            for mark in marks where mark.row >= range.start.row &&
+                (mark.row < range.end.row || (mark.row == range.end.row && range.end.col > 0)) {
+                let rect = NSRect(x: 0.5, y: y(forRow: mark.row) - 2, width: bounds.width - 1, height: 4)
+                view.searchOverviewColor.setFill()
+                rect.fill()
+                view.nativeForegroundColor.setStroke()
+                let outline = NSBezierPath(rect: rect)
+                outline.lineWidth = 0.5
+                outline.stroke()
+            }
         }
     }
 
     @discardableResult
     func jump(at point: NSPoint) -> Bool {
         guard !isHidden, let view = terminalView, key?.revision == view.search.revision,
-              let result = results.min(by: { abs(y(forRow: $0.row) - point.y) < abs(y(forRow: $1.row) - point.y) }),
-              abs(y(forRow: result.row) - point.y) <= 6 else { return false }
+              let mark = marks.min(by: { abs(y(forRow: $0.row) - point.y) < abs(y(forRow: $1.row) - point.y) }),
+              abs(y(forRow: mark.row) - point.y) <= 6 else { return false }
+        let result = mark.result
         if let navigate = view.onSearchOverviewResult {
             navigate(result.row, result.col, result.size)
         } else {
@@ -127,8 +118,8 @@ final class SearchOverviewView: NSView {
     override func scrollWheel(with event: NSEvent) { terminalView?.scrollWheel(with: event) }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func accessibilityPerformPress() -> Bool {
-        guard let result = results.first else { return false }
-        return jump(at: NSPoint(x: bounds.midX, y: y(forRow: result.row)))
+        guard let mark = marks.first else { return false }
+        return jump(at: NSPoint(x: bounds.midX, y: y(forRow: mark.row)))
     }
 }
 #endif
