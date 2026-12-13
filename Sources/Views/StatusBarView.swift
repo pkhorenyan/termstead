@@ -597,21 +597,50 @@ private struct ServerLoadDetails: View {
         chart("Network sent", value: ServerLoad.rate(load.sendRate),
               samples: history.map { ($0.time, $0.send) }, end: end, scale: scale)
         Divider()
-        VStack(spacing: 6) {
-            detailRow("Default interface", value: network.map { $0.hasDefaultRoute ? $0.interface : "None" } ?? "–")
-            if let network, !network.hasDefaultRoute {
-                detailRow("Address interface", value: network.interface)
+        Text("Active interfaces").font(SBFont.ui(12, .semibold))
+        if let network, !network.interfaces.isEmpty {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(network.interfaces) { interface in
+                        networkInterfaceRow(interface)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            detailRow("IPv4 address", value: network?.ipv4 ?? "–").textSelection(.enabled)
-            if let ipv6 = network?.ipv6 {
-                detailRow("IPv6 address", value: ipv6).textSelection(.enabled)
-            }
-            detailRow("Link speed", value: network?.linkSpeed ?? "–")
-                .help("Link speed reported by the interface")
-        }
-        if !loadedNetwork || network == nil {
-            Text(loadedNetwork ? "Interface information unavailable" : "Reading interface information…")
+            .frame(maxHeight: 180)
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            Text(loadedNetwork
+                 ? (network == nil ? "Interface information unavailable" : "No active interfaces")
+                 : "Reading interface information…")
                 .foregroundStyle(theme.textMuted.color)
+        }
+    }
+
+    private func networkInterfaceRow(_ interface: ServerNetworkDetails.Interface) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(interface.name).font(SBFont.ui(12, .semibold))
+                if interface.isDefault {
+                    Text("Default")
+                        .font(SBFont.ui(10))
+                        .foregroundStyle(theme.accent.color)
+                        .help("Interface used by the default route")
+                }
+                Spacer(minLength: 4)
+                Text(interface.linkSpeed ?? "–")
+                    .foregroundStyle(theme.textSecondary.color)
+                    .help(interface.linkSpeed == nil ? "Link speed unavailable" : "Link speed reported by the interface")
+            }
+            if interface.addresses.isEmpty {
+                Text("No IP address").foregroundStyle(theme.textMuted.color)
+            } else {
+                Text(interface.addresses.joined(separator: "\n"))
+                    .font(SBFont.mono(11))
+                    .foregroundStyle(theme.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
         }
     }
 

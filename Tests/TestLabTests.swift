@@ -774,9 +774,9 @@ final class TestLabTests {
             #expect(processes.contains("PID"))
             #expect(processes.split(whereSeparator: \.isNewline).count > 1)
             let network = try #require(await client.serverNetworkDetails())
-            #expect(network.interface == "eth0")
-            #expect(!network.hasDefaultRoute)
-            #expect(network.ipv4 != nil)
+            let interface = try #require(network.interfaces.first { $0.name == "eth0" })
+            #expect(!interface.isDefault)
+            #expect(!interface.addresses.isEmpty)
             #expect(!connection.loadIsUnsupported)
 
             connection.watchesLoad = false

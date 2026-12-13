@@ -4,15 +4,25 @@ import Testing
 
 @MainActor
 struct ServerLoadTests {
-    @Test func parsesDefaultInterfaceAddressesAndNegotiatedSpeed() throws {
-        let details = try #require(ServerNetworkDetails.parse(
-            "device\teth0\nipv4\t192.0.2.10\nipv6\t2001:db8::10\nspeed\t10000\n"))
-        #expect(details == .init(interface: "eth0", ipv4: "192.0.2.10", ipv6: "2001:db8::10", speedMbps: 10_000))
-        #expect(details.linkSpeed == "10 Gb/s")
-        #expect(ServerNetworkDetails.parse("device\teth0\ndefault\t0\nipv4\t192.0.2.10\n") ==
-                .init(interface: "eth0", ipv4: "192.0.2.10", ipv6: nil, speedMbps: nil, hasDefaultRoute: false))
-        #expect(ServerNetworkDetails.parse("device\twg0\nipv4\t\nipv6\t2001:db8::20\nspeed\t-1\n") ==
-                .init(interface: "wg0", ipv4: nil, ipv6: "2001:db8::20", speedMbps: nil))
+    @Test func parsesMultipleInterfacesWithTheDefaultFirst() throws {
+        let details = try #require(ServerNetworkDetails.parse("""
+        @interfaces
+        link\teth2\t0\t2500
+        link\teth5\t1\t10000
+        link\twg0\t0\t-1
+        address\teth2\t198.51.100.10
+        address\teth5\t192.0.2.10
+        address\teth5\t2001:db8::10
+        address\teth5\t192.0.2.10
+        address\tlo\t127.0.0.1
+        """))
+        #expect(details.interfaces == [
+            .init(name: "eth5", addresses: ["192.0.2.10", "2001:db8::10"], speedMbps: 10_000, isDefault: true),
+            .init(name: "eth2", addresses: ["198.51.100.10"], speedMbps: 2_500, isDefault: false),
+            .init(name: "wg0", addresses: [], speedMbps: nil, isDefault: false)
+        ])
+        #expect(details.interfaces.first?.linkSpeed == "10 Gb/s")
+        #expect(ServerNetworkDetails.parse("@interfaces")?.interfaces.isEmpty == true)
         #expect(ServerNetworkDetails.parse("") == nil)
     }
 

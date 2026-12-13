@@ -175,8 +175,11 @@ enum ServerLoadPreview {
       5083  118.4  compressor
     """
 
-    static let network = ServerNetworkDetails(interface: "eth0", ipv4: "192.0.2.10",
-                                              ipv6: "2001:db8::10", speedMbps: 25_000)
+    static let network = ServerNetworkDetails(interfaces: [
+        .init(name: "eth0", addresses: ["192.0.2.10", "2001:db8::10"], speedMbps: 25_000, isDefault: true),
+        .init(name: "eth1", addresses: ["198.51.100.10"], speedMbps: 2_500, isDefault: false),
+        .init(name: "wg0", addresses: ["203.0.113.10"], speedMbps: nil, isDefault: false)
+    ])
 
     static func history(endingAt now: Date) -> [ServerLoad.Reading] {
         let variations = [0.83, 0.91, 0.96, 0.88, 0.98, 1.0, 0.94, 1.0, 1.0, 1.0]
@@ -189,30 +192,49 @@ enum ServerLoadPreview {
 }
 
 struct ServerNetworkDetails: Equatable, Sendable {
-    var interface: String
-    var ipv4: String?
-    var ipv6: String?
-    var speedMbps: UInt64?
-    var hasDefaultRoute = true
+    struct Interface: Equatable, Sendable, Identifiable {
+        var name: String
+        var addresses: [String]
+        var speedMbps: UInt64?
+        var isDefault: Bool
 
-    var linkSpeed: String? {
-        speedMbps.map { speed in
-            if speed < 1_000 { return "\(speed) Mb/s" }
-            return (Double(speed) / 1_000).formatted(.number.precision(.fractionLength(0...3))) + " Gb/s"
+        var id: String { name }
+
+        var linkSpeed: String? {
+            speedMbps.map { speed in
+                if speed < 1_000 { return "\(speed) Mb/s" }
+                return (Double(speed) / 1_000).formatted(.number.precision(.fractionLength(0...3))) + " Gb/s"
+            }
         }
     }
 
-    /// One field per line, so IPv6 addresses and missing fields are unambiguous.
+    var interfaces: [Interface]
+
     static func parse(_ output: String) -> Self? {
-        var fields: [String: String] = [:]
+        var interfaces: [String: Interface] = [:]
+        var hasReadings = false
         for line in output.split(whereSeparator: \.isNewline) {
-            let pair = line.split(separator: "\t", maxSplits: 1)
-            if pair.count == 2 { fields[String(pair[0])] = String(pair[1]) }
+            if line == "@interfaces" { hasReadings = true; continue }
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+            switch fields.first {
+            case "link" where fields.count == 4 && !fields[1].isEmpty:
+                let name = String(fields[1])
+                let speed = UInt64(fields[3]).flatMap { $0 > 0 ? $0 : nil }
+                interfaces[name] = Interface(name: name, addresses: [], speedMbps: speed, isDefault: fields[2] == "1")
+            case "address" where fields.count == 3 && !fields[2].isEmpty:
+                let name = String(fields[1]), address = String(fields[2])
+                if let interface = interfaces[name], !interface.addresses.contains(address) {
+                    interfaces[name]?.addresses.append(address)
+                }
+            default:
+                break
+            }
         }
-        guard let interface = fields["device"] else { return nil }
-        let speed = fields["speed"].flatMap(UInt64.init).flatMap { $0 > 0 ? $0 : nil }
-        return Self(interface: interface, ipv4: fields["ipv4"], ipv6: fields["ipv6"],
-                    speedMbps: speed, hasDefaultRoute: fields["default"] != "0")
+        guard hasReadings else { return nil }
+        return Self(interfaces: interfaces.values.sorted {
+            if $0.isDefault != $1.isDefault { return $0.isDefault }
+            return $0.name < $1.name
+        })
     }
 }
 
@@ -366,29 +388,25 @@ enum ServerLoadScript {
         END { if(chosen!="") print chosen }
       '
     }
-    address() {
-      ip "$1" -o addr show dev "$device" scope global 2>/dev/null | awk '
-        $3=="inet" || $3=="inet6" {
-          if($0 !~ /[[:space:]](tentative|deprecated|dadfailed)[[:space:]]/) {
-            sub(/\/.*/, "", $4); print $4; exit
-          }
-        }
-      '
-    }
-    device=$(default_device -4)
-    [ -n "$device" ] || device=$(default_device -6)
-    has_default=1
-    if [ -z "$device" ]; then
-      has_default=0
-      device=$(ip -o addr show scope global 2>/dev/null | awk '
-        ($3=="inet" || $3=="inet6") && $0 !~ /[[:space:]](tentative|deprecated|dadfailed)[[:space:]]/ {
-          sub(/@.*/, "", $2); print $2; exit
-        }')
-    fi
-    [ -n "$device" ] || exit 0
-    printf 'device\t%s\ndefault\t%s\nipv4\t%s\nipv6\t%s\n' "$device" "$has_default" "$(address -4)" "$(address -6)"
-    speed=$(cat "/sys/class/net/$device/speed" 2>/dev/null)
-    printf 'speed\t%s\n' "$speed"
+    links=$(ip -o link show up 2>/dev/null) || exit 0
+    default4=$(default_device -4)
+    default6=$(default_device -6)
+    printf '@interfaces\n'
+    printf '%s\n' "$links" | awk '
+      NF>=3 && $3 !~ /LOOPBACK|NO-CARRIER|LOWERLAYERDOWN/ {
+        sub(/:$/, "", $2); sub(/@.*/, "", $2); print $2
+      }
+    ' | while IFS= read -r device; do
+      is_default=0
+      if [ "$device" = "$default4" ] || [ "$device" = "$default6" ]; then is_default=1; fi
+      speed=$(cat "/sys/class/net/$device/speed" 2>/dev/null)
+      printf 'link\t%s\t%s\t%s\n' "$device" "$is_default" "$speed"
+    done
+    ip -o addr show scope global 2>/dev/null | awk '
+      ($3=="inet" || $3=="inet6") && $0 !~ /[[:space:]](tentative|deprecated|dadfailed)[[:space:]]/ {
+        sub(/@.*/, "", $2); sub(/\/.*/, "", $4); printf "address\t%s\t%s\n", $2, $4
+      }
+    '
     """#
 
     // /proc is available on small Linux hosts that ship BusyBox ps. Sample
