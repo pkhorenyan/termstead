@@ -33,10 +33,36 @@ final class SearchService {
     func highlightedColumns(term: String, options: SearchOptions, rows: Range<Int>) -> [Int: IndexSet] {
         let key = HighlightKey(term: term, options: options, rows: rows)
         if highlightKey == key { return highlightColumns }
+        let previous = highlightKey
         highlightKey = key
-        highlightColumns = [:]
         let buffer = terminal.displayBuffer
-        guard !term.isEmpty, !rows.isEmpty, rows.lowerBound < buffer.lines.count else { return [:] }
+        let visible = rows.clamped(to: 0..<buffer.lines.count)
+        guard !term.isEmpty, !visible.isEmpty else {
+            highlightColumns = [:]
+            return [:]
+        }
+
+        if !options.regex && !options.wholeWord {
+            // Keep at most one viewport. Scrolling only exposes a strip of
+            // new rows, even when the first row starts mid-way through JSON.
+            if let previous, previous.term == term, previous.options == options,
+               previous.rows.overlaps(visible) {
+                highlightColumns = highlightColumns.filter { visible.contains($0.key) }
+                if visible.lowerBound < previous.rows.lowerBound {
+                    highlightLiteral(term, options, rows: visible.lowerBound..<previous.rows.lowerBound)
+                }
+                if visible.upperBound > previous.rows.upperBound {
+                    highlightLiteral(term, options, rows: previous.rows.upperBound..<visible.upperBound)
+                }
+            } else {
+                highlightColumns = [:]
+                highlightLiteral(term, options, rows: visible)
+            }
+            return highlightColumns
+        }
+
+        // Regex and whole-word searches require the full logical line.
+        highlightColumns = [:]
         var startRow = max(0, rows.lowerBound)
         // A match may start above the viewport and wrap onto its first row.
         while startRow > 0 && buffer.lines[startRow].isWrapped { startRow -= 1 }
@@ -58,6 +84,63 @@ final class SearchService {
             position = next
         }
         return highlightColumns
+    }
+
+    /// Scan a bounded slice of each wrapped line once. NSString reports UTF-16
+    /// offsets, so map them to cells while copying text instead of walking
+    /// from the start of the logical line again for every match.
+    private func highlightLiteral(_ term: String, _ options: SearchOptions, rows: Range<Int>) {
+        let buffer = terminal.displayBuffer
+        let cols = max(terminal.cols, 1)
+        let compare: NSString.CompareOptions = options.caseSensitive ? [] : .caseInsensitive
+        // Allow two cells per character and a wrap pad before a wide glyph.
+        let margin = 1 + 2 * term.utf8.count / max(cols - 1, 1)
+        var row = rows.lowerBound
+        while row > max(0, rows.lowerBound - margin), buffer.lines[row].isWrapped { row -= 1 }
+        let limit = min(buffer.lines.count, rows.upperBound + margin)
+        var text = ""
+        var cells: [Range<Int>] = []
+        while row < rows.upperBound {
+            text.removeAll(keepingCapacity: true)
+            cells.removeAll(keepingCapacity: true)
+            repeat {
+                let line = buffer.lines[row]
+                let wraps = row + 1 < buffer.lines.count && buffer.lines[row + 1].isWrapped
+                var end = min(cols, wraps ? line.count : min(line.count, line.getTrimmedLength()))
+                if wraps, end > 0, line[end - 1].code == 0, line[end - 1].width <= 1,
+                   buffer.lines[row + 1].getWidth(index: 0) == 2 { end -= 1 }
+                var col = 0
+                while col < end {
+                    let cell = line[col]
+                    let char: Character = cell.code == 0 ? " " : terminal.getCharacter(for: cell)
+                    text.append(char)
+                    let width = cell.width == 2 && col + 1 < end && line[col + 1].code == 0 ? 2 : 1
+                    let start = row * cols + col
+                    for _ in char.utf16 { cells.append(start..<(start + width)) }
+                    col += width
+                }
+                row += 1
+                if !wraps { break }
+            } while row < limit
+
+            let string = text as NSString
+            var cursor = 0
+            while cursor < string.length {
+                let match = string.range(of: term, options: compare,
+                                         range: NSRange(location: cursor, length: string.length - cursor))
+                guard match.location != NSNotFound, match.length > 0 else { break }
+                cursor = NSMaxRange(match)
+                let start = max(cells[match.location].lowerBound, rows.lowerBound * cols)
+                let end = min(cells[cursor - 1].upperBound, rows.upperBound * cols)
+                var index = start
+                while index < end {
+                    let y = index / cols
+                    let next = min(end, (y + 1) * cols)
+                    highlightColumns[y, default: IndexSet()].insert(integersIn: (index % cols)..<(next - y * cols))
+                    index = next
+                }
+            }
+        }
     }
 
     init (terminal: Terminal) {

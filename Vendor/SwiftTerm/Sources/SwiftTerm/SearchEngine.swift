@@ -39,33 +39,23 @@ final class SearchEngine {
 
         lineCache.initLinesCache()
         let maxRow = min(endRow ?? terminal.displayBuffer.lines.count, terminal.displayBuffer.lines.count)
-        guard startRow < maxRow else { return nil }
+        guard startRow >= 0, startRow < maxRow else { return nil }
 
-        var searchPosition = SearchPosition(startCol: startCol, startRow: startRow)
-
-        var result = findInLine(term: term, searchPosition: &searchPosition, searchOptions: searchOptions, isReverseSearch: false)
-        if result == nil {
-            if startRow + 1 < maxRow {
-                for y in (startRow + 1)..<maxRow {
-                    searchPosition.startRow = y
-                    searchPosition.startCol = 0
-                    result = findInLine(term: term, searchPosition: &searchPosition, searchOptions: searchOptions, isReverseSearch: false)
-                    if result != nil {
-                        break
-                    }
-                }
+        let lines = terminal.displayBuffer.lines
+        for row in startRow..<maxRow {
+            // The first search already consumed every continuation of this
+            // logical line. A miss must not rescan it once per screen row.
+            if row > startRow && lines[row].isWrapped { continue }
+            var position = SearchPosition(startCol: row == startRow ? startCol : 0, startRow: row)
+            if let result = findInLine(term: term, searchPosition: &position,
+                                       searchOptions: searchOptions, isReverseSearch: false) {
+                return result.row < maxRow ? result : nil
             }
         }
-        return result.flatMap { $0.row < maxRow ? $0 : nil }
+        return nil
     }
 
     func findNextWithSelection (term: String, searchOptions: SearchOptions? = nil, cachedSearchTerm: String?, previousSelection: SearchSelection?) -> SearchResult? {
-        if term.isEmpty {
-            return nil
-        }
-
-        lineCache.initLinesCache()
-
         var startCol = 0
         var startRow = 0
         if let previousSelection {
@@ -78,41 +68,11 @@ final class SearchEngine {
             }
         }
 
-        var searchPosition = SearchPosition(startCol: startCol, startRow: startRow)
-        var result = findInLine(term: term, searchPosition: &searchPosition, searchOptions: searchOptions, isReverseSearch: false)
-
-        if result == nil {
-            let maxRow = terminal.displayBuffer.lines.count
-            if startRow + 1 < maxRow {
-                for y in (startRow + 1)..<maxRow {
-                    searchPosition.startRow = y
-                    searchPosition.startCol = 0
-                    result = findInLine(term: term, searchPosition: &searchPosition, searchOptions: searchOptions, isReverseSearch: false)
-                    if result != nil {
-                        break
-                    }
-                }
-            }
+        if let result = find(term: term, startRow: startRow, startCol: startCol, searchOptions: searchOptions) {
+            return result
         }
-
-        if result == nil && startRow != 0 {
-            for y in 0..<startRow {
-                searchPosition.startRow = y
-                searchPosition.startCol = 0
-                result = findInLine(term: term, searchPosition: &searchPosition, searchOptions: searchOptions, isReverseSearch: false)
-                if result != nil {
-                    break
-                }
-            }
-        }
-
-        if result == nil, let previousSelection {
-            searchPosition.startRow = previousSelection.start.row
-            searchPosition.startCol = 0
-            result = findInLine(term: term, searchPosition: &searchPosition, searchOptions: searchOptions, isReverseSearch: false)
-        }
-
-        return result
+        guard previousSelection != nil else { return nil }
+        return find(term: term, startRow: 0, startCol: 0, searchOptions: searchOptions, endRow: startRow + 1)
     }
 
     func findPreviousWithSelection (term: String, searchOptions: SearchOptions? = nil, cachedSearchTerm: String?, previousSelection: SearchSelection?) -> SearchResult? {
@@ -206,23 +166,18 @@ final class SearchEngine {
     }
 
     private func findInLine (term: String, searchPosition: inout SearchPosition, searchOptions: SearchOptions? = nil, isReverseSearch: Bool = false) -> SearchResult? {
-        let row = searchPosition.startRow
-        let col = searchPosition.startCol
+        var row = searchPosition.startRow
+        var col = searchPosition.startCol
         let buffer = terminal.displayBuffer
+        guard row >= 0 && row < buffer.lines.count else { return nil }
 
-        guard row >= 0 && row < buffer.lines.count else {
+        if isReverseSearch && row > 0 && buffer.lines[row].isWrapped {
+            searchPosition.startCol += terminal.cols
             return nil
         }
-
-        let firstLine = buffer.lines[row]
-        if firstLine.isWrapped {
-            if isReverseSearch {
-                searchPosition.startCol += terminal.cols
-                return nil
-            }
-            searchPosition.startRow -= 1
-            searchPosition.startCol += terminal.cols
-            return findInLine(term: term, searchPosition: &searchPosition, searchOptions: searchOptions, isReverseSearch: isReverseSearch)
+        while row > 0 && buffer.lines[row].isWrapped {
+            row -= 1
+            col += terminal.cols
         }
 
         var cache = lineCache.getLineFromCache(row: row)

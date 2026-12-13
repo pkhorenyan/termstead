@@ -65,6 +65,37 @@ struct TerminalFindTests {
         #expect(highlights(view, rows: 0..<3)[0] == IndexSet(integersIn: 6..<11))
     }
 
+    @Test func longWrappedLineHighlightsOnlyTheViewportAndTracksScrolling() {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 460))
+        view.scrollbackLines = 10_000
+        view.resize(cols: 100, rows: 30)
+        view.feed(text: String(repeating: "s012345678", count: 8_000))
+        view.highlightFind("s", caseSensitive: false)
+        let expected = IndexSet(stride(from: 0, to: 100, by: 10))
+        for rows in [770..<800, 769..<799, 780..<790, 760..<800, 0..<30] {
+            let result = highlights(view, rows: rows)
+            #expect(result.count == rows.count)
+            #expect(rows.allSatisfy { result[$0] == expected })
+        }
+        #expect(!view.find("absent", upward: false, caseSensitive: false))
+        #expect(view.find("s012", upward: false, caseSensitive: false))
+        #expect(view.getSelection() == "s012")
+    }
+
+    @Test func bothEdgesOfTheViewportAndWideCharactersMapToTheRightCells() {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        view.resize(cols: 8, rows: 5)
+        view.feed(text: "123456ERRORxxERROR\r\n界界ERROR")
+        view.highlightFind("error", caseSensitive: false)
+        #expect(highlights(view, rows: 1..<2)[1] == IndexSet(integersIn: 0..<3).union(IndexSet(integersIn: 5..<8)))
+        let shifted = highlights(view, rows: 1..<5)
+        #expect(shifted[2] == IndexSet(integersIn: 0..<2))
+        #expect(shifted[3] == IndexSet(integersIn: 4..<8))
+        #expect(shifted[4] == IndexSet(integer: 0))
+        view.highlightFind("界", caseSensitive: true)
+        #expect(highlights(view, rows: 3..<4)[3] == IndexSet(integersIn: 0..<4))
+    }
+
     @Test func closingPreviewKeepsAManualSelectionAndChangingTargetsClearsHighlights() {
         let (first, firstBoard) = terminal()
         let (second, secondBoard) = terminal()

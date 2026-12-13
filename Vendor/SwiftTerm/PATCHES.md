@@ -10,11 +10,13 @@ Only `Sources/SwiftTerm` is kept (without `Documentation.docc`), and
 ## Highlight every visible search match
 
 The macOS renderer draws secondary search matches separately from the active
-selection. SearchService caches cell ranges for the visible rows and searches
-only that range, including matches wrapped from above the viewport. The cache
-is invalidated on new output and resizing. SearchEngine accepts an exclusive
-end row so a redraw never scans unrelated scrollback or stops after the first
-1,000 matches. `clearSearch(clearSelection:)` allows closing a preview without
+selection. For literal searches SearchService scans the visible rows plus
+enough wrapped text to match across either edge. It maps UTF-16 offsets to
+terminal cells in one pass, including wide glyphs. Scrolling reuses the rows
+still visible. Output and resizing invalidate the cache. Forward navigation
+skips continuation rows already searched as part of the same logical line.
+Regex and whole-word previews use SearchEngine with an exclusive end row.
+`clearSearch(clearSelection:)` allows closing a preview without
 discarding a manual selection. The existing navigation and copy behavior stays
 separate from the secondary highlights.
 

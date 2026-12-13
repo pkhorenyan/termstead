@@ -11,6 +11,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Retry Mac editor saves when the same SFTP connection reconnects. If the remote file changed or the tab closed before upload, retrieve the local copy from File → Show Local SFTP Edits in Finder.
 - Check the partial upload against the local file before resuming, including when a changed file has the same size and modification date.
+- Keep terminal search responsive on long wrapped lines such as single-line JSON by calculating highlights only around the visible rows.
 
 ### Removed
 
