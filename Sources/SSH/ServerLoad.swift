@@ -34,6 +34,33 @@ struct ServerLoad: Equatable, Sendable {
         var send: Double?
     }
 
+    static let historyDuration: TimeInterval = 60
+    static let chartGap: TimeInterval = 7
+    typealias ChartSample = (time: Date, value: Double?)
+
+    static func trimHistory(_ history: inout [Reading], endingAt end: Date) {
+        let start = end.addingTimeInterval(-historyDuration)
+        // Keep one reading before the boundary to interpolate its value.
+        if let firstVisible = history.firstIndex(where: { $0.time >= start }), firstVisible > 1 {
+            history.removeFirst(firstVisible - 1)
+        }
+    }
+
+    static func chartSamples(_ samples: [ChartSample], endingAt end: Date) -> [ChartSample] {
+        let start = end.addingTimeInterval(-historyDuration)
+        guard let firstVisible = samples.firstIndex(where: { $0.time >= start }) else { return [] }
+        let visible = samples[firstVisible...]
+        guard firstVisible > 0 else { return Array(visible) }
+        let before = samples[firstVisible - 1]
+        let first = samples[firstVisible]
+        let interval = first.time.timeIntervalSince(before.time)
+        guard first.time > start, interval > 0, interval < chartGap,
+              let beforeValue = before.value, let firstValue = first.value else { return Array(visible) }
+        let fraction = start.timeIntervalSince(before.time) / interval
+        let boundary = beforeValue + (firstValue - beforeValue) * fraction
+        return [(start, boundary)] + visible
+    }
+
     var memoryShare: Double { memoryTotal > 0 ? Double(memoryUsed) / Double(memoryTotal) : 0 }
 
     /// What a fresh watch cannot know yet — the CPU share and the rates need
@@ -191,8 +218,9 @@ enum ServerLoadPreview {
 
     static func history(endingAt now: Date) -> [ServerLoad.Reading] {
         let variations = [0.83, 0.91, 0.96, 0.88, 0.98, 1.0, 0.94, 1.0, 1.0, 1.0]
+        let step = ServerLoad.historyDuration / Double(variations.count - 1)
         return variations.enumerated().map { index, value in
-            .init(time: now.addingTimeInterval(Double(index - (variations.count - 1)) * 6),
+            .init(time: now.addingTimeInterval(Double(index - (variations.count - 1)) * step),
                   cpu: value, memory: 0.94 + value * 0.06,
                   receive: snapshot.receiveRate.map { $0 * value }, send: snapshot.sendRate.map { $0 * value })
         }

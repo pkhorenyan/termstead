@@ -684,9 +684,9 @@ final class Connection: Identifiable {
                 guard let self else { return }
                 let now = Date()
                 serverLoad = load.filling(from: serverLoad)
-                serverLoadHistory.removeAll { now.timeIntervalSince($0.time) > 60 }
                 serverLoadHistory.append(.init(time: now, cpu: load.cpu, memory: load.memoryShare,
                                                receive: load.receiveRate, send: load.sendRate))
+                ServerLoad.trimHistory(&serverLoadHistory, endingAt: now)
             },
             onUnsupported: { [weak self] in
                 self?.loadIsUnsupported = true

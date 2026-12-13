@@ -4,6 +4,36 @@ import Testing
 
 @MainActor
 struct ServerLoadTests {
+    @Test func aFullMinuteStartsAtTheChartEdge() {
+        let end = Date(timeIntervalSinceReferenceDate: 100)
+        let start = end.addingTimeInterval(-ServerLoad.historyDuration)
+        let preview = ServerLoadPreview.history(endingAt: end)
+        #expect(preview.first?.time == start)
+
+        var readings = [
+            ServerLoad.Reading(time: start.addingTimeInterval(-5), cpu: 0.1, memory: 0, receive: nil, send: nil),
+            .init(time: start.addingTimeInterval(-1), cpu: 0.2, memory: 0, receive: nil, send: nil),
+            .init(time: start.addingTimeInterval(1), cpu: 0.6, memory: 0, receive: nil, send: nil)
+        ]
+        ServerLoad.trimHistory(&readings, endingAt: end)
+        #expect(readings.first?.time == start.addingTimeInterval(-1))
+        let points = ServerLoad.chartSamples(readings.map { ($0.time, $0.cpu) }, endingAt: end)
+        #expect(points.first?.time == start)
+        #expect(abs((points.first?.value ?? -1) - 0.4) < 0.0001)
+    }
+
+    @Test func theLeftEdgeStaysEmptyUntilThereIsHistory() {
+        let end = Date(timeIntervalSinceReferenceDate: 100)
+        let start = end.addingTimeInterval(-ServerLoad.historyDuration)
+        let first = start.addingTimeInterval(2)
+        let recent: [ServerLoad.ChartSample] = [(first, 0.5), (end, 0.6)]
+        #expect(ServerLoad.chartSamples(recent, endingAt: end).first?.time == first)
+        let longGap: [ServerLoad.ChartSample] = [(start.addingTimeInterval(-10), 0.2)] + recent
+        #expect(ServerLoad.chartSamples(longGap, endingAt: end).first?.time == first)
+        let missing: [ServerLoad.ChartSample] = [(start.addingTimeInterval(-1), nil)] + recent
+        #expect(ServerLoad.chartSamples(missing, endingAt: end).first?.time == first)
+    }
+
     @Test func parsesMultipleInterfacesWithTheDefaultFirst() throws {
         let details = try #require(ServerNetworkDetails.parse("""
         @interfaces

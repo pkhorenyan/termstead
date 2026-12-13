@@ -661,21 +661,23 @@ private struct ServerLoadDetails: View {
         .foregroundStyle(theme.textSecondary.color)
     }
 
-    private func chart(_ title: String, value: String, samples: [(Date, Double?)],
+    private func chart(_ title: String, value: String, samples: [ServerLoad.ChartSample],
                        end: Date, scale: Double) -> some View {
-        VStack(spacing: 3) {
+        let visible = ServerLoad.chartSamples(samples, endingAt: end)
+        return VStack(spacing: 3) {
             HStack { Text(title); Spacer(); Text(value) }
             GeometryReader { geometry in
                 Path { path in
                     var continuesLine = false
                     var previous: Date?
-                    for (time, value) in samples {
+                    for (time, value) in visible {
                         guard let value else { continuesLine = false; continue }
-                        let x = 1 - end.timeIntervalSince(time) / 60
-                        guard x >= 0 else { continue }
+                        let x = min(max(1 - end.timeIntervalSince(time) / ServerLoad.historyDuration, 0), 1)
                         let point = CGPoint(x: x * geometry.size.width,
                                             y: (1 - min(max(value / scale, 0), 1)) * (geometry.size.height - 4) + 2)
-                        if continuesLine, let previous, time.timeIntervalSince(previous) < 7 { path.addLine(to: point) }
+                        if continuesLine, let previous, time.timeIntervalSince(previous) < ServerLoad.chartGap {
+                            path.addLine(to: point)
+                        }
                         else {
                             path.move(to: point)
                             path.addLine(to: CGPoint(x: point.x - 0.1, y: point.y))
@@ -687,6 +689,7 @@ private struct ServerLoadDetails: View {
                 .stroke(theme.accent.color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
             }
             .frame(height: 22)
+            .clipped()
             .background(theme.inset.color, in: RoundedRectangle(cornerRadius: 4))
             .accessibilityHidden(true)
         }

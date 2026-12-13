@@ -9,6 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Draw a complete minute of server metrics to the left edge of the chart when readings cover the whole minute.
 - Keep only the root file system in the status bar and highlight the percentage when any monitored mount reaches 90% usage.
 - Add space between link speeds and the scroll bar in the expanded network interface list.
 - Align labels and values in server load details and write zero-byte readings as 0 B.
