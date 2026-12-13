@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Preserve the number, order and pane of open tabs when saving session settings and reconnecting. Ask before ending live connections.
+- Download all selected files and folders from the file list's Download to Downloads action.
 - Retry Mac editor saves when the same SFTP connection reconnects. If the remote file changed or the tab closed before upload, retrieve the local copy from File → Show Local SFTP Edits in Finder.
 - Check the partial upload against the local file before resuming, including when a changed file has the same size and modification date.
 - Keep terminal search responsive on long wrapped lines such as single-line JSON by calculating highlights only around the visible rows.
@@ -19,6 +21,11 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Fill snippet arguments written as `{{name}}` and preview the expanded command before sending.
+- Open file properties from the context menu and edit Unix permissions in octal.
+- Display live transfer speed and estimated time remaining for files with a known size.
+- Count terminal search matches across scrollback and show the current match number in a single terminal.
+- Click CPU or RAM in the status bar to see one minute of server metrics, load averages, uptime and the processes using the most CPU.
 - Highlight every visible terminal search match as you type, with softer backgrounds for secondary matches and a brighter fill for the current match. Text selection stays independent. Works across broadcast panes and scrollback.
 
 ## [0.15.0] - 2026-12-07

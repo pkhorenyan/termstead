@@ -363,6 +363,40 @@ struct FileBrowserOrderingTests {
         return file
     }
 
+    @Test func downloadsTheSelectionAndReportsSpeedWhileAFileIsGrowing() async throws {
+        let (browser, client) = browser()
+        let folder = try localFile().deletingLastPathComponent()
+        defer { browser.stop(); try? FileManager.default.removeItem(at: folder) }
+        browser.downloadsDirectory = folder
+        let files = ["one", "two"].map {
+            RemoteFile(name: $0, path: "/remote/" + $0, kind: .file, size: 8,
+                       modified: nil, permissions: "rw-r--r--", owner: "lab", group: "lab")
+        }
+        await client.holdNextDownload(for: .seconds(2))
+        browser.downloadToDownloads(files)
+        try await wait {
+            browser.activities.contains { ($0.transferRate ?? 0) > 0 && ($0.transferETA ?? 0) > 0 }
+        }
+        try await wait {
+            files.allSatisfy { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0.name).path) }
+        }
+        #expect(browser.activities.count(where: { $0.state == .done }) == 2)
+    }
+
+    @Test func filePropertiesApplyLocalPermissions() async throws {
+        let url = try localFile()
+        let folder = url.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let browser = FileBrowser(localFiles: LocalFiles())
+        defer { browser.stop() }
+        await browser.load(folder.path)
+        let file = try #require(browser.files.first { $0.name == url.lastPathComponent })
+        browser.changePermissions(of: file, to: 0o640)
+        try await wait { browser.activities.contains { $0.state == .done } }
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        #expect(attributes[.posixPermissions] as? Int == 0o640)
+    }
+
     @Test func interruptedAndCancelledDownloadsNeverPublishPartialFiles() async throws {
         let (browser, client) = browser()
         let folder = try localFile().deletingLastPathComponent()

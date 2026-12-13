@@ -20,6 +20,25 @@ struct Snippet: Identifiable, Hashable, Codable, Sendable {
         return pressReturn ? typed + "\r" : typed
     }
 
+    private static var variablePattern: Regex<(Substring, Substring)> { /\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}/ }
+
+    var variables: [String] {
+        var seen = Set<String>()
+        return text.matches(of: Self.variablePattern).map { String($0.1) }.filter { seen.insert($0).inserted }
+    }
+
+    /// Placeholders represent complete shell arguments. Substitute once so
+    /// values containing placeholder syntax cannot trigger another expansion.
+    func fillingVariables(_ values: [String: String]) -> Snippet {
+        var filled = self
+        filled.text = text.replacing(Self.variablePattern) {
+            SFTPClient.shellQuote(values[String($0.1), default: ""].filter { character in
+                character.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) }
+            })
+        }
+        return filled
+    }
+
     var firstLine: String {
         text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
     }

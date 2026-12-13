@@ -55,6 +55,31 @@ struct TabMemoryTests {
         #expect(tabs.connections.filter { !$0.isTunnelOnly }.count == 1)
     }
 
+    @Test func reconnectPreservesDuplicateTabsAndPaneFocus() {
+        let sessions = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
+        sessions.createSession(Session(id: "local", user: "u", host: "127.0.0.1", port: 1, icon: .server), parentID: nil)
+        let tabs = ConnectionStore()
+        defer { tabs.closeAll() }
+        tabs.setLayout(.sideBySide)
+        let first = Connection(sessionID: "local", title: "local", address: "", keyDescription: "")
+        let other = Connection(sessionID: nil, title: "Other", address: "", keyDescription: "")
+        let second = Connection(sessionID: "local", title: "local", address: "", keyDescription: "")
+        tabs.focus(pane: 0)
+        tabs.add(first)
+        tabs.add(other)
+        tabs.focus(pane: 1)
+        tabs.add(second)
+        tabs.focus(pane: 0)
+        tabs.reconnect(sessionID: "local", in: sessions)
+        #expect(tabs.tabs(in: 0).first?.sessionID == "local")
+        #expect(tabs.tabs(in: 0).last === other)
+        #expect(tabs.tabs(in: 1).first?.sessionID == "local")
+        #expect(tabs.reconnectableTabs(for: "local").count == 2)
+        #expect(tabs.active === other)
+        #expect(tabs.focusedPane == 0)
+        #expect(!tabs.connections.contains { $0 === first || $0 === second })
+    }
+
     /// With sudden or automatic termination declared, quitting ended the app
     /// right after `applicationShouldTerminate`: `applicationWillTerminate`,
     /// which saves the tabs, never ran, and nothing was reopened.

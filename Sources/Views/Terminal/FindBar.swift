@@ -12,6 +12,12 @@ struct FindBar: View {
     var terminal: SSHTerminalView
 
     @FocusState private var fieldFocused: Bool
+    @State private var matchLabel: String?
+
+    private struct CountRequest: Equatable {
+        var preview: Preview
+        var step: Int
+    }
 
     private struct Preview: Equatable {
         var query: String
@@ -69,6 +75,13 @@ struct FindBar: View {
                     .fixedSize()
             }
 
+            if appState.findStatus != .notFound, let matchLabel {
+                Text(matchLabel)
+                    .font(SBFont.ui(12).monospacedDigit())
+                    .foregroundStyle(theme.textMuted.color)
+                    .fixedSize()
+            }
+
             Button {
                 appState.findCaseSensitive.toggle()
                 appState.clearFindResults()
@@ -110,6 +123,37 @@ struct FindBar: View {
             await Task.yield()
             guard !Task.isCancelled else { return }
             fieldFocused = true
+        }
+        .task(id: CountRequest(preview: preview, step: appState.findStep)) {
+            matchLabel = nil
+            let request = preview
+            guard !request.query.isEmpty else { return }
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            var revisions: [Int]?
+            while !Task.isCancelled {
+                let views = connectionStore.terminalSearchTargets.map(\.terminalView)
+                let currentRevisions = views.map(\.searchBufferRevision)
+                if revisions != currentRevisions {
+                    var total = 0
+                    var current: Int?
+                    var complete = true
+                    for view in views {
+                        guard let count = await view.searchMatchCount(request.query, caseSensitive: request.caseSensitive) else {
+                            complete = false
+                            break
+                        }
+                        total += count.total
+                        if views.count == 1 { current = count.current }
+                    }
+                    guard !Task.isCancelled else { return }
+                    if complete, views.map(\.searchBufferRevision) == currentRevisions {
+                        revisions = currentRevisions
+                        if let current { matchLabel = "\(current) of \(total)" }
+                        else { matchLabel = total == 1 ? "1 match" : "\(total) matches" }
+                    }
+                }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
         }
         .task(id: preview) {
             do { try await Task.sleep(for: .milliseconds(120)) } catch { return }

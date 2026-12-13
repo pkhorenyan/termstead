@@ -41,6 +41,7 @@ final class Connection: Identifiable {
     /// while the tab is in the background, so it shows at once on return;
     /// cleared when ssh ends.
     private(set) var serverLoad: ServerLoad?
+    private(set) var serverLoadHistory: [ServerLoad.Reading] = []
     /// Set for the tab in front while Settings asks for server load — see
     /// `ConnectionStore.watchesServerLoad`. The watch itself runs only once
     /// ssh has logged in.
@@ -297,6 +298,7 @@ final class Connection: Identifiable {
         didLogIn = false
         stopLoadWatch()
         serverLoad = nil
+        serverLoadHistory.removeAll()
         removeWorkDirectory()
 
         do {
@@ -675,7 +677,11 @@ final class Connection: Identifiable {
         let watch = ServerLoadWatch(
             onLoad: { [weak self] load in
                 guard let self else { return }
+                let now = Date()
                 serverLoad = load.filling(from: serverLoad)
+                serverLoadHistory.removeAll { now.timeIntervalSince($0.time) > 60 }
+                serverLoadHistory.append(.init(time: now, cpu: load.cpu, memory: load.memoryShare,
+                                               receive: load.receiveRate, send: load.sendRate))
             },
             onUnsupported: { [weak self] in
                 self?.loadIsUnsupported = true
@@ -709,6 +715,7 @@ final class Connection: Identifiable {
         onEnded?()
         stopLoadWatch()
         serverLoad = nil
+        serverLoadHistory.removeAll()
         removeWorkDirectory()
         // A desktop's tunnel gone takes the desktop with it.
         if vnc?.hasStableConnection == true { reconnectAttempts = 0 }

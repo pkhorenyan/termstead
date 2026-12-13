@@ -16,6 +16,8 @@ terminal cells in one pass, including wide glyphs. Scrolling reuses the rows
 still visible. Output and resizing invalidate the cache. Forward navigation
 skips continuation rows already searched as part of the same logical line.
 Regex and whole-word previews use SearchEngine with an exclusive end row.
+A separate literal count scans logical lines in scrollback, yielding between
+batches and discarding a count if new output changes the buffer mid-scan.
 `clearSearch(clearSelection:)` allows closing a preview without
 discarding a manual selection. The existing navigation and copy behavior stays
 separate from the secondary highlights.

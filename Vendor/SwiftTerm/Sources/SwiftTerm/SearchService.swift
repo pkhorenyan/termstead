@@ -143,6 +143,66 @@ final class SearchService {
         }
     }
 
+    private(set) var bufferRevision = 0
+
+    /// Count literal matches once per logical line. Yield between batches so
+    /// counting scrollback does not delay editing or repainting the terminal.
+    @MainActor
+    func matchCount(term: String, caseSensitive: Bool) async -> (total: Int, current: Int?)? {
+        let revision = bufferRevision
+        let buffer = terminal.displayBuffer
+        let active = lastResult
+        let compare: NSString.CompareOptions = caseSensitive ? [] : .caseInsensitive
+        let end = buffer.lines.count
+        var row = 0
+        var total = 0
+        var current: Int?
+        guard !term.isEmpty else { return (0, nil) }
+
+        while row < end {
+            var text = ""
+            var activeOffset: Int?
+            repeat {
+                let wraps = row + 1 < end && buffer.lines[row + 1].isWrapped
+                let line = buffer.lines[row]
+                let trimsWrapPad = wraps && line.count > 0 && line[line.count - 1].code == 0
+                    && line[line.count - 1].width <= 1 && buffer.lines[row + 1].getWidth(index: 0) == 2
+                let character = { self.terminal.getCharacter(for: $0) }
+                if let active, active.row == row {
+                    let prefix = buffer.translateBufferLineToString(lineIndex: row, trimRight: false,
+                        endCol: active.col, skipNullCellsFollowingWide: true, characterProvider: character)
+                    activeOffset = text.utf16.count + prefix.utf16.count
+                }
+                let fragment = buffer.translateBufferLineToString(lineIndex: row, trimRight: !wraps,
+                    endCol: trimsWrapPad ? line.count - 1 : -1,
+                    skipNullCellsFollowingWide: true, characterProvider: character)
+                text += fragment.replacingOccurrences(of: "\u{0}", with: " ")
+                row += 1
+                if row.isMultiple(of: 64) {
+                    await Task.yield()
+                    guard !Task.isCancelled, revision == bufferRevision else { return nil }
+                }
+                if !wraps { break }
+            } while row < end
+
+            let line = text as NSString
+            var cursor = 0
+            while cursor < line.length {
+                let match = line.range(of: term, options: compare,
+                                       range: NSRange(location: cursor, length: line.length - cursor))
+                guard match.location != NSNotFound, match.length > 0 else { break }
+                cursor = NSMaxRange(match)
+                total += 1
+                if activeOffset == match.location { current = total }
+                if total.isMultiple(of: 2048) {
+                    await Task.yield()
+                    guard !Task.isCancelled, revision == bufferRevision else { return nil }
+                }
+            }
+        }
+        return (total, current)
+    }
+
     init (terminal: Terminal) {
         self.terminal = terminal
         let cache = SearchLineCache(terminal: terminal)
@@ -156,6 +216,7 @@ final class SearchService {
      * because the snapshot has direct mappings to buffer line and locations.
     */
     func invalidate () {
+        bufferRevision &+= 1
         highlightKey = nil
         highlightColumns = [:]
         lineCache.invalidate()
@@ -164,6 +225,7 @@ final class SearchService {
     }
 
     func reset () {
+        bufferRevision &+= 1
         highlightKey = nil
         highlightColumns = [:]
         lineCache.invalidate()

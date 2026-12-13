@@ -763,6 +763,12 @@ final class TestLabTests {
                 connection.serverLoad?.cpu != nil
             }
             #expect(connection.serverLoad?.receiveRate != nil)
+            #expect((connection.serverLoad?.logicalCPUs ?? 0) > 0)
+            #expect(connection.serverLoadHistory.count >= 2)
+            let client = try #require(connection.sftp)
+            let processes = try await client.serverProcessSummary()
+            #expect(processes.contains("PID"))
+            #expect(processes.split(whereSeparator: \.isNewline).count > 1)
             #expect(!connection.loadIsUnsupported)
 
             connection.watchesLoad = false

@@ -716,6 +716,28 @@ final class ConnectionIntegrationTests {
         }
     }
 
+    @Test func filePropertiesApplyPermissionsWithOnlySFTPAccess() async throws {
+        try await startServer(sftpOnly: true)
+        var session = directSession()
+        session.kind = .sftp
+        let plan = try testConfig(SSHLaunch.plan(for: session, sessions: [:]), batch: true)
+        let connection = Connection(sessionID: session.id, title: session.id, address: "",
+                                    keyDescription: "", keychain: keychain, kind: .sftp)
+        connection.start(plan)
+        defer { connection.close() }
+        try await awaitCondition(timeout: 10) { connection.isLoggedIn }
+
+        let url = directory.appendingPathComponent("config with spaces")
+        try Data("test".utf8).write(to: url)
+        let browser = connection.fileBrowser
+        await browser.load(directory.path)
+        let file = try #require(browser.files.first { $0.name == url.lastPathComponent })
+        browser.changePermissions(of: file, to: 0o640)
+        try await awaitCondition(timeout: 8) { browser.activities.contains { $0.state == .done } }
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        #expect(attributes[.posixPermissions] as? Int == 0o640)
+    }
+
     @Test(arguments: [false, true])
     func offlineEditSurvivesDisconnect(serverChanged: Bool) async throws {
         try await startServer(sftpOnly: true)

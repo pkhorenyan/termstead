@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 
 /// How the terminal area is divided. Panes are numbered along the rows:
@@ -90,6 +90,47 @@ final class ConnectionStore {
     /// other panes as well — which then has the keyboard, to go on from there.
     func send(_ snippet: Snippet) {
         guard let tab = snippetTarget else { return }
+        let variables = snippet.variables
+        guard !variables.isEmpty else {
+            deliver(snippet, to: tab)
+            return
+        }
+        guard let window = tab.terminalView.window ?? NSApp.keyWindow, window.attachedSheet == nil else { return }
+        let targets = broadcastTargets(from: tab).map(\.id)
+        let alert = NSAlert()
+        alert.messageText = snippet.name
+        alert.informativeText = "Enter values to send this snippet to \(tab.title)\(targets.isEmpty ? "" : " and \(targets.count) other terminals")."
+        alert.addButton(withTitle: "Preview")
+        alert.addButton(withTitle: "Cancel")
+        let fields = variables.map { _ in NSTextField(string: "") }
+        for field in fields { field.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true }
+        let grid = NSGridView(views: zip(variables, fields).map { [NSTextField(labelWithString: $0.0), $0.1] })
+        grid.frame.size = grid.fittingSize
+        let scroll = NSScrollView(frame: NSRect(origin: .zero, size: NSSize(width: grid.frame.width + 20,
+                                                                          height: min(250, grid.frame.height))))
+        scroll.documentView = grid
+        scroll.hasVerticalScroller = grid.frame.height > 250
+        scroll.drawsBackground = false
+        alert.accessoryView = scroll
+        alert.window.initialFirstResponder = fields.first
+        alert.beginSheetModal(for: window) { [weak self, weak tab] response in
+            guard response == .alertFirstButtonReturn, let self, let tab else { return }
+            let values = Dictionary(uniqueKeysWithValues: zip(variables, fields.map(\.stringValue)))
+            let filled = snippet.fillingVariables(values)
+            let preview = NSAlert()
+            preview.messageText = "Send \(snippet.name)?"
+            preview.informativeText = filled.text
+            preview.addButton(withTitle: "Send")
+            preview.addButton(withTitle: "Cancel")
+            preview.beginSheetModal(for: window) { [weak self, weak tab] response in
+                guard response == .alertFirstButtonReturn, let self, let tab,
+                      self.snippetTarget === tab, self.broadcastTargets(from: tab).map(\.id) == targets else { return }
+                self.deliver(filled, to: tab)
+            }
+        }
+    }
+
+    private func deliver(_ snippet: Snippet, to tab: Connection) {
         tab.terminalView.sendSnippet(snippet)
         tab.terminalView.window?.makeFirstResponder(tab.terminalView)
     }
@@ -262,11 +303,17 @@ final class ConnectionStore {
         }
         guard let session = store.session(sessionID) else { return }
 
-        let connection = Connection(sessionID: sessionID, title: session.id,
-                                    address: session.statusAddress,
-                                    keyDescription: Self.keyDescription(for: session),
-                                    kind: session.kind)
+        let connection = makeConnection(for: session)
         add(connection)
+        start(connection, session: session, in: store)
+    }
+
+    private func makeConnection(for session: Session) -> Connection {
+        Connection(sessionID: session.id, title: session.id, address: session.statusAddress,
+                   keyDescription: Self.keyDescription(for: session), kind: session.kind)
+    }
+
+    private func start(_ connection: Connection, session: Session, in store: SessionStore) {
         // Before it starts, so the log has the login too.
         if session.logs { startLog(connection) }
         if session.kind == .telnet {
@@ -379,20 +426,30 @@ final class ConnectionStore {
         return plan
     }
 
-    /// "Save & reconnect": the session's tabs are closed and one fresh tab takes
-    /// the first one's place — in its pane — running with the settings just saved.
+    func reconnectableTabs(for sessionID: String) -> [Connection] {
+        connections.filter { $0.sessionID == sessionID && !$0.isTunnelOnly }
+    }
+
+    /// Replace each tab in its existing slot and retain the selection in every pane.
     func reconnect(sessionID: String, in store: SessionStore) {
-        // Not a tunnel connection shown as a tab: port forwarding is stopped
-        // and started on its own, never by reconnecting the terminal.
-        let old = connections.filter { $0.sessionID == sessionID && !$0.isTunnelOnly }
-        let first = old.first
-        let position = first.flatMap { first in tabs(in: first.pane).firstIndex { $0.id == first.id } }
-        for connection in old { close(connection.id) }
-        if let first { focusedPane = first.pane }
-        connect(sessionID: sessionID, in: store, newTab: true)
-        if let position, let fresh = connections.last {
-            move(fresh.id, to: position)
+        guard let session = store.session(sessionID) else { return }
+        let old = reconnectableTabs(for: sessionID)
+        guard !old.isEmpty else {
+            connect(sessionID: sessionID, in: store, newTab: true)
+            return
         }
+        let fronts = (0..<layout.paneCount).compactMap { active(in: $0)?.id }
+        for previous in old {
+            guard let index = connections.firstIndex(where: { $0 === previous }) else { continue }
+            let fresh = makeConnection(for: session)
+            configureTab(fresh)
+            fresh.pane = previous.pane
+            previous.close()
+            connections[index] = fresh
+            if fronts.contains(previous.id) { activeByPane[fresh.pane] = fresh.id }
+            start(fresh, session: session, in: store)
+        }
+        updateLoadWatches()
     }
 
     /// A session's name is its id, so a rename has to follow it into the tabs:
@@ -541,7 +598,7 @@ final class ConnectionStore {
     /// Told when a tab's ssh has logged in to its server.
     @ObservationIgnored var onLogin: (@MainActor (Connection) -> Void)?
 
-    func add(_ connection: Connection) {
+    private func configureTab(_ connection: Connection) {
         wire(connection)
         connection.reconnectsAutomatically = reconnectsAutomatically
         connection.onInput = { [weak self, weak connection] data in
@@ -554,6 +611,10 @@ final class ConnectionStore {
                 target.terminalView.receivePaste(text)
             }
         }
+    }
+
+    func add(_ connection: Connection) {
+        configureTab(connection)
         connection.pane = focusedPane
         connections.append(connection)
         activeID = connection.id

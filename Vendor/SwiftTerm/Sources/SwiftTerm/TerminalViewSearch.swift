@@ -9,6 +9,14 @@
 import Foundation
 
 extension TerminalView {
+    @MainActor
+    public var searchBufferRevision: Int { search.bufferRevision }
+
+    @MainActor
+    public func searchMatchCount(_ term: String, caseSensitive: Bool) async -> (total: Int, current: Int?)? {
+        await search.matchCount(term: term, caseSensitive: caseSensitive)
+    }
+
     /// Finds the next match for `term`, selects it, and optionally scrolls it into view.
     /// - Parameters:
     ///   - term: The search term.

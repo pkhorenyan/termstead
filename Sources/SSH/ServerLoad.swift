@@ -13,7 +13,16 @@ struct ServerLoad: Equatable, Sendable {
     var receiveRate: Double?
     var sendRate: Double?
     var loadAverage: [Double]
+    var logicalCPUs: Int? = nil
     var uptime: TimeInterval
+
+    struct Reading: Sendable {
+        var time: Date
+        var cpu: Double?
+        var memory: Double
+        var receive: Double?
+        var send: Double?
+    }
 
     var memoryShare: Double { memoryTotal > 0 ? Double(memoryUsed) / Double(memoryTotal) : 0 }
 
@@ -113,6 +122,7 @@ struct ServerLoadSample: Equatable, Sendable {
     var fileSystems: [MountedFileSystem]
     var uptime: TimeInterval
     var loadAverage: [Double]
+    var logicalCPUs: Int? = nil
 
     /// Parses one block, the lines between `@end` markers. `nil` when the
     /// CPU or memory lines are missing — there is nothing worth showing then.
@@ -124,6 +134,7 @@ struct ServerLoadSample: Equatable, Sendable {
         var fileSystems: [String: MountedFileSystem] = [:]
         var uptime: TimeInterval = 0
         var loadAverage: [Double] = []
+        var logicalCPUs: Int?
 
         for raw in block.split(whereSeparator: \.isNewline) {
             let line = String(raw)
@@ -137,6 +148,8 @@ struct ServerLoadSample: Equatable, Sendable {
                 // user nice system idle iowait irq softirq steal; guest time
                 // is already counted in user.
                 if fields.first == "cpu" { cpu = fields.dropFirst().prefix(8).compactMap { UInt64($0) } }
+            case "@cores":
+                logicalCPUs = fields.first.flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
             case "@mem":
                 if fields.count >= 2, let value = UInt64(fields[1]) {
                     memory[fields[0].trimmingCharacters(in: [":"])] = value * 1024
@@ -174,7 +187,7 @@ struct ServerLoadSample: Equatable, Sendable {
                                 memoryTotal: total, memoryAvailable: min(available, total),
                                 received: received, sent: sent,
                                 fileSystems: fileSystems.values.sorted { $0.path < $1.path },
-                                uptime: uptime, loadAverage: loadAverage)
+                                uptime: uptime, loadAverage: loadAverage, logicalCPUs: logicalCPUs)
     }
 
     /// The figures for this sample, with the CPU share and the rates taken
@@ -199,7 +212,7 @@ struct ServerLoadSample: Equatable, Sendable {
         return ServerLoad(cpu: cpu, memoryUsed: memoryTotal - memoryAvailable, memoryTotal: memoryTotal,
                           fileSystems: fileSystems,
                           receiveRate: receiveRate, sendRate: sendRate,
-                          loadAverage: loadAverage, uptime: uptime)
+                          loadAverage: loadAverage, logicalCPUs: logicalCPUs, uptime: uptime)
     }
 }
 
@@ -213,12 +226,57 @@ enum ServerLoadScript {
     static let unsupported = "@unsupported"
     static let blockEnd = "@end"
 
+    // /proc is available on small Linux hosts that ship BusyBox ps. Sample
+    // CPU ticks twice to measure recent usage and match by PID and start time.
+    static let processText = #"""
+    ticks=$(getconf CLK_TCK 2>/dev/null) || exit 1
+    sample() {
+      read -r up _ < /proc/uptime || return 1
+      echo "$up"
+      awk '
+        /^[0-9]+ \(/ {
+          pid=$1
+          comm=$0
+          sub(/^[0-9]+ \(/, "", comm)
+          sub(/\) [A-Za-z] .*/, "", comm)
+          sub(/^.*\) /, "")
+          if (NF >= 20 && $20 ~ /^[0-9]+$/)
+            print pid, $20, $12+$13, comm
+        }
+      ' /proc/[0-9]*/stat 2>/dev/null
+    }
+    {
+      sample
+      echo @next
+      sleep 1
+      sample
+    } | awk -v ticks="$ticks" '
+      NR==1 { first=$1; next }
+      $0=="@next" { nextSample=1; next }
+      !nextSample { cpu[$1,$2]=$3; next }
+      !elapsed { elapsed=$1-first; next }
+      ($1,$2) in cpu && elapsed>0 && ticks>0 {
+        share=100*($3-cpu[$1,$2])/ticks/elapsed
+        if (share<0) next
+        pid=$1
+        sub(/^[^ ]+ +[^ ]+ +[^ ]+ +/, "")
+        printf "%6s %6.1f  %s\n", pid, share, $0
+      }
+    ' | LC_ALL=C sort -k2,2nr | {
+      printf '%6s %6s  %s\n' PID CPU% COMMAND
+      head -n 6
+    }
+    """#
+
     static var text: String {
         """
         [ -r /proc/stat ] && [ -r /proc/meminfo ] || { echo \(unsupported); exit 0; }
+        cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null)
         while :; do
           echo @stat
           read -r l < /proc/stat; echo "$l"
+          echo @cores
+          echo "$cores"
           echo @mem
           while read -r k v _; do
             case $k in MemTotal:|MemAvailable:|MemFree:|Buffers:|Cached:) echo "$k $v";; esac

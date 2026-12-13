@@ -12,6 +12,14 @@ struct SnippetTests {
         #expect(Snippet(name: "a", text: "grep -r ", pressReturn: false).keystrokes == "grep -r ")
     }
 
+    @Test func variablesAreQuotedAndExpandedOnlyOnce() {
+        let snippet = Snippet(name: "Template", text: "echo {{name}} {{other}} {{name}}")
+        #expect(snippet.variables == ["name", "other"])
+        let filled = snippet.fillingVariables(["name": "a'b", "other": "{{name}}\nvalue"])
+        #expect(filled.text == "echo 'a'\\''b' '{{name}}value' 'a'\\''b'")
+        #expect(filled.pressReturn)
+    }
+
     @Test func theyAreKeptInTheirFile() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("sb-snippets-\(UUID().uuidString.prefix(8)).json")

@@ -53,6 +53,8 @@ final class FileBrowser {
         var title: String
         var state: State
         var isTransfer = false
+        var transferRate: Double?
+        var transferETA: TimeInterval?
         /// Where a finished download landed, for "Show in Finder".
         var localURL: URL?
     }
@@ -646,8 +648,38 @@ final class FileBrowser {
         try? FileManager.default.removeItem(at: clipboardDirectory)
     }
 
+    func changePermissions(of file: RemoteFile, to mode: UInt16) {
+        guard mode <= 0o7777, file.kind != .symlink, file.path != "/", !stopped,
+              let source = transferClient else { return }
+        let revision = sourceRevision
+        Task {
+            guard !stopped, revision == sourceRevision else { return }
+            let saved = await perform("Change permissions for “\(file.name)”") {
+                if let remote = source as? SFTPClient {
+                    let entries = try await remote.list(RemotePath.parent(of: file.path)).files
+                    guard entries.contains(where: { $0.path == file.path && $0.kind == file.kind }) else {
+                        throw SFTPError.failed("The file has changed. Refresh the folder and try again.")
+                    }
+                    guard self.sourceRevision == revision, !self.stopped else { throw CancellationError() }
+                    _ = try await remote.run(["chmod \(String(mode, radix: 8)) \(SFTPClient.quote(file.path))"])
+                } else if source.isLocal {
+                    try await BlockingWork.run {
+                        guard fchmodat(AT_FDCWD, file.path, mode, AT_SYMLINK_NOFOLLOW) == 0 else {
+                            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                        }
+                    }
+                }
+            }
+            if saved, revision == sourceRevision, !stopped { refresh() }
+        }
+    }
+
     func download(_ file: RemoteFile) {
-        transfers.download([file], to: downloadsDirectory)
+        downloadToDownloads([file])
+    }
+
+    func downloadToDownloads(_ files: [RemoteFile]) {
+        transfers.download(files, to: downloadsDirectory)
     }
 
     func download(_ files: [RemoteFile], into local: FileBrowser, directory: String? = nil) {
@@ -724,7 +756,9 @@ final class FileBrowser {
 
     func updateActivity(_ id: UUID, _ change: (inout Activity) -> Void) {
         guard let index = activities.firstIndex(where: { $0.id == id }) else { return }
-        change(&activities[index])
+        var updated = activities[index]
+        change(&updated)
+        if updated != activities[index] { activities[index] = updated }
     }
 
     func dismiss(_ id: UUID) {

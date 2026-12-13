@@ -21,6 +21,20 @@ struct TerminalFindTests {
         #expect(highlights(view, rows: 0..<3).isEmpty)
     }
 
+    @Test func countsWrappedMatchesAndReportsTheCurrentIndex() async {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        view.resize(cols: 8, rows: 5)
+        view.feed(text: "123456ERRORxxERROR\r\n界界error")
+        let exact = await view.searchMatchCount("ERROR", caseSensitive: true)
+        #expect(exact?.total == 2)
+        #expect(exact?.current == nil)
+        #expect(view.find("error", upward: false, caseSensitive: false))
+        #expect(view.find("error", upward: false, caseSensitive: false))
+        let all = await view.searchMatchCount("error", caseSensitive: false)
+        #expect(all?.total == 3)
+        #expect(all?.current == 2)
+    }
+
     @Test func livePreviewDoesNotMoveScrollbackOrCopyText() async throws {
         let (view, pasteboard) = terminal()
         defer { pasteboard.releaseGlobally() }

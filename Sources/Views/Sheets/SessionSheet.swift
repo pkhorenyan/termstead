@@ -99,6 +99,17 @@ struct SessionSheet: View {
     /// (`SessionStore.createSession`), and the field says so.
     private var groupName: String { groupPath.last ?? SessionStore.firstGroupName }
 
+    @State private var reconnectCount = 0
+    @State private var confirmsReconnect = false
+
+    private func requestReconnect() {
+        reconnectCount = editingSessionID.map {
+            connectionStore.reconnectableTabs(for: $0).filter { $0.state.isRunning }.count
+        } ?? 0
+        if reconnectCount > 0 { confirmsReconnect = true }
+        else { save(thenConnect: true) }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             SheetHeader(
@@ -143,6 +154,12 @@ struct SessionSheet: View {
         .frame(width: 820, height: 648)
         .background(theme.chrome.color)
         .onAppear(perform: load)
+        .alert("Reconnect open tabs?", isPresented: $confirmsReconnect) {
+            Button("Cancel", role: .cancel) {}
+            Button("Save & Reconnect") { save(thenConnect: true) }
+        } message: {
+            Text("This will end the connections in \(reconnectCount) open \(reconnectCount == 1 ? "tab" : "tabs") before reconnecting.")
+        }
     }
 
     // MARK: - Left column
@@ -917,7 +934,7 @@ struct SessionSheet: View {
                 .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
                                                   horizontalPadding: 16, fontSize: 13.5, filled: true))
                 .disabled(!isValid)
-            Button(isEditing ? "Save & reconnect" : "Save & connect") { save(thenConnect: true) }
+            Button(isEditing ? "Save & reconnect" : "Save & connect", action: requestReconnect)
                 .buttonStyle(PrimaryButtonStyle(theme: theme, height: 36,
                                                 horizontalPadding: 18, fontSize: 13.5))
                 .disabled(!isValid)

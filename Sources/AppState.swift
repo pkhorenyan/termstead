@@ -254,6 +254,7 @@ final class AppState {
     var isFindOpen = false
     var findQuery = ""
     var findCaseSensitive = false
+    private(set) var findStep = 0
     var findStatus: FindStatus = .idle
     /// Bumped by ⌘F so the bar takes focus again when it is already open.
     var findFocusToken = 0
@@ -279,6 +280,7 @@ final class AppState {
             searchedTerminals.add(terminal)
             if terminal.find(findQuery, upward: upward, caseSensitive: findCaseSensitive) { matches += 1 }
         }
+        findStep &+= 1
         findStatus = matches > 0 ? .found(matches) : .notFound
     }
 

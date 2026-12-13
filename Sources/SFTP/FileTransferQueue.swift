@@ -324,7 +324,7 @@ final class FileTransferQueue {
         let transfer: (String, Int64, Int64?) async throws -> Void = { stage, offset, sourceSize in
             let stagedFile = RemotePath.join(stage, name)
             try await self.withProgress(id, size: sourceSize ?? (kind == .file ? size : nil),
-                                        target: target, stage: stage, name: name) {
+                                        target: target, stage: stage, name: name, resumedAt: offset) {
                 if sourceSize != nil, let sftp = client as? SFTPClient {
                     switch operation {
                     case .upload(let url, _):
@@ -487,11 +487,13 @@ final class FileTransferQueue {
     }
 
     private func withProgress(_ id: UUID, size: Int64?, target: any FileSource, stage: String, name: String,
-                              work: () async throws -> Void) async throws {
+                              resumedAt offset: Int64, work: () async throws -> Void) async throws {
         guard let size, size > 0 else { try await work(); return }
         let browser = self.browser
         let monitor = Task {
-            var previous = -1
+            let clock = ContinuousClock()
+            var previousSample = (bytes: offset, time: clock.now)
+            var rate: Double?
             while !Task.isCancelled {
                 let bytes: Int64
                 if target.isLocal {
@@ -501,10 +503,23 @@ final class FileTransferQueue {
                     bytes = (try? await target.list(stage).files.first { $0.name == name }?.size) ?? 0
                 }
                 guard !Task.isCancelled else { break }
-                let percent = Int(min(100, 100 * Double(bytes) / Double(size)))
-                if percent != previous {
-                    previous = percent
-                    browser?.updateActivity(id) { $0.state = .running(progress: Double(percent) / 100) }
+                let now = clock.now
+                let elapsed = previousSample.time.duration(to: now).components
+                let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+                if bytes > previousSample.bytes, seconds >= 0.9 {
+                    let currentRate = Double(bytes - previousSample.bytes) / seconds
+                    rate = rate.map { $0 * 0.65 + currentRate * 0.35 } ?? currentRate
+                    previousSample = (bytes, now)
+                } else if bytes < previousSample.bytes || seconds >= 3 {
+                    rate = nil
+                    previousSample = (bytes, now)
+                }
+                let progress = min(1, Double(bytes) / Double(size))
+                let eta = rate.flatMap { bytes < size && $0 > 0 ? ceil(Double(size - bytes) / $0) : nil }
+                browser?.updateActivity(id) {
+                    $0.state = .running(progress: progress)
+                    $0.transferRate = rate
+                    $0.transferETA = eta
                 }
                 try? await Task.sleep(for: target.isLocal ? .milliseconds(250) : .seconds(1))
             }

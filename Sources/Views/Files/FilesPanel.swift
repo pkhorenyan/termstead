@@ -211,6 +211,7 @@ struct FileBrowserView: View {
     @State private var renaming: RemoteFile?
     @State private var newName = ""
     @State private var creatingFolder = false
+    @State private var properties: RemoteFile?
     @State private var pendingDeletion: [RemoteFile]?
     @State private var dropTargeted = false
     @State private var targetedFolder: String?
@@ -295,6 +296,7 @@ struct FileBrowserView: View {
             renaming = nil
             creatingFolder = false
             pendingDeletion = nil
+            properties = nil
         }
         .onChange(of: listFocused || searchFocused) { _, focused in
             if focused {
@@ -309,6 +311,11 @@ struct FileBrowserView: View {
         .onChange(of: browser.showHidden) { recursiveSearch = nil }
         .onChange(of: browser.transfers.conflict?.id, initial: true) {
             transferConflict = browser.transfers.conflict
+        }
+        .sheet(item: $properties) { file in
+            FilePropertiesSheet(file: file, canEdit: browser.transferClient != nil, theme: theme) { mode in
+                browser.changePermissions(of: file, to: mode)
+            }
         }
         .sheet(item: $transferConflict) { conflict in
             TransferConflictSheet(conflict: conflict, queue: browser.transfers)
@@ -787,7 +794,9 @@ struct FileBrowserView: View {
                     Button(transfer.title) { transfer.run(browser.selectedFiles) }
                         .disabled(!transfer.available)
                 }
-                Button("Download to Downloads") { browser.download(file) }
+                Button(browser.isLocal ? "Copy to Downloads" : "Download to Downloads") {
+                    browser.downloadToDownloads(browser.filesForAction(on: file))
+                }
                 Button("Copy") { browser.copySelected() }
                     .disabled(file.kind == .symlink)
                 if file.kind == .directory {
@@ -800,6 +809,7 @@ struct FileBrowserView: View {
                 }
                 Button("Delete…", role: .destructive) { pendingDeletion = browser.filesForAction(on: file) }
                 Divider()
+                Button("Properties…") { properties = file }
                 Button("Copy Path") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(file.path, forType: .string)
@@ -1160,6 +1170,11 @@ private struct ActivityRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if case .running(let progress?) = activity.state {
+                    if let rate = activity.transferRate {
+                        Text(ServerLoad.rate(rate) + (activity.transferETA.map { " · \(estimatedTime($0)) left" } ?? ""))
+                            .font(SBFont.ui(10).monospacedDigit())
+                            .foregroundStyle(theme.textSecondary.color)
+                    }
                     ProgressView(value: progress)
                         .progressViewStyle(.linear)
                         .tint(theme.accent.color)
@@ -1221,6 +1236,11 @@ private struct ActivityRow: View {
         }
     }
 
+    private func estimatedTime(_ seconds: TimeInterval) -> String {
+        if seconds < 60 { return "\(Int(seconds)) sec" }
+        return ServerLoad.duration(seconds)
+    }
+
     @ViewBuilder
     private var status: some View {
         switch activity.state {
@@ -1242,5 +1262,62 @@ private struct ActivityRow: View {
         case .skipped:
             Image(systemName: "forward.circle").help("Skipped")
         }
+    }
+}
+
+private struct FilePropertiesSheet: View {
+    var file: RemoteFile
+    var canEdit: Bool
+    var theme: Theme
+    var apply: (UInt16) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var mode = ""
+
+    private var originalMode: UInt16? {
+        let bits = Array(file.permissions)
+        guard bits.count == 9 else { return nil }
+        var result: UInt16 = 0
+        for (index, bit) in bits.enumerated() {
+            if "rwxst".contains(bit) { result |= 1 << (8 - index) }
+            if "sStT".contains(bit), index % 3 == 2 { result |= 1 << (11 - index / 3) }
+        }
+        return result
+    }
+
+    private var editedMode: UInt16? {
+        guard (3...4).contains(mode.count), mode.utf8.allSatisfy({ (48...55).contains($0) }) else { return nil }
+        return UInt16(mode, radix: 8)
+    }
+
+    private var editable: Bool { canEdit && file.kind != .symlink && file.path != "/" && originalMode != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Properties").font(SBFont.ui(17, .semibold))
+            Text(file.path).font(SBFont.mono(12)).textSelection(.enabled)
+            LabeledContent("Kind", value: file.kind == .directory ? "Folder" : file.kind == .symlink ? "Symbolic link" : "File")
+            if file.kind == .file { LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file)) }
+            if let date = file.modified { LabeledContent("Modified", value: date.formatted(date: .abbreviated, time: .shortened)) }
+            LabeledContent("Owner", value: file.owner)
+            LabeledContent("Group", value: file.group)
+            LabeledContent("Permissions", value: file.permissions)
+            if editable { TextField("Octal permissions, e.g. 644", text: $mode).font(SBFont.mono(13)) }
+            HStack {
+                Spacer()
+                Button(editable ? "Cancel" : "Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                if editable {
+                    Button("Apply") {
+                        if let editedMode { apply(editedMode); dismiss() }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(editedMode == nil || editedMode == originalMode)
+                }
+            }
+        }
+        .padding(22)
+        .frame(width: 415)
+        .foregroundStyle(theme.text.color)
+        .background(theme.chrome.color)
+        .onAppear { if let originalMode { mode = String(format: "%03o", originalMode) } }
     }
 }

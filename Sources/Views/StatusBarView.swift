@@ -152,7 +152,7 @@ private struct ActiveServerLoadItem: View {
     var body: some View {
         if let load = tab.serverLoad {
             // Offered room before the address, which truncates.
-            ServerLoadView(load: load, theme: theme)
+            ServerLoadView(tab: tab, load: load, theme: theme)
                 .layoutPriority(1)
         }
     }
@@ -197,8 +197,11 @@ struct VNCTransferStatusItem: View {
 
 /// The server in front: CPU, memory, mounted file systems and traffic.
 private struct ServerLoadView: View {
+    var tab: Connection
     var load: ServerLoad
     var theme: Theme
+
+    @State private var showsDetails = false
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -206,20 +209,29 @@ private struct ServerLoadView: View {
             row(diskWidth: 250, network: false)
             row(diskWidth: 110, network: false)
         }
+        .popover(isPresented: $showsDetails, arrowEdge: .top) {
+            ServerLoadDetails(tab: tab, theme: theme)
+        }
         .font(SBFont.ui(11.5).monospacedDigit())
         .accessibilityElement(children: .contain)
     }
 
     private func row(diskWidth: CGFloat, network: Bool) -> some View {
         HStack(spacing: 0) {
-            figure("CPU", title: "CPU", icon: "cpu", value: load.cpu.map(ServerLoad.percent) ?? "–",
-                   valueWidth: 32, warns: (load.cpu ?? 0) >= 0.9)
-                .help(load.details)
-            metricDivider
-            figure("Memory", title: "RAM", icon: "memorychip",
-                   value: "\(ServerLoad.gigabytes(load.memoryUsed))/\(ServerLoad.gigabytes(load.memoryTotal)) GB",
-                   valueWidth: 62, warns: load.memoryShare >= 0.9)
-                .help(load.details)
+            Button { showsDetails.toggle() } label: {
+                HStack(spacing: 0) {
+                    figure("CPU", title: "CPU", icon: "cpu", value: load.cpu.map(ServerLoad.percent) ?? "–",
+                           valueWidth: 32, warns: (load.cpu ?? 0) >= 0.9)
+                    metricDivider
+                    figure("Memory", title: "RAM", icon: "memorychip",
+                           value: "\(ServerLoad.gigabytes(load.memoryUsed))/\(ServerLoad.gigabytes(load.memoryTotal)) GB",
+                           valueWidth: 62, warns: load.memoryShare >= 0.9)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Show server load history")
+            .accessibilityLabel("Server load details")
             if !load.fileSystems.isEmpty {
                 metricDivider
                 metricIcon("internaldrive")
@@ -454,5 +466,91 @@ struct RDPTransferStatusItem: View {
         guard download.total > 0 else { return "Copying \(files)…" }
         let percent = Int(Double(download.copied) / Double(download.total) * 100)
         return "Copying \(files)… \(min(percent, 100))%"
+    }
+}
+
+private struct ServerLoadDetails: View {
+    var tab: Connection
+    var theme: Theme
+    @State private var processes: String?
+
+    var body: some View {
+        if let load = tab.serverLoad {
+            let history = tab.serverLoadHistory
+            let now = history.last?.time ?? Date()
+            VStack(alignment: .leading, spacing: 10) {
+                Text(tab.title).font(SBFont.ui(15, .semibold))
+                HStack {
+                    Text("Last 60 seconds")
+                    Spacer()
+                    if let cores = load.logicalCPUs { Text("\(cores) logical CPUs") }
+                }
+                .foregroundStyle(theme.textMuted.color)
+                chart("CPU", value: load.cpu.map(ServerLoad.percent) ?? "–",
+                      samples: history.map { ($0.time, $0.cpu) }, end: now, scale: 1)
+                chart("Memory", value: ServerLoad.percent(load.memoryShare),
+                      samples: history.map { ($0.time, $0.memory) }, end: now, scale: 1)
+                let networkScale = max(1, history.flatMap { [$0.receive ?? 0, $0.send ?? 0] }.max() ?? 1)
+                chart("Network received", value: ServerLoad.rate(load.receiveRate),
+                      samples: history.map { ($0.time, $0.receive) }, end: now, scale: networkScale)
+                chart("Network sent", value: ServerLoad.rate(load.sendRate),
+                      samples: history.map { ($0.time, $0.send) }, end: now, scale: networkScale)
+                if !load.details.isEmpty { Text(load.details).foregroundStyle(theme.textSecondary.color) }
+                Divider()
+                Text("Processes by CPU").font(SBFont.ui(12, .semibold))
+                if let processes {
+                    Text(processes).font(SBFont.mono(11)).lineLimit(7).textSelection(.enabled)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            .padding(16)
+            .frame(width: 350)
+            .font(SBFont.ui(12).monospacedDigit())
+            .foregroundStyle(theme.text.color)
+            .background(theme.chrome.color)
+            .task(id: tab.id) {
+                while !Task.isCancelled {
+                    let output = try? await tab.sftp?.serverProcessSummary()
+                    guard !Task.isCancelled else { return }
+                    let clean = output?.split(whereSeparator: \.isNewline).prefix(7).map { line in
+                        line.filter { $0.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) } }
+                    }.joined(separator: "\n") ?? ""
+                    processes = clean.split(whereSeparator: \.isNewline).count > 1 ? clean : "Process list unavailable"
+                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                }
+            }
+        }
+    }
+
+    private func chart(_ title: String, value: String, samples: [(Date, Double?)],
+                       end: Date, scale: Double) -> some View {
+        VStack(spacing: 3) {
+            HStack { Text(title); Spacer(); Text(value) }
+            GeometryReader { geometry in
+                Path { path in
+                    var continuesLine = false
+                    var previous: Date?
+                    for (time, value) in samples {
+                        guard let value else { continuesLine = false; continue }
+                        let x = 1 - end.timeIntervalSince(time) / 60
+                        guard x >= 0 else { continue }
+                        let point = CGPoint(x: x * geometry.size.width,
+                                            y: (1 - min(max(value / scale, 0), 1)) * (geometry.size.height - 4) + 2)
+                        if continuesLine, let previous, time.timeIntervalSince(previous) < 7 { path.addLine(to: point) }
+                        else {
+                            path.move(to: point)
+                            path.addLine(to: CGPoint(x: point.x - 0.1, y: point.y))
+                        }
+                        previous = time
+                        continuesLine = true
+                    }
+                }
+                .stroke(theme.accent.color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            }
+            .frame(height: 22)
+            .background(theme.inset.color, in: RoundedRectangle(cornerRadius: 4))
+            .accessibilityHidden(true)
+        }
     }
 }

@@ -304,6 +304,11 @@ struct SFTPClient: Equatable, Sendable {
         sharedOptions + [alias, "--", "sh", "-c", Self.shellQuote(script)]
     }
 
+    func serverProcessSummary() async throws -> String {
+        try await Self.execute(executable: SSHLaunch.executable,
+                               arguments: shellArguments(ServerLoadScript.processText), input: nil)
+    }
+
     // MARK: - Running
 
     @discardableResult

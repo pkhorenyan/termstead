@@ -43,6 +43,7 @@ struct SnippetSheet: View {
                         .frame(height: 150)
                         .background(FieldBackground(theme: theme, focused: textFocused))
                 }
+                InsetNote(text: "Use {{name}} in place of a shell argument. Termstead asks for its value and quotes it for you.")
                 Toggle(isOn: $pressReturn) {
                     Text("Press Return after the last line")
                         .font(SBFont.ui(13))
@@ -75,7 +76,7 @@ struct SnippetSheet: View {
             .padding(.vertical, 16)
             .overlay(alignment: .top) { Divider1(theme.border) }
         }
-        .frame(width: 520, height: 470)
+        .frame(width: 520, height: 500)
         .background(theme.chrome.color)
         .onAppear(perform: load)
     }
