@@ -246,10 +246,9 @@ private struct ServerLoadView: View {
         return DiskDetailsButton(mounts: load.fileSystems, theme: theme) {
             HStack(spacing: 3) {
                 metricIcon("internaldrive")
-                    .foregroundStyle(load.fileSystems.contains(where: \.isNearlyFull) ? theme.ansiYellow.color : theme.text.color)
                     .accessibilityHidden(true)
                 figure("Root file system", title: "Disk /", value: root.map { "\($0.percent)%" } ?? "–",
-                       valueWidth: 32, warns: root?.isNearlyFull == true)
+                       valueWidth: 32, warns: load.fileSystems.contains(where: \.isNearlyFull))
             }
             .fixedSize()
         }

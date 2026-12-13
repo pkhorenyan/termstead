@@ -9,7 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Keep only the root file system in the status bar and warn on the disk icon when any monitored mount reaches 90% usage.
+- Keep only the root file system in the status bar and highlight the percentage when any monitored mount reaches 90% usage.
 - Add space between link speeds and the scroll bar in the expanded network interface list.
 - Align labels and values in server load details and write zero-byte readings as 0 B.
 - Make the monitoring popover narrower and anchor it to the CPU and RAM button.
