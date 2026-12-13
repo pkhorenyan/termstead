@@ -204,34 +204,41 @@ private struct ServerLoadView: View {
     @State private var showsDetails = false
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            row(diskWidth: 250, network: true)
-            row(diskWidth: 250, network: false)
-            row(diskWidth: 110, network: false)
-        }
-        .popover(isPresented: $showsDetails, arrowEdge: .top) {
-            ServerLoadDetails(tab: tab, theme: theme)
+        HStack(spacing: 0) {
+            detailsButton
+            ViewThatFits(in: .horizontal) {
+                otherMetrics(diskWidth: 250, network: true)
+                otherMetrics(diskWidth: 250, network: false)
+                otherMetrics(diskWidth: 110, network: false)
+            }
         }
         .font(SBFont.ui(11.5).monospacedDigit())
         .accessibilityElement(children: .contain)
     }
 
-    private func row(diskWidth: CGFloat, network: Bool) -> some View {
-        HStack(spacing: 0) {
-            Button { showsDetails.toggle() } label: {
-                HStack(spacing: 0) {
-                    figure("CPU", title: "CPU", icon: "cpu", value: load.cpu.map(ServerLoad.percent) ?? "–",
-                           valueWidth: 32, warns: (load.cpu ?? 0) >= 0.9)
-                    metricDivider
-                    figure("Memory", title: "RAM", icon: "memorychip",
-                           value: "\(ServerLoad.gigabytes(load.memoryUsed))/\(ServerLoad.gigabytes(load.memoryTotal)) GB",
-                           valueWidth: 62, warns: load.memoryShare >= 0.9)
-                }
-                .contentShape(Rectangle())
+    private var detailsButton: some View {
+        Button { showsDetails.toggle() } label: {
+            HStack(spacing: 0) {
+                figure("CPU", title: "CPU", icon: "cpu", value: load.cpu.map(ServerLoad.percent) ?? "–",
+                       valueWidth: 32, warns: (load.cpu ?? 0) >= 0.9)
+                metricDivider
+                figure("Memory", title: "RAM", icon: "memorychip",
+                       value: "\(ServerLoad.gigabytes(load.memoryUsed))/\(ServerLoad.gigabytes(load.memoryTotal)) GB",
+                       valueWidth: 62, warns: load.memoryShare >= 0.9)
             }
-            .buttonStyle(.plain)
-            .help("Show server load history")
-            .accessibilityLabel("Server load details")
+            .fixedSize()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Show server load history")
+        .accessibilityLabel("Server load details")
+        .popover(isPresented: $showsDetails, arrowEdge: .top) {
+            ServerLoadDetails(tab: tab, theme: theme)
+        }
+    }
+
+    private func otherMetrics(diskWidth: CGFloat, network: Bool) -> some View {
+        HStack(spacing: 0) {
             if !load.fileSystems.isEmpty {
                 metricDivider
                 metricIcon("internaldrive")
@@ -479,7 +486,7 @@ private struct ServerLoadDetails: View {
             let history = tab.serverLoadHistory
             let now = history.last?.time ?? Date()
             VStack(alignment: .leading, spacing: 10) {
-                Text(tab.title).font(SBFont.ui(15, .semibold))
+                Text(tab.title).font(SBFont.ui(15, .semibold)).lineLimit(1).help(tab.title)
                 HStack {
                     Text("Last 60 seconds")
                     Spacer()
@@ -521,8 +528,9 @@ private struct ServerLoadDetails: View {
                         .foregroundStyle(theme.textMuted.color)
                 }
             }
-            .padding(16)
-            .frame(width: 350)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 16)
+            .frame(width: 264)
             .fixedSize(horizontal: false, vertical: true)
             .font(SBFont.ui(12).monospacedDigit())
             .foregroundStyle(theme.text.color)
