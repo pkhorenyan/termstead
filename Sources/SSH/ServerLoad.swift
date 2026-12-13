@@ -160,7 +160,7 @@ enum ServerLoadPreview {
                               MountedFileSystem(path: path, used: used * gib, available: available * gib,
                                                 percent: percent, freeInodes: inodes)
                           },
-                          receiveRate: 1_680_000_000, sendRate: 998_000_000,
+                          receiveRate: 3_120_000_000, sendRate: 3_050_000_000,
                           loadAverage: [48.75, 43.20, 39.05], logicalCPUs: 32, uptime: 123 * 86_400,
                           ioWait: 0, swap: .init(used: 0, total: 64 * gib))
     }()
@@ -176,9 +176,17 @@ enum ServerLoadPreview {
     """
 
     static let network = ServerNetworkDetails(interfaces: [
-        .init(name: "eth0", addresses: ["192.0.2.10", "2001:db8::10"], speedMbps: 25_000, isDefault: true),
-        .init(name: "eth1", addresses: ["198.51.100.10"], speedMbps: 2_500, isDefault: false),
-        .init(name: "wg0", addresses: ["203.0.113.10"], speedMbps: nil, isDefault: false)
+        .init(name: "eth0", addresses: ["192.0.2.10", "2001:db8:20:30:ab12:cd34:ef56:7890"],
+              speedMbps: 25_000, isDefault: true),
+        .init(name: "bond0", addresses: ["198.51.100.10", "2001:db8:1::10"], speedMbps: 100_000, isDefault: false),
+        .init(name: "br-containers", addresses: ["172.18.0.1"], speedMbps: nil, isDefault: false),
+        .init(name: "eth1", addresses: ["198.51.100.11"], speedMbps: 2_500, isDefault: false),
+        .init(name: "eth2", addresses: ["198.51.100.12"], speedMbps: 10_000, isDefault: false),
+        .init(name: "eth3", addresses: ["198.51.100.13"], speedMbps: 100, isDefault: false),
+        .init(name: "storage.240", addresses: ["198.51.100.240"], speedMbps: 40_000, isDefault: false),
+        .init(name: "tun0", addresses: ["203.0.113.3"], speedMbps: nil, isDefault: false),
+        .init(name: "veth-demo", addresses: [], speedMbps: 10_000, isDefault: false),
+        .init(name: "wg0", addresses: ["203.0.113.10", "2001:db8:2::10"], speedMbps: nil, isDefault: false)
     ])
 
     static func history(endingAt now: Date) -> [ServerLoad.Reading] {
@@ -186,7 +194,7 @@ enum ServerLoadPreview {
         return variations.enumerated().map { index, value in
             .init(time: now.addingTimeInterval(Double(index - (variations.count - 1)) * 6),
                   cpu: value, memory: 0.94 + value * 0.06,
-                  receive: 1_680_000_000 * value, send: 998_000_000 * value)
+                  receive: snapshot.receiveRate.map { $0 * value }, send: snapshot.sendRate.map { $0 * value })
         }
     }
 }
