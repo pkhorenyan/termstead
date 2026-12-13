@@ -9,6 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Add space between link speeds and the scroll bar in the expanded network interface list.
 - Align labels and values in server load details and write zero-byte readings as 0 B.
 - Make the monitoring popover narrower and anchor it to the CPU and RAM button.
 - Restore tabs and pane focus in the sample workspace using a snapshot separate from the user's saved sessions.

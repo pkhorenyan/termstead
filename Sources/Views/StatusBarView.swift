@@ -620,6 +620,7 @@ private struct ServerLoadDetails: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, 8)
                 }
                 .frame(maxHeight: 180)
                 .fixedSize(horizontal: false, vertical: true)
