@@ -674,6 +674,11 @@ final class Connection: Identifiable {
             return
         }
         guard loadWatch == nil else { return }
+        if ServerLoadPreview.isRequested {
+            serverLoad = ServerLoadPreview.snapshot
+            serverLoadHistory = ServerLoadPreview.history(endingAt: Date())
+            return
+        }
         let watch = ServerLoadWatch(
             onLoad: { [weak self] load in
                 guard let self else { return }

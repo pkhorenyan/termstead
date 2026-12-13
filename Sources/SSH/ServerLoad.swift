@@ -62,7 +62,8 @@ extension ServerLoad {
     }
 
     static func bytes(_ value: UInt64) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .binary)
+        guard value > 0 else { return "0 B" }
+        return ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .binary)
     }
 
     /// Decimal units, as network speeds are counted.
@@ -132,6 +133,55 @@ struct MountedFileSystem: Equatable, Sendable, Identifiable {
         let percent = usable > 0 ? Int((100 * Double(used) / Double(usable)).rounded(.up)) : 0
         return Self(path: String(fields[pathIndex]), used: used * blockSize, available: availableBlocks * blockSize,
                     percent: percent, freeInodes: freeInodes)
+    }
+}
+
+/// An explicit, in-memory sample launch used to inspect the monitoring layout.
+enum ServerLoadPreview {
+    static var isRequested: Bool {
+        let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        return arguments["sb-route"] as? String == "serverLoadStress" && arguments["sb-store"] == nil
+    }
+
+    static let snapshot: ServerLoad = {
+        let gib: UInt64 = 1 << 30
+        let mounts: [(String, UInt64, UInt64, Int, UInt64)] = [
+            ("/", 198, 2, 99, 14_000),
+            ("/data", 4_092, 4, 100, 8_100),
+            ("/home", 509, 3, 100, 115_000),
+            ("/media/backup pool", 8_120, 72, 100, 193_510),
+            ("/srv/cache", 256, 0, 100, 0),
+            ("/srv/database", 2_044, 4, 100, 2_100),
+            ("/var/lib/containers", 1_023, 1, 100, 105),
+            ("/var/log", 63, 1, 99, 3_900)
+        ]
+        return ServerLoad(cpu: 1, memoryUsed: 240 * gib, memoryTotal: 240 * gib,
+                          fileSystems: mounts.map { path, used, available, percent, inodes in
+                              MountedFileSystem(path: path, used: used * gib, available: available * gib,
+                                                percent: percent, freeInodes: inodes)
+                          },
+                          receiveRate: 1_680_000_000, sendRate: 998_000_000,
+                          loadAverage: [48.75, 43.20, 39.05], logicalCPUs: 32, uptime: 123 * 86_400,
+                          ioWait: 0, swap: .init(used: 0, total: 64 * gib))
+    }()
+
+    static let processes = """
+       PID   CPU%  COMMAND
+      1223  980.0  build-worker
+      4187  740.4  postgres
+      6072  630.0  indexer
+      2650  420.7  java
+      3966  310.5  backup
+      5083  118.4  compressor
+    """
+
+    static func history(endingAt now: Date) -> [ServerLoad.Reading] {
+        let variations = [0.83, 0.91, 0.96, 0.88, 0.98, 1.0, 0.94, 1.0, 1.0, 1.0]
+        return variations.enumerated().map { index, value in
+            .init(time: now.addingTimeInterval(Double(index - (variations.count - 1)) * 6),
+                  cpu: value, memory: 0.94 + value * 0.06,
+                  receive: 1_680_000_000 * value, send: 998_000_000 * value)
+        }
     }
 }
 

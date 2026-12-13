@@ -107,6 +107,7 @@ struct ServerLoadTests {
     }
 
     @Test func theFiguresReadShort() {
+        #expect(ServerLoad.bytes(0) == "0 B")
         #expect(ServerLoad.percent(0.124) == "12%")
         #expect(ServerLoad.gigabytes(1_503_238_553) == "1.4")
         #expect(ServerLoad.gigabytes(34_359_738_368) == "32")

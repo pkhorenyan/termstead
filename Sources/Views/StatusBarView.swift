@@ -495,27 +495,25 @@ private struct ServerLoadDetails: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(tab.title).font(SBFont.ui(15, .semibold)).lineLimit(1).help(tab.title)
                 HStack {
-                    Text("Last 60 seconds")
+                    Text(ServerLoadPreview.isRequested ? "Test data · 60 s" : "Last 60 seconds")
                     Spacer()
                     if let cores = load.logicalCPUs { Text("\(cores) logical CPUs") }
                 }
                 .foregroundStyle(theme.textMuted.color)
                 chart("CPU", value: load.cpu.map(ServerLoad.percent) ?? "–",
                       samples: history.map { ($0.time, $0.cpu) }, end: now, scale: 1)
-                LabeledContent("I/O wait", value: load.ioWait.map(ServerLoad.percent) ?? "–")
-                    .foregroundStyle(theme.textSecondary.color)
+                detailRow("I/O wait", value: load.ioWait.map(ServerLoad.percent) ?? "–")
                     .help("Share of CPU time spent waiting for I/O")
                 chart("Memory", value: ServerLoad.percent(load.memoryShare),
                       samples: history.map { ($0.time, $0.memory) }, end: now, scale: 1)
                 VStack(spacing: 4) {
-                    LabeledContent("Available RAM", value: ServerLoad.bytes(load.memoryAvailable))
+                    detailRow("Available RAM", value: ServerLoad.bytes(load.memoryAvailable))
                         .help("RAM available to applications, including reclaimable cache")
                     if let swap = load.swap {
-                        LabeledContent("Swap used", value: swap.total == 0 ? "Disabled"
-                                       : "\(ServerLoad.bytes(swap.used)) / \(ServerLoad.bytes(swap.total))")
+                        detailRow("Swap used", value: swap.total == 0 ? "Disabled"
+                                  : "\(ServerLoad.bytes(swap.used)) / \(ServerLoad.bytes(swap.total))")
                     }
                 }
-                .foregroundStyle(theme.textSecondary.color)
                 let networkScale = max(1, history.flatMap { [$0.receive ?? 0, $0.send ?? 0] }.max() ?? 1)
                 chart("Network received", value: ServerLoad.rate(load.receiveRate),
                       samples: history.map { ($0.time, $0.receive) }, end: now, scale: networkScale)
@@ -523,14 +521,13 @@ private struct ServerLoadDetails: View {
                       samples: history.map { ($0.time, $0.send) }, end: now, scale: networkScale)
                 VStack(spacing: 4) {
                     if load.loadAverage.count == 3 {
-                        LabeledContent("Load average",
-                                       value: load.loadAverage.map { String(format: "%.2f", $0) }.joined(separator: "  "))
+                        detailRow("Load average",
+                                  value: load.loadAverage.map { String(format: "%.2f", $0) }.joined(separator: "  "))
                     }
                     if load.uptime > 0 {
-                        LabeledContent("Uptime", value: ServerLoad.duration(load.uptime))
+                        detailRow("Uptime", value: ServerLoad.duration(load.uptime))
                     }
                 }
-                .foregroundStyle(theme.textSecondary.color)
                 Divider()
                 Text("Processes by CPU").font(SBFont.ui(12, .semibold))
                 if let processes {
@@ -555,6 +552,10 @@ private struct ServerLoadDetails: View {
             .foregroundStyle(theme.text.color)
             .background(theme.chrome.color)
             .task(id: tab.id) {
+                if ServerLoadPreview.isRequested {
+                    processes = ServerLoadPreview.processes
+                    return
+                }
                 while !Task.isCancelled {
                     let output = try? await tab.sftp?.serverProcessSummary()
                     guard !Task.isCancelled else { return }
@@ -566,6 +567,16 @@ private struct ServerLoadDetails: View {
                 }
             }
         }
+    }
+
+    private func detailRow(_ title: String, value: String) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+            Spacer(minLength: 0)
+            Text(value)
+                .multilineTextAlignment(.trailing)
+        }
+        .foregroundStyle(theme.textSecondary.color)
     }
 
     private func chart(_ title: String, value: String, samples: [(Date, Double?)],
