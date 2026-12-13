@@ -13,11 +13,10 @@ struct MainView: View {
     /// All tabs share the same preferred width, remembered between launches.
     @AppStorage("sidebar.width") private var sidebarWidth: Double = Double(Metrics.sidebarWidth)
 
-    private var showsSFTP: Bool { connectionStore.active?.kind == .sftp }
     private var showsWelcome: Bool { connectionStore.connections.isEmpty && connectionStore.layout == .single }
 
     private var sidebarSide: ThemeStore.SidebarSide {
-        showsSFTP ? .left : themeStore.sidebarSide
+        themeStore.sidebarSide
     }
 
     /// The sidebar, on whichever side Settings puts it. Its divider and the

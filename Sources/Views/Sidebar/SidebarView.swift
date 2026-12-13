@@ -69,7 +69,7 @@ struct SidebarView: View {
 
             switch appState.sidebarTab {
             case .sessions: EmptyView()
-            case .files: FilesPanel()
+            case .files: FilesPanel(side: side)
             case .snippets: SnippetsPanel()
             }
         }

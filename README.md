@@ -106,9 +106,10 @@
 - **Passwords and key passphrases in the Keychain**, entered for you when ssh
   asks — and only for the host they were saved for.
 - **Standalone SFTP sessions.** Choose SFTP when setting up a session. Your
-  Mac's files open on the left and the server's files open in the connected
-  tab. Drag files and folders between the panels to copy them. The transfer
-  queue shows progress, supports cancellation and retry, and stays visible
+  Mac's files open in the sidebar on the side selected in Settings, and the
+  server's files open in the connected tab. Drag files and folders between
+  the panels to copy them. The transfer queue shows progress, supports
+  cancellation and retry, and stays visible
   if the connection drops. Optional macOS notifications report transfer errors
   or completed batches while the app is in the background. Each file panel has
   its own view mode, column widths and optional horizontal scrolling.

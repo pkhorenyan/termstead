@@ -9,6 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Follow the sidebar position setting during SFTP sessions and point transfer arrows toward their destination.
 - Preserve the number, order and pane of open tabs when saving session settings and reconnecting. Ask before ending live connections.
 - Download all selected files and folders from the file list's Download to Downloads action.
 - Retry Mac editor saves when the same SFTP connection reconnects. If the remote file changed or the tab closed before upload, retrieve the local copy from File → Show Local SFTP Edits in Finder.

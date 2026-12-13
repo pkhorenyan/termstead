@@ -7,6 +7,7 @@ struct FilesPanel: View {
     @Environment(\.theme) private var theme
     @Environment(ConnectionStore.self) private var connectionStore
     @Environment(AppState.self) private var appState
+    var side: ThemeStore.SidebarSide
 
     var body: some View {
         if let connection = connectionStore.active {
@@ -31,7 +32,7 @@ struct FilesPanel: View {
             } else if connection.kind == .sftp {
                 let remote = connection.fileBrowser
                 FileBrowserView(browser: appState.localFiles, title: "This Mac",
-                                transfer: .init(title: "Upload to Remote Folder", symbol: "arrow.right",
+                                transfer: .init(title: "Upload to Remote Folder", symbol: side.towardWorkspaceArrow,
                                                 available: connection.isLoggedIn && remote.path != nil) { files in
                     remote.upload(files.map { URL(fileURLWithPath: $0.path) })
                 })

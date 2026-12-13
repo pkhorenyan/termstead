@@ -36,6 +36,8 @@ final class ThemeStore {
         case left, right
         var id: String { rawValue }
         var label: String { rawValue.capitalized }
+        var towardSidebarArrow: String { self == .left ? "arrow.left" : "arrow.right" }
+        var towardWorkspaceArrow: String { self == .left ? "arrow.right" : "arrow.left" }
     }
 
     /// What the terminal bell (BEL) does — a shell rings it for a Tab with

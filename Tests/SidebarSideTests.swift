@@ -7,6 +7,13 @@ import Testing
 /// edge is its leading one, so a drag to the left widens it.
 @MainActor
 struct SidebarSideTests {
+    @Test func sftpTransferArrowsFollowTheSidebar() {
+        #expect(ThemeStore.SidebarSide.left.towardWorkspaceArrow == "arrow.right")
+        #expect(ThemeStore.SidebarSide.left.towardSidebarArrow == "arrow.left")
+        #expect(ThemeStore.SidebarSide.right.towardWorkspaceArrow == "arrow.left")
+        #expect(ThemeStore.SidebarSide.right.towardSidebarArrow == "arrow.right")
+    }
+
     @Test func dragsWidenTowardTheTerminal() {
         let range = Metrics.sidebarWidthRange(windowWidth: 960, workspaceMinimum: 240)
         #expect(SidebarResizeHandle.width(from: 282, dragged: 40, growsLeftward: false, range: range) == 322)

@@ -281,7 +281,7 @@ struct PaneView: View {
         let remote = connection.fileBrowser
         let local = appState.localFiles
         return FileBrowserView(browser: remote, title: connection.title,
-                               transfer: .init(title: "Download to Local Folder", symbol: "arrow.left",
+                               transfer: .init(title: "Download to Local Folder", symbol: themeStore.sidebarSide.towardSidebarArrow,
                                                available: local.path != nil) { files in
             connectionStore.focus(pane: pane)
             appState.showLocalFiles()
