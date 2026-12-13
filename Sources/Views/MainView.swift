@@ -253,8 +253,8 @@ struct MainView: View {
             }
             // The tabs open at the last quit, once per launch and only into an
             // empty strip — the window can appear again later in the run.
-            if storage.isTheUsersOwn, themeStore.reopenTabsAtLaunch, !appState.didReopenTabs,
-               connectionStore.connections.isEmpty, let memory = TabMemory.load(from: defaults) {
+            if let key = storage.tabMemoryKey, themeStore.reopenTabsAtLaunch, !appState.didReopenTabs,
+               connectionStore.connections.isEmpty, let memory = TabMemory.load(from: defaults, key: key) {
                 memory.reopen(in: connectionStore, sessions: sessionStore)
             }
             appState.didReopenTabs = true

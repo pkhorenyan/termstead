@@ -4,6 +4,38 @@ import Testing
 
 @MainActor
 struct TabMemoryTests {
+    @Test func sampleTabsUseTheirOwnSnapshotAndRestoreFocusInAnEmptyPane() throws {
+        let suite = "termstead-tab-memory-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let real = TabMemory(tabs: [.init(sessionID: "saved")], active: 0)
+        real.save(to: defaults)
+        defaults.set(true, forKey: "sb-sample")
+        let sample = SessionStorage.forThisLaunch(defaults: defaults, environment: [:])
+        let key = try #require(sample.tabMemoryKey)
+        #expect(key == TabMemory.sampleKey)
+
+        let sessions = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
+        sessions.createSession(Session(id: "test", user: "u", host: "127.0.0.1", port: 1, icon: .server), parentID: nil)
+        let tabs = store([("test", "")])
+        tabs.setLayout(.sideBySide)
+        tabs.focus(pane: 1)
+        TabMemory(tabs).save(to: defaults, key: key)
+        let restored = ConnectionStore()
+        defer { restored.closeAll() }
+        try #require(TabMemory.load(from: defaults, key: key)).reopen(in: restored, sessions: sessions)
+        #expect(restored.layout == .sideBySide)
+        #expect(restored.tabs(in: 0).first?.sessionID == "test")
+        #expect(restored.focusedPane == 1)
+        #expect(restored.active == nil)
+        #expect(TabMemory.load(from: defaults) == real)
+
+        defaults.set("appearance", forKey: "sb-route")
+        #expect(SessionStorage.forThisLaunch(defaults: defaults, environment: [:]).tabMemoryKey == nil)
+        #expect(SessionStorage.forThisLaunch(defaults: defaults,
+            environment: ["XCTestBundlePath": "/tests"]).tabMemoryKey == nil)
+    }
+
     private func store(_ tabs: [(session: String?, address: String)]) -> ConnectionStore {
         let store = ConnectionStore()
         for tab in tabs {

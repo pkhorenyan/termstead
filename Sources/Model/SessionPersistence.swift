@@ -119,9 +119,9 @@ final class SessionStorage {
     /// `nil` when nothing is written back.
     let url: URL?
     /// The user's own `sessions.json`, not a sample, a test run or an
-    /// `-sb-store` file. Anything kept beside the tree outside it — the tabs
-    /// to reopen — belongs to this one only.
+    /// `-sb-store` file.
     var isTheUsersOwn: Bool { url == SessionPersistence.defaultURL }
+    let tabMemoryKey: String?
     let initialSnapshot: SessionSnapshot
     let startsWithSample: Bool
     /// Set when the saved file could not be read, for the one-time alert.
@@ -131,8 +131,11 @@ final class SessionStorage {
     @ObservationIgnored private var lastSaved: SessionSnapshot?
     @ObservationIgnored private var pendingSnapshot: SessionSnapshot?
 
-    private init(url: URL?, snapshot: SessionSnapshot, sample: Bool, problem: String?) {
+    private init(url: URL?, snapshot: SessionSnapshot, sample: Bool, problem: String?,
+                 remembersSampleTabs: Bool = false) {
         self.url = url
+        tabMemoryKey = url == SessionPersistence.defaultURL ? TabMemory.key
+            : remembersSampleTabs ? TabMemory.sampleKey : nil
         initialSnapshot = snapshot
         startsWithSample = sample
         loadProblem = problem
@@ -152,7 +155,8 @@ final class SessionStorage {
             return SessionStorage(url: nil, snapshot: .empty, sample: route != "empty", problem: nil)
         }
         if defaults.bool(forKey: "sb-sample") {
-            return SessionStorage(url: nil, snapshot: .empty, sample: true, problem: nil)
+            return SessionStorage(url: nil, snapshot: .empty, sample: true, problem: nil,
+                                  remembersSampleTabs: true)
         }
         let url = defaults.string(forKey: "sb-store").map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             ?? SessionPersistence.defaultURL

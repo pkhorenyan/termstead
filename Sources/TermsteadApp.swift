@@ -52,7 +52,7 @@ struct TermsteadApp: App {
                     }
                     appDelegate.connectionStore = connectionStore
                     appDelegate.themeStore = themeStore
-                    appDelegate.remembersTabs = storage.isTheUsersOwn
+                    appDelegate.tabMemoryKey = storage.tabMemoryKey
                 }
                 .environment(themeStore)
                 .environment(sessionStore)
@@ -434,9 +434,7 @@ enum Metrics {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var connectionStore: ConnectionStore?
     weak var themeStore: ThemeStore?
-    /// This launch works on the user's own sessions, so its tabs are theirs
-    /// to reopen; see `TabMemory`.
-    var remembersTabs = false
+    var tabMemoryKey: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -476,11 +474,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// straight after `applicationShouldTerminate`, and this never ran.
     func applicationWillTerminate(_ notification: Notification) {
         FileBrowser.cleanClipboardFiles()
-        guard remembersTabs, let connectionStore, let themeStore else { return }
+        guard let tabMemoryKey, let connectionStore, let themeStore else { return }
         if themeStore.reopenTabsAtLaunch {
-            TabMemory(connectionStore).save(to: .standard)
+            TabMemory(connectionStore).save(to: .standard, key: tabMemoryKey)
         } else {
-            UserDefaults.standard.removeObject(forKey: TabMemory.key)
+            UserDefaults.standard.removeObject(forKey: tabMemoryKey)
         }
     }
 

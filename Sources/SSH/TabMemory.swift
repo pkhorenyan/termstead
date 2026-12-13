@@ -3,8 +3,7 @@ import Foundation
 /// The tabs open when Termstead quit, for Settings ▸ Terminal ▸ Window ▸
 /// "Reopen tabs at launch".
 ///
-/// Kept only for the real session file: a development launch or a test run
-/// works on a tree of its own, and its tabs would replace the user's list.
+/// The real and sample session trees use separate snapshots.
 struct TabMemory: Codable, Equatable, Sendable {
     struct Tab: Codable, Equatable, Sendable {
         /// A saved session, by name.
@@ -24,14 +23,18 @@ struct TabMemory: Codable, Equatable, Sendable {
     var layout: PaneLayout?
     /// Every pane's tab in front, as indexes into `tabs`.
     var fronts: [Int]?
+    /// Also records focus when the pane is empty.
+    var focusedPane: Int?
 
     static let key = "window.openTabs"
+    static let sampleKey = "window.sampleOpenTabs"
 
-    init(tabs: [Tab], active: Int?, layout: PaneLayout? = nil, fronts: [Int]? = nil) {
+    init(tabs: [Tab], active: Int?, layout: PaneLayout? = nil, fronts: [Int]? = nil, focusedPane: Int? = nil) {
         self.tabs = tabs
         self.active = active
         self.layout = layout
         self.fronts = fronts
+        self.focusedPane = focusedPane
     }
 
     @MainActor
@@ -51,17 +54,18 @@ struct TabMemory: Codable, Equatable, Sendable {
             store.active(in: pane).flatMap { front in all.firstIndex { $0.id == front.id } }
         }
         self.fronts = store.layout == .single ? nil : fronts
+        focusedPane = store.layout == .single ? nil : store.focusedPane
     }
 
-    func save(to defaults: UserDefaults) {
+    func save(to defaults: UserDefaults, key: String = Self.key) {
         guard !tabs.isEmpty, let data = try? JSONEncoder().encode(self) else {
-            defaults.removeObject(forKey: Self.key)
+            defaults.removeObject(forKey: key)
             return
         }
-        defaults.set(data, forKey: Self.key)
+        defaults.set(data, forKey: key)
     }
 
-    static func load(from defaults: UserDefaults) -> TabMemory? {
+    static func load(from defaults: UserDefaults, key: String = Self.key) -> TabMemory? {
         defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(TabMemory.self, from: $0) }
     }
 
@@ -78,7 +82,7 @@ struct TabMemory: Codable, Equatable, Sendable {
             kept.append(tab)
         }
         return TabMemory(tabs: kept, active: active.flatMap { renumbered[$0] }, layout: layout,
-                         fronts: fronts?.compactMap { renumbered[$0] })
+                         fronts: fronts?.compactMap { renumbered[$0] }, focusedPane: focusedPane)
     }
 
     /// Opens the tabs again, in their panes and order, with the same ones in
@@ -107,6 +111,9 @@ struct TabMemory: Codable, Equatable, Sendable {
         // The focused pane's last, so it ends up focused.
         if let front = plan.active, opened.indices.contains(front) {
             connections.activeID = opened[front]
+        }
+        if let pane = plan.focusedPane {
+            connections.focus(pane: pane)
         }
     }
 }
