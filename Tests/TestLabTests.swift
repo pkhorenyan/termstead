@@ -754,6 +754,9 @@ final class TestLabTests {
             connection.watchesLoad = true
             try await self.wait { connection.serverLoad?.fileSystems.contains { $0.path == "/" } == true }
             let load = try #require(connection.serverLoad)
+            #expect(load.fileSystems.first { $0.path == "/" }?.freeInodes != nil)
+            #expect(load.memoryAvailable > 0)
+            #expect(load.swap != nil)
             #expect(load.memoryTotal > 0 && load.memoryUsed <= load.memoryTotal)
             #expect(load.fileSystems.contains { $0.path == "/" })
             #expect(load.loadAverage.count == 3)
@@ -763,6 +766,7 @@ final class TestLabTests {
                 connection.serverLoad?.cpu != nil
             }
             #expect(connection.serverLoad?.receiveRate != nil)
+            #expect(connection.serverLoad?.ioWait != nil)
             #expect((connection.serverLoad?.logicalCPUs ?? 0) > 0)
             #expect(connection.serverLoadHistory.count >= 2)
             let client = try #require(connection.sftp)

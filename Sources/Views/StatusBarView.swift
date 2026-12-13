@@ -241,10 +241,14 @@ private struct ServerLoadView: View {
         HStack(spacing: 0) {
             if !load.fileSystems.isEmpty {
                 metricDivider
-                metricIcon("internaldrive")
-                    .padding(.trailing, 3)
-                    .accessibilityHidden(true)
-                disks(maxWidth: diskWidth)
+                DiskDetailsButton(mounts: load.fileSystems, theme: theme) {
+                    HStack(spacing: 0) {
+                        metricIcon("internaldrive")
+                            .padding(.trailing, 3)
+                            .accessibilityHidden(true)
+                        disks(maxWidth: diskWidth)
+                    }
+                }
             }
             if network {
                 metricDivider
@@ -293,7 +297,14 @@ private struct ServerLoadView: View {
                     .help(mount.fileSystem.details)
             }
             if !hidden.isEmpty {
-                DiskOverflowButton(mounts: hidden, width: overflowWidth, theme: theme)
+                HStack(spacing: 3) {
+                    Text(verbatim: "+\(hidden.count)")
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 7, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle((hidden.contains { $0.percent >= 90 } ? theme.ansiYellow : theme.textMuted).color)
+                .frame(width: overflowWidth, alignment: .leading)
             }
         }
         .fixedSize()
@@ -342,29 +353,20 @@ private struct ServerLoadView: View {
     }
 }
 
-private struct DiskOverflowButton: View {
+private struct DiskDetailsButton<Label: View>: View {
     let mounts: [MountedFileSystem]
-    let width: CGFloat
     let theme: Theme
+    @ViewBuilder var label: () -> Label
     @State private var isOpen = false
 
     var body: some View {
-        let details = mounts.map { "\($0.path)  \($0.percent)%" }.joined(separator: "\n")
         Button { isOpen.toggle() } label: {
-            HStack(spacing: 3) {
-                Text(verbatim: "+\(mounts.count)")
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 7, weight: .semibold))
-                    .accessibilityHidden(true)
-            }
-            .foregroundStyle((mounts.contains { $0.percent >= 90 } ? theme.ansiYellow : theme.textMuted).color)
-            .frame(width: width, height: 15, alignment: .leading)
-            .contentShape(Rectangle())
+            label().contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(details)
-        .accessibilityLabel("Additional mounted file systems")
-        .accessibilityValue(details)
+        .help("Show disk details")
+        .accessibilityLabel("Disk details")
+        .accessibilityValue(mounts.map { "\($0.path) \($0.percent)%" }.joined(separator: ", "))
         .popover(isPresented: $isOpen, arrowEdge: .top) {
             mountTable
         }
@@ -372,12 +374,13 @@ private struct DiskOverflowButton: View {
 
     private var mountTable: some View {
         let rows = mounts.map { mount in
-            (mount: mount, available: ByteCountFormatter.string(fromByteCount: Int64(clamping: mount.available),
-                                                                countStyle: .binary))
+            (mount: mount, used: "\(ServerLoad.bytes(mount.used)) · \(mount.percent)%",
+             available: ServerLoad.bytes(mount.available), freeInodes: mount.freeInodes?.formatted() ?? "–")
         }
-        let pathWidth = min(220, columnWidth("Mount point", values: mounts.map(\.path)))
-        let usedWidth = columnWidth("Used", values: mounts.map { "\($0.percent)%" })
+        let pathWidth = min(180, columnWidth("Mount point", values: mounts.map(\.path)))
+        let usedWidth = columnWidth("Used", values: rows.map(\.used))
         let availableWidth = columnWidth("Available", values: rows.map(\.available))
+        let inodeWidth = columnWidth("Free inodes", values: rows.map(\.freeInodes))
         let spacing: CGFloat = 12
 
         return ScrollView {
@@ -386,6 +389,8 @@ private struct DiskOverflowButton: View {
                     Text("Mount point").frame(width: pathWidth, alignment: .leading)
                     Text("Used").frame(width: usedWidth, alignment: .trailing)
                     Text("Available").frame(width: availableWidth, alignment: .trailing)
+                    Text("Free inodes").frame(width: inodeWidth, alignment: .trailing)
+                        .help("Remaining file entries on this file system")
                 }
                 .foregroundStyle(theme.textMuted.color)
                 ForEach(rows, id: \.mount.id) { row in
@@ -395,16 +400,18 @@ private struct DiskOverflowButton: View {
                             .truncationMode(.middle)
                             .frame(width: pathWidth, alignment: .leading)
                             .help(row.mount.path)
-                        Text("\(row.mount.percent)%")
+                        Text(row.used)
                             .frame(width: usedWidth, alignment: .trailing)
                             .foregroundStyle((row.mount.percent >= 90 ? theme.ansiYellow : theme.text).color)
                         Text(row.available).frame(width: availableWidth, alignment: .trailing)
+                        Text(row.freeInodes).frame(width: inodeWidth, alignment: .trailing)
+                            .foregroundStyle((row.mount.freeInodes == 0 ? theme.ansiYellow : theme.text).color)
                     }
                 }
             }
             .padding(spacing)
         }
-        .frame(width: pathWidth + usedWidth + availableWidth + 4 * spacing, alignment: .leading)
+        .frame(width: pathWidth + usedWidth + availableWidth + inodeWidth + 5 * spacing, alignment: .leading)
         .frame(maxHeight: 260)
         .fixedSize(horizontal: false, vertical: true)
         .font(SBFont.ui(12).monospacedDigit())
@@ -495,8 +502,20 @@ private struct ServerLoadDetails: View {
                 .foregroundStyle(theme.textMuted.color)
                 chart("CPU", value: load.cpu.map(ServerLoad.percent) ?? "–",
                       samples: history.map { ($0.time, $0.cpu) }, end: now, scale: 1)
+                LabeledContent("I/O wait", value: load.ioWait.map(ServerLoad.percent) ?? "–")
+                    .foregroundStyle(theme.textSecondary.color)
+                    .help("Share of CPU time spent waiting for I/O")
                 chart("Memory", value: ServerLoad.percent(load.memoryShare),
                       samples: history.map { ($0.time, $0.memory) }, end: now, scale: 1)
+                VStack(spacing: 4) {
+                    LabeledContent("Available RAM", value: ServerLoad.bytes(load.memoryAvailable))
+                        .help("RAM available to applications, including reclaimable cache")
+                    if let swap = load.swap {
+                        LabeledContent("Swap used", value: swap.total == 0 ? "Disabled"
+                                       : "\(ServerLoad.bytes(swap.used)) / \(ServerLoad.bytes(swap.total))")
+                    }
+                }
+                .foregroundStyle(theme.textSecondary.color)
                 let networkScale = max(1, history.flatMap { [$0.receive ?? 0, $0.send ?? 0] }.max() ?? 1)
                 chart("Network received", value: ServerLoad.rate(load.receiveRate),
                       samples: history.map { ($0.time, $0.receive) }, end: now, scale: networkScale)

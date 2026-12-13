@@ -16,6 +16,16 @@ struct ServerLoad: Equatable, Sendable {
     var logicalCPUs: Int? = nil
     var uptime: TimeInterval
 
+    var ioWait: Double? = nil
+    var swap: SwapUsage? = nil
+
+    struct SwapUsage: Equatable, Sendable {
+        var used: UInt64
+        var total: UInt64
+    }
+
+    var memoryAvailable: UInt64 { memoryTotal - memoryUsed }
+
     struct Reading: Sendable {
         var time: Date
         var cpu: Double?
@@ -32,6 +42,7 @@ struct ServerLoad: Equatable, Sendable {
     func filling(from earlier: ServerLoad?) -> ServerLoad {
         var load = self
         load.cpu = cpu ?? earlier?.cpu
+        load.ioWait = cpu == nil ? earlier?.ioWait : ioWait
         load.receiveRate = receiveRate ?? earlier?.receiveRate
         load.sendRate = sendRate ?? earlier?.sendRate
         return load
@@ -48,6 +59,10 @@ extension ServerLoad {
     static func gigabytes(_ bytes: UInt64) -> String {
         let value = Double(bytes) / 1_073_741_824
         return value < 10 ? String(format: "%.1f", value) : String(Int(value.rounded()))
+    }
+
+    static func bytes(_ value: UInt64) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .binary)
     }
 
     /// Decimal units, as network speeds are counted.
@@ -85,6 +100,7 @@ struct MountedFileSystem: Equatable, Sendable, Identifiable {
     var used: UInt64
     var available: UInt64
     var percent: Int
+    var freeInodes: UInt64? = nil
 
     var id: String { path }
 
@@ -95,19 +111,27 @@ struct MountedFileSystem: Equatable, Sendable, Identifiable {
     }
 
     static func parse(_ line: String) -> Self? {
-        // stat reports counts in fundamental blocks. The last field is the
-        // exact requested path, including any spaces.
-        let fields = line.split(separator: " ", maxSplits: 4)
-        guard fields.count == 5, let total = UInt64(fields[0]), total > 0,
+        // stat reports counts in fundamental blocks. Keep the path intact,
+        // including spaces. Older samples have no inode counters.
+        let hasInodes = line.hasPrefix("v2 ")
+        let pathIndex = hasInodes ? 6 : 4
+        let payload = hasInodes ? line.dropFirst(3) : line[...]
+        let fields = payload.split(separator: " ", maxSplits: pathIndex)
+        guard fields.count == pathIndex + 1, let total = UInt64(fields[0]), total > 0,
               let free = UInt64(fields[1]), free <= total,
               let available = Int64(fields[2]), let blockSize = UInt64(fields[3]),
-              blockSize > 0, total <= UInt64.max / blockSize, fields[4].hasPrefix("/") else { return nil }
+              blockSize > 0, total <= UInt64.max / blockSize, fields[pathIndex].hasPrefix("/") else { return nil }
+        var freeInodes: UInt64?
+        if hasInodes, let totalInodes = UInt64(fields[4]), totalInodes > 0,
+           let remaining = UInt64(fields[5]), remaining <= totalInodes {
+            freeInodes = remaining
+        }
         let used = total - free
         let availableBlocks = min(UInt64(max(available, 0)), free)
         let usable = used + availableBlocks
         let percent = usable > 0 ? Int((100 * Double(used) / Double(usable)).rounded(.up)) : 0
-        return Self(path: String(fields[4]), used: used * blockSize, available: availableBlocks * blockSize,
-                    percent: percent)
+        return Self(path: String(fields[pathIndex]), used: used * blockSize, available: availableBlocks * blockSize,
+                    percent: percent, freeInodes: freeInodes)
     }
 }
 
@@ -123,6 +147,8 @@ struct ServerLoadSample: Equatable, Sendable {
     var uptime: TimeInterval
     var loadAverage: [Double]
     var logicalCPUs: Int? = nil
+    var cpuWait: UInt64? = nil
+    var swap: ServerLoad.SwapUsage? = nil
 
     /// Parses one block, the lines between `@end` markers. `nil` when the
     /// CPU or memory lines are missing — there is nothing worth showing then.
@@ -147,11 +173,15 @@ struct ServerLoadSample: Equatable, Sendable {
             case "@stat":
                 // user nice system idle iowait irq softirq steal; guest time
                 // is already counted in user.
-                if fields.first == "cpu" { cpu = fields.dropFirst().prefix(8).compactMap { UInt64($0) } }
+                if fields.first == "cpu" {
+                    let counters = fields.dropFirst().prefix(8)
+                    let values = counters.compactMap(UInt64.init)
+                    if values.count == counters.count { cpu = values }
+                }
             case "@cores":
                 logicalCPUs = fields.first.flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
             case "@mem":
-                if fields.count >= 2, let value = UInt64(fields[1]) {
+                if fields.count >= 2, let value = UInt64(fields[1]), value <= UInt64.max / 1024 {
                     memory[fields[0].trimmingCharacters(in: [":"])] = value * 1024
                 }
             case "@net":
@@ -182,24 +212,36 @@ struct ServerLoadSample: Equatable, Sendable {
         // what `free` itself showed.
         let available = memory["MemAvailable"]
             ?? (memory["MemFree"] ?? 0) + (memory["Buffers"] ?? 0) + (memory["Cached"] ?? 0)
-        let idle = cpu[3] + (cpu.count > 4 ? cpu[4] : 0)
+        let wait = cpu.count > 4 ? cpu[4] : nil
+        let idle = cpu[3] + (wait ?? 0)
+        let swap: ServerLoad.SwapUsage?
+        if let total = memory["SwapTotal"], let free = memory["SwapFree"], free <= total {
+            swap = .init(used: total - free, total: total)
+        } else {
+            swap = nil
+        }
         return ServerLoadSample(cpuTotal: cpu.reduce(0, +), cpuIdle: idle,
                                 memoryTotal: total, memoryAvailable: min(available, total),
                                 received: received, sent: sent,
                                 fileSystems: fileSystems.values.sorted { $0.path < $1.path },
-                                uptime: uptime, loadAverage: loadAverage, logicalCPUs: logicalCPUs)
+                                uptime: uptime, loadAverage: loadAverage, logicalCPUs: logicalCPUs,
+                                cpuWait: wait, swap: swap)
     }
 
     /// The figures for this sample, with the CPU share and the rates taken
     /// over the time since `previous`.
     func load(since previous: ServerLoadSample?) -> ServerLoad {
         var cpu: Double?
+        var ioWait: Double?
         var receiveRate: Double?, sendRate: Double?
         if let previous {
             if cpuTotal > previous.cpuTotal {
                 let total = Double(cpuTotal - previous.cpuTotal)
                 let idle = Double(cpuIdle >= previous.cpuIdle ? cpuIdle - previous.cpuIdle : 0)
                 cpu = min(max((total - idle) / total, 0), 1)
+                if let cpuWait, let earlier = previous.cpuWait, cpuWait >= earlier {
+                    ioWait = min(Double(cpuWait - earlier) / total, 1)
+                }
             }
             // Counters can go back — an interface removed, a wrap — and the
             // rate then means nothing for this one step.
@@ -212,7 +254,8 @@ struct ServerLoadSample: Equatable, Sendable {
         return ServerLoad(cpu: cpu, memoryUsed: memoryTotal - memoryAvailable, memoryTotal: memoryTotal,
                           fileSystems: fileSystems,
                           receiveRate: receiveRate, sendRate: sendRate,
-                          loadAverage: loadAverage, logicalCPUs: logicalCPUs, uptime: uptime)
+                          loadAverage: loadAverage, logicalCPUs: logicalCPUs, uptime: uptime,
+                          ioWait: ioWait, swap: swap)
     }
 }
 
@@ -279,7 +322,7 @@ enum ServerLoadScript {
           echo "$cores"
           echo @mem
           while read -r k v _; do
-            case $k in MemTotal:|MemAvailable:|MemFree:|Buffers:|Cached:) echo "$k $v";; esac
+            case $k in MemTotal:|MemAvailable:|MemFree:|Buffers:|Cached:|SwapTotal:|SwapFree:) echo "$k $v";; esac
           done < /proc/meminfo
           echo @net
           cat /proc/net/dev 2>/dev/null
@@ -306,7 +349,7 @@ enum ServerLoadScript {
             mount=$(printf '%b' "$target")
             [ -d "$mount" ] && set -- "$@" "$mount"
           done < /proc/mounts
-          LC_ALL=C stat -f -c '%b %f %a %S %n' "$@" 2>/dev/null
+          LC_ALL=C stat -f -c 'v2 %b %f %a %S %c %d %n' "$@" 2>/dev/null
         }
         while :; do
           disk_usage

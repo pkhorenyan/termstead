@@ -62,8 +62,31 @@ struct ServerLoadTests {
                                                                uptime: 12_348.67)))
         let load = second.load(since: first)
         #expect(load.cpu == 0.75)
+        #expect(load.ioWait == 0.05)
         #expect(load.receiveRate == 1_000_000)
         #expect(load.sendRate == 2_000)
+    }
+
+    @Test func swapAndInodesComeFromTheSameReadingsAsMemoryAndDiskSpace() throws {
+        let text = block().replacingOccurrences(of: "@net", with: """
+        SwapTotal: 1048576 kB
+        SwapFree: 786432 kB
+        @net
+        """).replacingOccurrences(of: "10485760 8388608 8388608 1024 /data",
+                                  with: "v2 10485760 8388608 8388608 1024 15000 0 /data pool")
+        let load = try #require(ServerLoadSample.parse(text)).load(since: nil)
+        #expect(load.ioWait == nil)
+        #expect(load.memoryAvailable == 2_013_266 * 1024)
+        #expect(load.swap == .init(used: 256 * 1_048_576, total: 1_048_576 * 1024))
+        #expect(load.fileSystems.first { $0.path == "/data pool" }?.freeInodes == 0)
+        #expect(load.fileSystems.first { $0.path == "/" }?.freeInodes == nil)
+        #expect(MountedFileSystem.parse("v2 100 80 75 4096 0 0 /")?.freeInodes == nil)
+    }
+
+    @Test func aRecedingIOWaitCounterDoesNotGiveAFalseReading() throws {
+        let first = try #require(ServerLoadSample.parse(block()))
+        let second = try #require(ServerLoadSample.parse(block(cpu: "cpu  4775 356 589 3719 20 23 0 0 0 0")))
+        #expect(second.load(since: first).ioWait == nil)
     }
 
     @Test func countersThatGoBackGiveNoRate() throws {
