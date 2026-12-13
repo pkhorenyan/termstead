@@ -14,9 +14,8 @@ struct FindMatchStyleTests {
         #expect(view.find("error", upward: true, caseSensitive: true))
         let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: rep)
-        let background = Theme.graphite.terminal
         let highlight = Theme.graphite.findMatch
-        let secondary = background.mix(highlight, 0.8)
+        let secondary = Theme.graphite.secondaryFindMatch
         var activePixels = 0
         var secondaryPixels = 0
         for y in 0..<rep.pixelsHigh {
@@ -83,6 +82,8 @@ struct FindMatchStyleTests {
     /// in every theme.
     @Test(arguments: Theme.all)
     func theMatchStandsOutAndStaysReadable(_ theme: Theme) {
+        #expect(theme.onFindMatch.contrast(with: theme.secondaryFindMatch) >= 4.5)
+        #expect(theme.secondaryFindMatch.contrast(with: theme.terminal) < theme.findMatch.contrast(with: theme.terminal))
         #expect(theme.onFindMatch.contrast(with: theme.findMatch) >= 6.5,
                 "\(theme.name): text on the match")
         #expect(theme.findMatch.contrast(with: theme.terminal) >= (theme.isDark ? 7 : 1.8),
