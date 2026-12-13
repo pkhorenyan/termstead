@@ -104,6 +104,7 @@ struct MountedFileSystem: Equatable, Sendable, Identifiable {
     var freeInodes: UInt64? = nil
 
     var id: String { path }
+    var isNearlyFull: Bool { percent >= 90 }
 
     var details: String {
         let usedSize = ByteCountFormatter.string(fromByteCount: Int64(clamping: used), countStyle: .binary)
@@ -146,7 +147,7 @@ enum ServerLoadPreview {
     static let snapshot: ServerLoad = {
         let gib: UInt64 = 1 << 30
         let mounts: [(String, UInt64, UInt64, Int, UInt64)] = [
-            ("/", 198, 2, 99, 14_000),
+            ("/", 54, 146, 27, 140_000),
             ("/data", 4_092, 4, 100, 8_100),
             ("/home", 509, 3, 100, 115_000),
             ("/media/backup pool", 8_120, 72, 100, 193_510),

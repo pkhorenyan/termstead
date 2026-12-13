@@ -68,6 +68,8 @@ struct ServerLoadTests {
             .init(path: "/var/storage pool", used: 20_971_521 * 1024, available: 0, percent: 100)
         ]
         #expect(sample.fileSystems == fileSystems)
+        #expect(sample.fileSystems.first { $0.path == "/" }?.isNearlyFull == false)
+        #expect(sample.fileSystems.filter(\.isNearlyFull).map(\.path) == ["/var/storage pool"])
         #expect(sample.loadAverage == [0.52, 0.40, 0.31])
         #expect(sample.uptime == 12_345.67)
 

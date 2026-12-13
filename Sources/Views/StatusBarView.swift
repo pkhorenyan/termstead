@@ -206,10 +206,14 @@ private struct ServerLoadView: View {
     var body: some View {
         HStack(spacing: 0) {
             detailsButton
+            if !load.fileSystems.isEmpty {
+                metricDivider
+                diskButton
+            }
+            metricDivider
             ViewThatFits(in: .horizontal) {
-                otherMetrics(diskWidth: 250, network: true)
-                otherMetrics(diskWidth: 250, network: false)
-                otherMetrics(diskWidth: 110, network: false)
+                networkButton(showsRates: true).fixedSize()
+                networkButton(showsRates: false).fixedSize()
             }
         }
         .font(SBFont.ui(11.5).monospacedDigit())
@@ -237,23 +241,18 @@ private struct ServerLoadView: View {
         }
     }
 
-    private func otherMetrics(diskWidth: CGFloat, network: Bool) -> some View {
-        HStack(spacing: 0) {
-            if !load.fileSystems.isEmpty {
-                metricDivider
-                DiskDetailsButton(mounts: load.fileSystems, theme: theme) {
-                    HStack(spacing: 0) {
-                        metricIcon("internaldrive")
-                            .padding(.trailing, 3)
-                            .accessibilityHidden(true)
-                        disks(maxWidth: diskWidth)
-                    }
-                }
+    private var diskButton: some View {
+        let root = load.fileSystems.first { $0.path == "/" }
+        return DiskDetailsButton(mounts: load.fileSystems, theme: theme) {
+            HStack(spacing: 3) {
+                metricIcon("internaldrive")
+                    .foregroundStyle(load.fileSystems.contains(where: \.isNearlyFull) ? theme.ansiYellow.color : theme.text.color)
+                    .accessibilityHidden(true)
+                figure("Root file system", title: "Disk /", value: root.map { "\($0.percent)%" } ?? "–",
+                       valueWidth: 32, warns: root?.isNearlyFull == true)
             }
-            metricDivider
-            networkButton(showsRates: network)
+            .fixedSize()
         }
-        .fixedSize()
     }
 
     private func networkButton(showsRates: Bool) -> some View {
@@ -291,53 +290,6 @@ private struct ServerLoadView: View {
         })
     }
 
-    private func disks(maxWidth: CGFloat) -> some View {
-        let valueWidth: CGFloat = 32
-        let spacing: CGFloat = 5
-        let titleGap: CGFloat = 3
-        let font = SBFont.nsUI(11.5)
-        let mounts = load.fileSystems.map { fileSystem in
-            let title = fileSystem.path == "/" ? "Disk /" : fileSystem.path
-            let width = min(ceil((title as NSString).size(withAttributes: [.font: font]).width) + 2, 70)
-            return (fileSystem: fileSystem, title: title, titleWidth: width)
-        }
-        let totalWidth = mounts.reduce(0) { $0 + $1.titleWidth + titleGap + valueWidth + spacing } - spacing
-        let overflowWidth = ceil(("+\(mounts.count)" as NSString).size(withAttributes: [.font: font]).width) + 12
-        var visibleCount = mounts.count
-        if totalWidth > maxWidth {
-            var remainingWidth = maxWidth - overflowWidth
-            visibleCount = 0
-            for mount in mounts {
-                let width = mount.titleWidth + titleGap + valueWidth + spacing
-                guard width <= remainingWidth else { break }
-                remainingWidth -= width
-                visibleCount += 1
-            }
-        }
-        let hidden = mounts.dropFirst(visibleCount).map(\.fileSystem)
-
-        return HStack(spacing: spacing) {
-            ForEach(mounts.prefix(visibleCount), id: \.fileSystem.id) { mount in
-                figure("Disk \(mount.fileSystem.path)", title: mount.title,
-                       value: "\(mount.fileSystem.percent)%", valueWidth: valueWidth,
-                       titleWidth: mount.titleWidth, spacing: titleGap, warns: mount.fileSystem.percent >= 90)
-                    .help(mount.fileSystem.details)
-            }
-            if !hidden.isEmpty {
-                HStack(spacing: 3) {
-                    Text(verbatim: "+\(hidden.count)")
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 7, weight: .semibold))
-                        .accessibilityHidden(true)
-                }
-                .foregroundStyle((hidden.contains { $0.percent >= 90 } ? theme.ansiYellow : theme.textMuted).color)
-                .frame(width: overflowWidth, alignment: .leading)
-            }
-        }
-        .fixedSize()
-        .frame(height: 15)
-    }
-
     private var metricDivider: some View {
         Rectangle()
             .fill(theme.borderStrong.color)
@@ -355,9 +307,8 @@ private struct ServerLoadView: View {
 
     /// Past 90% the figure turns yellow: something worth a look.
     private func figure(_ label: String, title: String? = nil, icon: String? = nil, value: String,
-                        valueWidth: CGFloat, titleWidth: CGFloat? = nil, spacing: CGFloat = 3,
-                        warns: Bool = false) -> some View {
-        HStack(spacing: spacing) {
+                        valueWidth: CGFloat, warns: Bool = false) -> some View {
+        HStack(spacing: 3) {
             if let icon {
                 metricIcon(icon)
             }
@@ -365,7 +316,6 @@ private struct ServerLoadView: View {
                 Text(title)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .frame(width: titleWidth, alignment: .leading)
             }
             Text(value)
                 .lineLimit(1)
@@ -387,11 +337,13 @@ private struct DiskDetailsButton<Label: View>: View {
     @State private var isOpen = false
 
     var body: some View {
+        let fullMounts = mounts.filter(\.isNearlyFull)
         Button { isOpen.toggle() } label: {
             label().contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Show disk details")
+        .help(fullMounts.isEmpty ? "Show disk details"
+              : "Disk space low on " + fullMounts.map(\.path).joined(separator: ", "))
         .accessibilityLabel("Disk details")
         .accessibilityValue(mounts.map { "\($0.path) \($0.percent)%" }.joined(separator: ", "))
         .popover(isPresented: $isOpen, arrowEdge: .top) {
@@ -429,7 +381,7 @@ private struct DiskDetailsButton<Label: View>: View {
                             .help(row.mount.path)
                         Text(row.used)
                             .frame(width: usedWidth, alignment: .trailing)
-                            .foregroundStyle((row.mount.percent >= 90 ? theme.ansiYellow : theme.text).color)
+                            .foregroundStyle((row.mount.isNearlyFull ? theme.ansiYellow : theme.text).color)
                         Text(row.available).frame(width: availableWidth, alignment: .trailing)
                         Text(row.freeInodes).frame(width: inodeWidth, alignment: .trailing)
                             .foregroundStyle((row.mount.freeInodes == 0 ? theme.ansiYellow : theme.text).color)
