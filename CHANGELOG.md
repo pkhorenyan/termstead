@@ -7,6 +7,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Retry Mac editor saves when the same SFTP connection reconnects. If the remote file changed or the tab closed before upload, retrieve the local copy from File → Show Local SFTP Edits in Finder.
+
 ### Removed
 
 - Remove terminal search marks and their reserved scrollbar gutter.

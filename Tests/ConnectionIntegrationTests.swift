@@ -716,6 +716,51 @@ final class ConnectionIntegrationTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func offlineEditSurvivesDisconnect(serverChanged: Bool) async throws {
+        try await startServer(sftpOnly: true)
+        var session = directSession()
+        session.kind = .sftp
+        let plan = try testConfig(SSHLaunch.plan(for: session, sessions: [:]), batch: true)
+        let connection = Connection(sessionID: session.id, title: session.id, address: "",
+                                    keyDescription: "", keychain: keychain, kind: .sftp)
+        connection.reconnectsAutomatically = false
+        connection.start(plan)
+        defer { connection.close() }
+        try await awaitCondition(timeout: 10) { connection.isLoggedIn }
+        let browser = connection.fileBrowser
+        browser.editDirectory = directory.appendingPathComponent("edits")
+        var opened: URL?
+        browser.openDocument = { opened = $0 }
+        let original = directory.appendingPathComponent("config.txt")
+        try Data("before".utf8).write(to: original)
+        await browser.load(directory.path)
+        browser.open(try #require(browser.files.first { $0.name == "config.txt" }))
+        try await awaitCondition(timeout: 10) { opened != nil }
+        let local = try #require(opened)
+        let pid = connection.terminalView.process.shellPid
+        try #require(pid > 0)
+        try #require(kill(pid, SIGTERM) == 0)
+        try await awaitCondition(timeout: 10) { !connection.state.isRunning }
+        try Data("offline".utf8).write(to: local, options: .atomic)
+        try await awaitCondition(timeout: 5) { browser.activities.contains { $0.localURL == local } }
+        if serverChanged { try Data("theirs".utf8).write(to: original) }
+        connection.restart()
+        try await awaitCondition(timeout: 10) { connection.isLoggedIn }
+        try await awaitCondition(timeout: 10) {
+            browser.activities.contains {
+                guard $0.title.hasPrefix("Save") else { return false }
+                if case .failed(let reason) = $0.state { return reason.contains("server changed") }
+                return $0.state == .done
+            }
+        }
+        #expect(try Data(contentsOf: original) == Data((serverChanged ? "theirs" : "offline").utf8))
+        #expect(browser.activities.contains { $0.localURL == local } == serverChanged)
+        connection.close()
+        #expect(FileManager.default.fileExists(atPath: local.path) == serverChanged)
+        if serverChanged { #expect(try Data(contentsOf: local) == Data("offline".utf8)) }
+    }
+
     enum InterruptedTransfer: CaseIterable {
         case upload, download, sshDownload, changedSFTPDownload, changedSSHDownload
     }

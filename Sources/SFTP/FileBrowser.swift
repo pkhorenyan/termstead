@@ -225,10 +225,12 @@ final class FileBrowser {
     static let clipboardDirectory = FileManager.default.temporaryDirectory
         .appendingPathComponent("termstead-file-clipboard-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
     @ObservationIgnored private var pendingSaves: [String: (id: UUID, task: Task<Void, Never>)] = [:]
-    @ObservationIgnored private lazy var editDirectory: URL = {
-        FileManager.default.temporaryDirectory
-            .appendingPathComponent("sb-edit-" + UUID().uuidString.prefix(8).lowercased(), isDirectory: true)
-    }()
+    // Keep an unsent edit at its original URL, even across a quit. A Mac editor
+    // may still have the document open when the connection disappears.
+    static let editsDirectory = SessionPersistence.defaultURL.deletingLastPathComponent()
+        .appendingPathComponent("SFTP Edits", isDirectory: true)
+    @ObservationIgnored var editDirectory = FileBrowser.editsDirectory
+    @ObservationIgnored var openDocument: @MainActor (URL) -> Void = RemoteEdit.open
 
     /// Overridable for tests; the real one belongs to the tab.
     @ObservationIgnored var clientOverride: (any FileSource)?
@@ -758,16 +760,16 @@ final class FileBrowser {
         let revision = sourceRevision
         if client.isLocal {
             // Already on this Mac: opened where it is, nothing to send back.
-            RemoteEdit.open(URL(fileURLWithPath: file.path))
+            openDocument(URL(fileURLWithPath: file.path))
             return
         }
         if let existing = edits[file.path] {
-            existing.open()
+            openDocument(existing.local)
             return
         }
         // One folder per remote file, so two `config`s from different
         // directories do not collide.
-        let folder = editDirectory.appendingPathComponent(UUID().uuidString.prefix(8).lowercased(), isDirectory: true)
+        let folder = editDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
@@ -787,7 +789,7 @@ final class FileBrowser {
         }
         if let existing = edits[file.path] {
             try? FileManager.default.removeItem(at: folder)
-            existing.open()
+            openDocument(existing.local)
             return
         }
         let edit = RemoteEdit(local: local, remote: file.path, serverContents: originalContents) { [weak self] in
@@ -795,20 +797,36 @@ final class FileBrowser {
             self.saveBack(file.name, local: local, remote: file.path)
         }
         edits[file.path] = edit
-        edit.open()
+        openDocument(local)
+    }
+
+    func sourceReady() {
+        transfers.sourceReady()
+        for edit in edits.values where edit.needsUpload {
+            saveBack(edit.local.lastPathComponent, local: edit.local, remote: edit.remote)
+        }
     }
 
     func saveBack(_ name: String, local: URL, remote: String) {
-        guard !stopped, let client else { return }
-        let previous = pendingSaves[remote]?.task
+        guard !stopped else { return }
+        let edit = edits[remote]
         let id = UUID()
+        edit?.unsentSave = id
+        let title = "Save “\(name)” to the server"
+        if edit != nil { activities.removeAll { $0.localURL == local && $0.title == title } }
+        guard let client = transferClient else {
+            activities.append(Activity(title: title,
+                state: .failed("Offline. Saved locally. Will retry on reconnect."), localURL: local))
+            return
+        }
+        let previous = pendingSaves[remote]?.task
         let revision = sourceRevision
         let task = Task { [weak self] in
             await previous?.value
             guard let self, !Task.isCancelled, !stopped, revision == sourceRevision else { return }
             defer { if pendingSaves[remote]?.id == id { pendingSaves[remote] = nil } }
             let snapshot = local.deletingLastPathComponent().appendingPathComponent(".upload-\(id)")
-            await perform("Save “\(name)” to the server", recovering: local) {
+            let saved = await perform(title, recovering: local) {
                 // Editors can replace the local file while sftp is reading it.
                 // Each upload gets an immutable copy, and the next upload waits
                 // for this one before reading the latest saved contents.
@@ -816,20 +834,26 @@ final class FileBrowser {
                 try Task.checkCancellation()
                 try await BlockingWork.run { try FileManager.default.copyItem(at: local, to: snapshot) }
                 try Task.checkCancellation()
-                if let edit = self.edits[remote] {
+                if let edit {
                     let contents = try await SFTPClient.contentDigest(of: snapshot)
                     try Task.checkCancellation()
+                    guard self.sourceRevision == revision, !self.stopped else { throw CancellationError() }
+                    if contents == edit.serverContents { return }
                     try await client.replace(remote, with: snapshot, matching: edit.serverContents)
                     edit.serverContents = contents
                 } else {
                     try await client.replace(remote, with: snapshot)
                 }
             }
+            if saved, let edit, edit.unsentSave == id {
+                edit.unsentSave = nil
+                activities.removeAll { $0.localURL == local && $0.title == title }
+            }
         }
         pendingSaves[remote] = (id, task)
     }
 
-    /// The tab is closing: stop watching and throw away the local copies.
+    /// Stop watching. Only confirmed, unchanged working copies may be removed.
     func stop() {
         transfers.stop()
         remoteDrag = nil
@@ -839,13 +863,19 @@ final class FileBrowser {
         retry?.cancel()
         follow?.cancel()
         stopEditing()
-        try? FileManager.default.removeItem(at: editDirectory)
     }
 
     private func stopEditing() {
         for save in pendingSaves.values { save.task.cancel() }
         pendingSaves.removeAll()
-        edits.values.forEach { $0.stop() }
+        for edit in edits.values {
+            edit.stop()
+            if !edit.needsUpload && !edit.hasUnobservedChanges {
+                try? FileManager.default.removeItem(at: edit.local)
+                // Never delete other documents the editor may have created here.
+                _ = rmdir(edit.local.deletingLastPathComponent().path)
+            }
+        }
         edits.removeAll()
     }
 }
@@ -858,7 +888,14 @@ final class RemoteEdit {
     var serverContents: SHA256Digest
     private let onSave: () -> Void
     private var source: (any DispatchSourceFileSystemObject)?
-    private var lastModified: Date?
+    var unsentSave: UUID?
+    var needsUpload: Bool { unsentSave != nil }
+    private var lastModified: LocalFileVersion?
+    private var fileSource: (any DispatchSourceFileSystemObject)?
+    var hasUnobservedChanges: Bool {
+        guard let stamp = LocalFileVersion(local) else { return true }
+        return stamp != lastModified
+    }
     private var pending: Task<Void, Never>?
 
     init(local: URL, remote: String, serverContents: SHA256Digest, onSave: @escaping () -> Void) {
@@ -866,11 +903,9 @@ final class RemoteEdit {
         self.remote = remote
         self.serverContents = serverContents
         self.onSave = onSave
-        lastModified = Self.modified(local)
+        lastModified = LocalFileVersion(local)
         watch()
     }
-
-    func open() { Self.open(local) }
 
     static func open(_ local: URL) {
         // A file with no app of its own — `nginx.conf`, `.bashrc` — opens as
@@ -883,9 +918,7 @@ final class RemoteEdit {
         }
     }
 
-    /// The folder is watched, not the file: most editors save by writing a new
-    /// file and renaming it over the old one, which a watch on the file itself
-    /// would lose track of after the first save.
+    /// Watch the folder for editors that save via an atomic rename.
     private func watch() {
         let descriptor = Darwin.open(local.deletingLastPathComponent().path, O_EVTONLY)
         guard descriptor >= 0 else { return }
@@ -898,17 +931,36 @@ final class RemoteEdit {
         source.setCancelHandler { Darwin.close(descriptor) }
         self.source = source
         source.resume()
+        watchFile()
+    }
+
+    // In-place writes do not necessarily change the directory. Reattach to
+    // the new inode after an editor atomically replaces the document.
+    private func watchFile() {
+        fileSource?.cancel()
+        let descriptor = Darwin.open(local.path, O_EVTONLY | O_NOFOLLOW)
+        guard descriptor >= 0 else { return }
+        let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor,
+            eventMask: [.write, .extend, .rename, .delete], queue: .main)
+        watcher.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.changed() }
+        }
+        watcher.setCancelHandler { Darwin.close(descriptor) }
+        fileSource = watcher
+        watcher.resume()
     }
 
     /// Saves arrive as several events (a temporary file, a rename, attributes);
     /// uploading once they settle sends the finished file once.
     private func changed() {
+        guard source != nil else { return }
         pending?.cancel()
         pending = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled, let self else { return }
-            let modified = Self.modified(self.local)
+            let modified = LocalFileVersion(self.local)
             guard let modified, modified != self.lastModified else { return }
+            if modified.inode != self.lastModified?.inode { self.watchFile() }
             self.lastModified = modified
             self.onSave()
         }
@@ -918,11 +970,7 @@ final class RemoteEdit {
         pending?.cancel()
         source?.cancel()
         source = nil
-    }
-
-    /// Read from the file system each time: `URL.resourceValues` caches, and
-    /// would keep answering with the date of the first read.
-    private static func modified(_ url: URL) -> Date? {
-        try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
+        fileSource?.cancel()
+        fileSource = nil
     }
 }

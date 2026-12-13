@@ -473,6 +473,35 @@ struct FileBrowserOrderingTests {
         #expect(browser.activities.contains { $0.state == .failed("upload failed") })
     }
 
+    @Test(arguments: [false, true])
+    func closingBeforeUploadKeepsTheLatestEdit(waitForWatcher: Bool) async throws {
+        let (browser, client) = browser()
+        browser.editDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: browser.editDirectory) }
+        var opened: URL?
+        browser.openDocument = { opened = $0 }
+        browser.open(RemoteFile(name: "config", path: "/config", kind: .file, size: 8,
+                                modified: nil, permissions: "", owner: "", group: ""))
+        try await wait { opened != nil }
+        let local = try #require(opened)
+        browser.clientOverride = nil
+        let attributes = try FileManager.default.attributesOfItem(atPath: local.path)
+        let originalDate = try #require(attributes[.modificationDate] as? Date)
+        let handle = try FileHandle(forWritingTo: local)
+        try handle.write(contentsOf: Data("modified".utf8))
+        try handle.close()
+        try FileManager.default.setAttributes([.modificationDate: originalDate], ofItemAtPath: local.path)
+        if waitForWatcher {
+            try await wait { browser.activities.contains { $0.localURL == local } }
+            browser.sourceChanged()
+            browser.clientOverride = client
+            browser.sourceReady()
+        }
+        browser.stop()
+        #expect(try Data(contentsOf: local) == Data("modified".utf8))
+        #expect(await client.saveContents.isEmpty)
+    }
+
     @Test func closingTheTabCancelsQueuedSaves() async throws {
         let (browser, client) = browser()
         let local = try localFile()

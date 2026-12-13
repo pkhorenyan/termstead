@@ -115,11 +115,13 @@
 - **SFTP beside the terminal and VNC desktop.** The SFTP tab reuses an SSH
   terminal's connection. A VNC tab opens its configured SSH file connection in
   the background, with separate credentials. When enabled, the sidebar opens on
-  files after SSH login. It
-  can follow the terminal's current folder; drag files in to upload and out to
-  download; copy and paste files with Finder; open a remote file in its Mac app and it is uploaded again each
-  time you save. In a local terminal it shows this Mac's files, following
-  the shell's folder the same way.
+  files after SSH login. It can follow the terminal's current folder, including
+  in a local shell. Drag files in to upload and out to download, or copy and
+  paste files with Finder.
+- **Edit remote files in Mac apps.** Termstead uploads each save and retries
+  offline edits when the same tab reconnects. If the server copy changed,
+  Termstead keeps both versions. Find unsent edits, even after closing the
+  tab, under **File → Show Local SFTP Edits in Finder**.
 - **Import from `~/.ssh/config`** — your existing hosts become sessions in one
   click.
 - **Find where you are** (⌘F or ⌥F). Search terminal output, or all participating

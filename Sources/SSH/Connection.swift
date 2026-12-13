@@ -387,7 +387,7 @@ final class Connection: Identifiable {
         fileAccessProblem = nil
         access.onLogin = { [weak self, weak access] in
             guard let self, self.fileAccess === access else { return }
-            self.browser?.transfers.sourceReady()
+            self.browser?.sourceReady()
             if self.browser?.isShown == true { self.browser?.refresh() }
             self.onLogin?()
         }
@@ -621,7 +621,7 @@ final class Connection: Identifiable {
         if let client = sftp, let journal = client.stageJournal {
             Task { await journal.recover(using: client) }
         }
-        browser?.transfers.sourceReady()
+        browser?.sourceReady()
         onLogin?()
         updateLoadWatch()
     }

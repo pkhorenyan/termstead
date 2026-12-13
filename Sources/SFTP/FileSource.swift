@@ -90,6 +90,36 @@ extension SFTPClient: FileSource {
     var isLocal: Bool { false }
 }
 
+/// Read fresh metadata rather than URL's cached values. An editor can
+/// restore mtime after writing in place, so include the status change time.
+struct LocalFileVersion: Equatable, Sendable {
+    private struct Timestamp: Equatable, Sendable {
+        let seconds: time_t
+        let nanos: Int
+
+        init(_ value: timespec) {
+            seconds = value.tv_sec
+            nanos = value.tv_nsec
+        }
+    }
+
+    private let device: dev_t
+    private let created, modified, changed: Timestamp
+    let inode: ino_t
+    let size: off_t
+
+    init?(_ url: URL) {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        device = info.st_dev
+        inode = info.st_ino
+        size = info.st_size
+        created = Timestamp(info.st_birthtimespec)
+        modified = Timestamp(info.st_mtimespec)
+        changed = Timestamp(info.st_ctimespec)
+    }
+}
+
 /// This Mac's disk, optionally following the folder of a local terminal.
 struct LocalFiles: FileSource {
     /// The tab's shell, and its terminal, for "follow the terminal".

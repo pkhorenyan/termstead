@@ -139,6 +139,17 @@ struct TermsteadApp: App {
                 Task { await appState.importSSHConfig(into: sessionStore) }
             }
             .disabled(formIsOpen || appState.isImporting)
+            Divider()
+            Button("Show Local SFTP Edits in Finder") {
+                do {
+                    try FileManager.default.createDirectory(at: FileBrowser.editsDirectory,
+                        withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                    NSWorkspace.shared.open(FileBrowser.editsDirectory)
+                } catch {
+                    NSApp.presentError(error)
+                }
+            }
+            .disabled(formIsOpen)
         }
         // Replace the stock Find submenu, which drives SwiftTerm's own find bar.
         // Next goes up, into older output, as in iTerm2.
