@@ -54,12 +54,12 @@ final class FileTransferQueue {
     }
 
     private enum SourceVersion: Equatable {
-        case local(size: Int64, modified: Date, created: Date, device: UInt64, inode: UInt64)
+        case local(LocalFileVersion)
         case remote(RemoteFile)
 
         var size: Int64 {
             switch self {
-            case .local(let size, _, _, _, _): size
+            case .local(let version): version.size
             case .remote(let file): file.size
             }
         }
@@ -381,15 +381,10 @@ final class FileTransferQueue {
         switch operation {
         case .upload(let url, _):
             return try await BlockingWork.run {
-                let info = try FileManager.default.attributesOfItem(atPath: url.path)
-                guard info[.type] as? FileAttributeType == .typeRegular,
-                      let size = info[.size] as? NSNumber, let modified = info[.modificationDate] as? Date,
-                      let created = info[.creationDate] as? Date, let device = info[.systemNumber] as? NSNumber,
-                      let inode = info[.systemFileNumber] as? NSNumber else {
+                guard let version = LocalFileVersion(url) else {
                     throw SFTPError.failed("The source is no longer a regular file.")
                 }
-                return .local(size: size.int64Value, modified: modified, created: created,
-                              device: device.uint64Value, inode: inode.uint64Value)
+                return .local(version)
             }
         case .download(let file, _, _):
             let listing = try await sftp.list(RemotePath.parent(of: file.path))
@@ -445,10 +440,19 @@ final class FileTransferQueue {
             // An error may arrive after all bytes were written. Start over
             // in that case: reput requires a strictly shorter destination.
             if offset >= source.size { offset = 0 }
-            if offset > 0, case .download(let file, _, _) = operation {
-                expectedDigest = try await client.remoteContentDigest(file.path)
-                if expectedDigest == nil { offset = 0 }
+            if offset > 0 {
+                switch operation {
+                case .upload(let url, _):
+                    let staged = RemotePath.join(current.stage.path, operation.name)
+                    if try await !client.uploadPrefixMatches(url, staged: staged, length: offset) {
+                        offset = 0
+                    }
+                case .download(let file, _, _):
+                    expectedDigest = try await client.remoteContentDigest(file.path)
+                    if expectedDigest == nil { offset = 0 }
+                }
             }
+            try Task.checkCancellation()
             try await transfer(current.stage.path, offset, source.size)
             let finished = try await target.list(current.stage.path)
             let stagedFile = finished.files.first { $0.name == operation.name }

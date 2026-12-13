@@ -762,14 +762,16 @@ final class ConnectionIntegrationTests {
     }
 
     enum InterruptedTransfer: CaseIterable {
-        case upload, download, sshDownload, changedSFTPDownload, changedSSHDownload
+        case upload, changedUpload, changedSSHUpload, changedPartial, changedSSHPartial
+        case download, sshDownload, changedSFTPDownload, changedSSHDownload
     }
 
     @Test(arguments: InterruptedTransfer.allCases)
     func sftpRetriesAnInterruptedFile(variant: InterruptedTransfer) async throws {
-        let uploading = variant == .upload
-        let hasShell = variant == .sshDownload || variant == .changedSSHDownload
-        let sourceChanges = variant == .changedSFTPDownload || variant == .changedSSHDownload
+        let partialChanges = variant == .changedPartial || variant == .changedSSHPartial
+        let uploading = partialChanges || [.upload, .changedUpload, .changedSSHUpload].contains(variant)
+        let hasShell = [.sshDownload, .changedSSHDownload, .changedSSHUpload, .changedSSHPartial].contains(variant)
+        let sourceChanges = [.changedSFTPDownload, .changedSSHDownload, .changedUpload, .changedSSHUpload].contains(variant)
         try await startServer(sftpOnly: !hasShell)
         var session = directSession()
         session.kind = hasShell ? .ssh : .sftp
@@ -825,9 +827,16 @@ final class ConnectionIntegrationTests {
         let final = destination.appendingPathComponent(source.lastPathComponent)
         #expect(!FileManager.default.fileExists(atPath: final.path))
 
+        if partialChanges {
+            let writer = try FileHandle(forWritingTo: staged)
+            try writer.write(contentsOf: Data([255]))
+            try writer.close()
+        }
         if sourceChanges {
             let writer = try FileHandle(forWritingTo: source)
             try writer.write(contentsOf: Data([255]))
+            try writer.seek(toOffset: UInt64(size - 1))
+            try writer.write(contentsOf: Data([44]))
             try writer.close()
             try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: source.path)
         }

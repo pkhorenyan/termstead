@@ -112,6 +112,9 @@
   if the connection drops. Optional macOS notifications report transfer errors
   or completed batches while the app is in the background. Each file panel has
   its own view mode, column widths and optional horizontal scrolling.
+  Before resuming an upload, Termstead checks that the partial file matches
+  the start of the local file. If the server cannot calculate a checksum,
+  Termstead downloads the partial file to temporary storage for this check.
 - **SFTP beside the terminal and VNC desktop.** The SFTP tab reuses an SSH
   terminal's connection. A VNC tab opens its configured SSH file connection in
   the background, with separate credentials. When enabled, the sidebar opens on

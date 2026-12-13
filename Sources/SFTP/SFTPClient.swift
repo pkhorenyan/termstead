@@ -145,20 +145,53 @@ struct SFTPClient: Equatable, Sendable {
         }
     }
 
-    static func contentDigest(of file: URL) async throws -> SHA256Digest {
-        try await BlockingWork.run {
-            let handle = try FileHandle(forReadingFrom: file)
-            defer { try? handle.close() }
-            var digest = SHA256()
-            while let bytes = try handle.read(upToCount: 256 * 1024), !bytes.isEmpty {
-                digest.update(data: bytes)
+    static func contentDigest(of file: URL, prefixLength: Int64? = nil) async throws -> SHA256Digest {
+        // BlockingWork runs on GCD, so check the originating task between reads.
+        let cancellation = OperationCancellation()
+        return try await withTaskCancellationHandler {
+            try await BlockingWork.run {
+                try hashFile(file, prefixLength: prefixLength, cancellation: cancellation)
             }
-            return digest.finalize()
-        }
+        } onCancel: { cancellation.cancel() }
     }
 
-    /// A retry can reuse a download prefix only if the resulting file can be
-    /// verified byte for byte. SFTP-only sessions cannot run a checksum command.
+    private static func hashFile(_ file: URL, prefixLength: Int64?, cancellation: OperationCancellation) throws -> SHA256Digest {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var digest = SHA256()
+        var remaining = prefixLength ?? Int64.max
+        while remaining > 0 {
+            try cancellation.check()
+            let count = Int(min(remaining, 256 * 1024))
+            guard let bytes = try handle.read(upToCount: count), !bytes.isEmpty else {
+                if prefixLength != nil { throw SFTPError.failed("The source changed during verification.") }
+                break
+            }
+            digest.update(data: bytes)
+            remaining -= Int64(bytes.count)
+        }
+        return digest.finalize()
+    }
+
+    /// OpenSSH reput trusts the length of the existing file. Only resume
+    /// after comparing the actual staged bytes with the current source.
+    func uploadPrefixMatches(_ local: URL, staged: String, length: Int64) async throws -> Bool {
+        let expected = try await Self.contentDigest(of: local, prefixLength: length)
+        if let remote = try await remoteContentDigest(staged) {
+            return expected.map { String(format: "%02x", $0) }.joined() == remote
+        }
+        // SFTP-only accounts cannot hash on the server. Read back the partial
+        // into a private directory, including on hosts without sha256sum.
+        try Task.checkCancellation()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("termstead-verify-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try await download(staged, recursive: false, to: folder, as: "prefix")
+        return try await Self.contentDigest(of: folder.appendingPathComponent("prefix")) == expected
+    }
+
+    /// SFTP-only sessions cannot run a checksum command.
     func remoteContentDigest(_ path: String) async throws -> String? {
         guard !usesOnlySFTP else { return nil }
         let file = Self.shellQuote(path)
@@ -307,7 +340,7 @@ struct SFTPClient: Equatable, Sendable {
 
     private static func executeReportingErrors(executable: String, arguments: [String],
                                                input: String?) async throws -> (output: String, errors: [String]) {
-        let cancellation = ProcessCancellation()
+        let cancellation = OperationCancellation()
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             // A transfer can run for minutes; see `BlockingWork`.
@@ -321,7 +354,7 @@ struct SFTPClient: Equatable, Sendable {
     }
 
     private static func runBlocking(executable: String, arguments: [String],
-                                    input: String?, cancellation: ProcessCancellation) throws -> (output: String, errors: [String]) {
+                                    input: String?, cancellation: OperationCancellation) throws -> (output: String, errors: [String]) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -365,10 +398,10 @@ struct SFTPClient: Equatable, Sendable {
         return (text, errorLines)
     }
 
-    /// Cancelling a clipboard copy stops its sftp process, never the shared
-    /// SSH master. Starting and cancelling share a lock so an early cancel
+    /// Pass cancellation through to blocking file reads or a single child
+    /// process. Starting and cancelling share a lock so an early cancellation
     /// cannot leave a process running after its tab has closed.
-    private final class ProcessCancellation: @unchecked Sendable {
+    private final class OperationCancellation: @unchecked Sendable {
         private let lock = NSLock()
         private var process: Process?
         private var cancelled = false
