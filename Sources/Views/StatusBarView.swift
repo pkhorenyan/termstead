@@ -201,9 +201,7 @@ private struct ServerLoadView: View {
     var load: ServerLoad
     var theme: Theme
 
-    @State private var showsDetails = false
-
-    @State private var showsNetworkDetails = false
+    @State private var activeDetails: ServerLoadDetails.Section?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -219,7 +217,7 @@ private struct ServerLoadView: View {
     }
 
     private var detailsButton: some View {
-        Button { showsDetails.toggle() } label: {
+        Button { toggleDetails(.system) } label: {
             HStack(spacing: 0) {
                 figure("CPU", title: "CPU", icon: "cpu", value: load.cpu.map(ServerLoad.percent) ?? "–",
                        valueWidth: 32, warns: (load.cpu ?? 0) >= 0.9)
@@ -234,7 +232,7 @@ private struct ServerLoadView: View {
         .buttonStyle(.plain)
         .help("Show server load history")
         .accessibilityLabel("Server load details")
-        .popover(isPresented: $showsDetails, arrowEdge: .top) {
+        .popover(isPresented: presentation(for: .system), arrowEdge: .top) {
             ServerLoadDetails(tab: tab, theme: theme, section: .system)
         }
     }
@@ -252,27 +250,45 @@ private struct ServerLoadView: View {
                     }
                 }
             }
-            if network {
-                metricDivider
-                Button { showsNetworkDetails.toggle() } label: {
-                    HStack(spacing: 0) {
-                        figure("Network receive", icon: "arrow.down", value: ServerLoad.rate(load.receiveRate),
-                               valueWidth: 53)
-                        metricDivider
-                        figure("Network send", icon: "arrow.up", value: ServerLoad.rate(load.sendRate),
-                               valueWidth: 53)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Show network details")
-                .accessibilityLabel("Network details")
-                .popover(isPresented: $showsNetworkDetails, arrowEdge: .top) {
-                    ServerLoadDetails(tab: tab, theme: theme, section: .network)
-                }
-            }
+            metricDivider
+            networkButton(showsRates: network)
         }
         .fixedSize()
+    }
+
+    private func networkButton(showsRates: Bool) -> some View {
+        Button { toggleDetails(.network) } label: {
+            HStack(spacing: 0) {
+                if showsRates {
+                    figure("Network receive", icon: "arrow.down", value: ServerLoad.rate(load.receiveRate),
+                           valueWidth: 53)
+                    metricDivider
+                    figure("Network send", icon: "arrow.up", value: ServerLoad.rate(load.sendRate),
+                           valueWidth: 53)
+                } else {
+                    metricIcon("arrow.up.arrow.down")
+                        .frame(width: 20, height: 15)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Show network details")
+        .accessibilityLabel("Network details")
+        .popover(isPresented: presentation(for: .network), arrowEdge: .top) {
+            ServerLoadDetails(tab: tab, theme: theme, section: .network)
+        }
+    }
+
+    private func toggleDetails(_ section: ServerLoadDetails.Section) {
+        activeDetails = activeDetails == section ? nil : section
+    }
+
+    private func presentation(for section: ServerLoadDetails.Section) -> Binding<Bool> {
+        Binding(get: { activeDetails == section }, set: { shown in
+            if shown { activeDetails = section }
+            else if activeDetails == section { activeDetails = nil }
+        })
     }
 
     private func disks(maxWidth: CGFloat) -> some View {
@@ -495,14 +511,13 @@ struct RDPTransferStatusItem: View {
 }
 
 private struct ServerLoadDetails: View {
-    enum Section: String, CaseIterable {
-        case system = "System"
-        case network = "Network"
+    enum Section {
+        case system, network
     }
 
     var tab: Connection
     var theme: Theme
-    @State var section: Section
+    let section: Section
     @State private var processes: String?
     @State private var network: ServerNetworkDetails?
     @State private var loadedNetwork = false
@@ -513,13 +528,6 @@ private struct ServerLoadDetails: View {
             let now = history.last?.time ?? Date()
             VStack(alignment: .leading, spacing: 10) {
                 Text(tab.title).font(SBFont.ui(15, .semibold)).lineLimit(1).help(tab.title)
-                Picker("Monitor", selection: $section) {
-                    ForEach(Section.allCases, id: \.self) { item in
-                        Text(item.rawValue).tag(item)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
                 HStack {
                     Text(ServerLoadPreview.isRequested ? "Test data · 60 s" : "Last 60 seconds")
                     Spacer()
@@ -539,7 +547,7 @@ private struct ServerLoadDetails: View {
             .font(SBFont.ui(12).monospacedDigit())
             .foregroundStyle(theme.text.color)
             .background(theme.chrome.color)
-            .task(id: section) {
+            .task {
                 switch section {
                 case .system: await refreshProcesses()
                 case .network: await refreshNetwork()
