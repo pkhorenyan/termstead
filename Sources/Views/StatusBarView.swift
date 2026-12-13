@@ -521,6 +521,7 @@ private struct ServerLoadDetails: View {
     @State private var processes: String?
     @State private var network: ServerNetworkDetails?
     @State private var loadedNetwork = false
+    @State private var showsAllInterfaces = false
 
     var body: some View {
         if let load = tab.serverLoad {
@@ -597,18 +598,34 @@ private struct ServerLoadDetails: View {
         chart("Network sent", value: ServerLoad.rate(load.sendRate),
               samples: history.map { ($0.time, $0.send) }, end: end, scale: scale)
         Divider()
-        Text("Active interfaces").font(SBFont.ui(12, .semibold))
-        if let network, !network.interfaces.isEmpty {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(network.interfaces) { interface in
-                        networkInterfaceRow(interface)
+        if let network, let primary = network.primaryInterface {
+            let expanded = showsAllInterfaces && network.interfaces.count > 1
+            HStack(spacing: 8) {
+                Text(expanded ? "Active interfaces" : "Primary interface")
+                    .font(SBFont.ui(12, .semibold))
+                Spacer(minLength: 0)
+                if network.interfaces.count > 1 {
+                    Button(expanded ? "Show less" : "Show all (\(network.interfaces.count))") {
+                        showsAllInterfaces.toggle()
                     }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(theme.accent.color)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: 180)
-            .fixedSize(horizontal: false, vertical: true)
+            if expanded {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(network.interfaces) { interface in
+                            networkInterfaceRow(interface)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 180)
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
+                networkInterfaceRow(primary)
+            }
         } else {
             Text(loadedNetwork
                  ? (network == nil ? "Interface information unavailable" : "No active interfaces")
@@ -633,12 +650,19 @@ private struct ServerLoadDetails: View {
                     .help(interface.linkSpeed == nil ? "Link speed unavailable" : "Link speed reported by the interface")
             }
             if interface.addresses.isEmpty {
-                Text("No IP address").foregroundStyle(theme.textMuted.color)
+                Text("No IPv4 address").foregroundStyle(theme.textMuted.color)
             } else {
                 Text(interface.addresses.joined(separator: "\n"))
                     .font(SBFont.mono(11))
                     .foregroundStyle(theme.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            HStack(spacing: 6) {
+                Text("MAC").foregroundStyle(theme.textMuted.color)
+                Text(interface.macAddress ?? "–")
+                    .font(SBFont.mono(11))
+                    .foregroundStyle(theme.textSecondary.color)
                     .textSelection(.enabled)
             }
         }

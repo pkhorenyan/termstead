@@ -777,6 +777,8 @@ final class TestLabTests {
             let interface = try #require(network.interfaces.first { $0.name == "eth0" })
             #expect(!interface.isDefault)
             #expect(!interface.addresses.isEmpty)
+            #expect(interface.macAddress != nil)
+            #expect(network.primaryInterface == interface)
             #expect(!connection.loadIsUnsupported)
 
             connection.watchesLoad = false

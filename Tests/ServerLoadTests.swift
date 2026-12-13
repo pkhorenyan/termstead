@@ -7,9 +7,10 @@ struct ServerLoadTests {
     @Test func parsesMultipleInterfacesWithTheDefaultFirst() throws {
         let details = try #require(ServerNetworkDetails.parse("""
         @interfaces
-        link\teth2\t0\t2500
-        link\teth5\t1\t10000
-        link\twg0\t0\t-1
+        primary\teth5
+        link\teth2\t1\t2500\t02:00:00:00:00:01
+        link\teth5\t1\t10000\t02:00:00:00:00:05
+        link\twg0\t0\t-1\t00:00:00:00:00:00
         address\teth2\t198.51.100.10
         address\teth5\t192.0.2.10
         address\teth5\t2001:db8::10
@@ -17,11 +18,12 @@ struct ServerLoadTests {
         address\tlo\t127.0.0.1
         """))
         #expect(details.interfaces == [
-            .init(name: "eth5", addresses: ["192.0.2.10", "2001:db8::10"], speedMbps: 10_000, isDefault: true),
-            .init(name: "eth2", addresses: ["198.51.100.10"], speedMbps: 2_500, isDefault: false),
+            .init(name: "eth5", addresses: ["192.0.2.10"], speedMbps: 10_000, isDefault: true, macAddress: "02:00:00:00:00:05"),
+            .init(name: "eth2", addresses: ["198.51.100.10"], speedMbps: 2_500, isDefault: true, macAddress: "02:00:00:00:00:01"),
             .init(name: "wg0", addresses: [], speedMbps: nil, isDefault: false)
         ])
         #expect(details.interfaces.first?.linkSpeed == "10 Gb/s")
+        #expect(details.primaryInterface?.name == "eth5")
         #expect(ServerNetworkDetails.parse("@interfaces")?.interfaces.isEmpty == true)
         #expect(ServerNetworkDetails.parse("") == nil)
     }

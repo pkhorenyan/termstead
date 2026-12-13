@@ -176,9 +176,8 @@ enum ServerLoadPreview {
     """
 
     static let network = ServerNetworkDetails(interfaces: [
-        .init(name: "eth0", addresses: ["192.0.2.10", "2001:db8:20:30:ab12:cd34:ef56:7890"],
-              speedMbps: 25_000, isDefault: true),
-        .init(name: "bond0", addresses: ["198.51.100.10", "2001:db8:1::10"], speedMbps: 100_000, isDefault: false),
+        .init(name: "eth0", addresses: ["192.0.2.10"], speedMbps: 25_000, isDefault: true, macAddress: "02:00:00:00:00:10"),
+        .init(name: "bond0", addresses: ["198.51.100.10"], speedMbps: 100_000, isDefault: false, macAddress: "02:00:00:00:00:20"),
         .init(name: "br-containers", addresses: ["172.18.0.1"], speedMbps: nil, isDefault: false),
         .init(name: "eth1", addresses: ["198.51.100.11"], speedMbps: 2_500, isDefault: false),
         .init(name: "eth2", addresses: ["198.51.100.12"], speedMbps: 10_000, isDefault: false),
@@ -186,7 +185,7 @@ enum ServerLoadPreview {
         .init(name: "storage.240", addresses: ["198.51.100.240"], speedMbps: 40_000, isDefault: false),
         .init(name: "tun0", addresses: ["203.0.113.3"], speedMbps: nil, isDefault: false),
         .init(name: "veth-demo", addresses: [], speedMbps: 10_000, isDefault: false),
-        .init(name: "wg0", addresses: ["203.0.113.10", "2001:db8:2::10"], speedMbps: nil, isDefault: false)
+        .init(name: "wg0", addresses: ["203.0.113.10"], speedMbps: nil, isDefault: false)
     ])
 
     static func history(endingAt now: Date) -> [ServerLoad.Reading] {
@@ -205,6 +204,7 @@ struct ServerNetworkDetails: Equatable, Sendable {
         var addresses: [String]
         var speedMbps: UInt64?
         var isDefault: Bool
+        var macAddress: String? = nil
 
         var id: String { name }
 
@@ -218,18 +218,30 @@ struct ServerNetworkDetails: Equatable, Sendable {
 
     var interfaces: [Interface]
 
+    var primaryInterface: Interface? {
+        interfaces.first(where: \.isDefault) ?? interfaces.first { !$0.addresses.isEmpty } ?? interfaces.first
+    }
+
     static func parse(_ output: String) -> Self? {
         var interfaces: [String: Interface] = [:]
         var hasReadings = false
+        var preferredDevice: String?
         for line in output.split(whereSeparator: \.isNewline) {
             if line == "@interfaces" { hasReadings = true; continue }
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
             switch fields.first {
-            case "link" where fields.count == 4 && !fields[1].isEmpty:
+            case "primary" where fields.count == 2:
+                preferredDevice = String(fields[1])
+            case "link" where fields.count == 5 && !fields[1].isEmpty:
                 let name = String(fields[1])
                 let speed = UInt64(fields[3]).flatMap { $0 > 0 ? $0 : nil }
-                interfaces[name] = Interface(name: name, addresses: [], speedMbps: speed, isDefault: fields[2] == "1")
-            case "address" where fields.count == 3 && !fields[2].isEmpty:
+                let mac = fields[4]
+                let octets = mac.split(separator: ":", omittingEmptySubsequences: false)
+                let hasMAC = octets.count == 6 && octets.allSatisfy { $0.count == 2 && UInt8($0, radix: 16) != nil }
+                    && mac != "00:00:00:00:00:00"
+                interfaces[name] = Interface(name: name, addresses: [], speedMbps: speed, isDefault: fields[2] == "1",
+                                             macAddress: hasMAC ? mac.lowercased() : nil)
+            case "address" where fields.count == 3 && !fields[2].isEmpty && !fields[2].contains(":"):
                 let name = String(fields[1]), address = String(fields[2])
                 if let interface = interfaces[name], !interface.addresses.contains(address) {
                     interfaces[name]?.addresses.append(address)
@@ -239,7 +251,9 @@ struct ServerNetworkDetails: Equatable, Sendable {
             }
         }
         guard hasReadings else { return nil }
+        let preferred = preferredDevice.flatMap { interfaces[$0]?.isDefault == true ? $0 : nil }
         return Self(interfaces: interfaces.values.sorted {
+            if ($0.name == preferred) != ($1.name == preferred) { return $0.name == preferred }
             if $0.isDefault != $1.isDefault { return $0.isDefault }
             return $0.name < $1.name
         })
@@ -400,6 +414,7 @@ enum ServerLoadScript {
     default4=$(default_device -4)
     default6=$(default_device -6)
     printf '@interfaces\n'
+    printf 'primary\t%s\n' "${default4:-$default6}"
     printf '%s\n' "$links" | awk '
       NF>=3 && $3 !~ /LOOPBACK|NO-CARRIER|LOWERLAYERDOWN/ {
         sub(/:$/, "", $2); sub(/@.*/, "", $2); print $2
@@ -408,10 +423,11 @@ enum ServerLoadScript {
       is_default=0
       if [ "$device" = "$default4" ] || [ "$device" = "$default6" ]; then is_default=1; fi
       speed=$(cat "/sys/class/net/$device/speed" 2>/dev/null)
-      printf 'link\t%s\t%s\t%s\n' "$device" "$is_default" "$speed"
+      mac=$(cat "/sys/class/net/$device/address" 2>/dev/null)
+      printf 'link\t%s\t%s\t%s\t%s\n' "$device" "$is_default" "$speed" "$mac"
     done
-    ip -o addr show scope global 2>/dev/null | awk '
-      ($3=="inet" || $3=="inet6") && $0 !~ /[[:space:]](tentative|deprecated|dadfailed)[[:space:]]/ {
+    ip -4 -o addr show scope global 2>/dev/null | awk '
+      $3=="inet" {
         sub(/@.*/, "", $2); sub(/\/.*/, "", $4); printf "address\t%s\t%s\n", $2, $4
       }
     '
