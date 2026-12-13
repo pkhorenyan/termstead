@@ -495,17 +495,35 @@ private struct ServerLoadDetails: View {
                       samples: history.map { ($0.time, $0.receive) }, end: now, scale: networkScale)
                 chart("Network sent", value: ServerLoad.rate(load.sendRate),
                       samples: history.map { ($0.time, $0.send) }, end: now, scale: networkScale)
-                if !load.details.isEmpty { Text(load.details).foregroundStyle(theme.textSecondary.color) }
+                VStack(spacing: 4) {
+                    if load.loadAverage.count == 3 {
+                        LabeledContent("Load average",
+                                       value: load.loadAverage.map { String(format: "%.2f", $0) }.joined(separator: "  "))
+                    }
+                    if load.uptime > 0 {
+                        LabeledContent("Uptime", value: ServerLoad.duration(load.uptime))
+                    }
+                }
+                .foregroundStyle(theme.textSecondary.color)
                 Divider()
                 Text("Processes by CPU").font(SBFont.ui(12, .semibold))
                 if let processes {
-                    Text(processes).font(SBFont.mono(11)).lineLimit(7).textSelection(.enabled)
+                    Text(processes)
+                        .font(SBFont.mono(11))
+                        .lineLimit(7, reservesSpace: true)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                 } else {
-                    ProgressView().controlSize(.small)
+                    Text("Loading processes…")
+                        .font(SBFont.mono(11))
+                        .lineLimit(7, reservesSpace: true)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(theme.textMuted.color)
                 }
             }
             .padding(16)
             .frame(width: 350)
+            .fixedSize(horizontal: false, vertical: true)
             .font(SBFont.ui(12).monospacedDigit())
             .foregroundStyle(theme.text.color)
             .background(theme.chrome.color)

@@ -12,7 +12,12 @@ struct FindBar: View {
     var terminal: SSHTerminalView
 
     @FocusState private var fieldFocused: Bool
-    @State private var matchLabel: String?
+    @State private var countResult: CountResult?
+
+    private struct CountResult {
+        var preview: Preview
+        var label: String
+    }
 
     private struct CountRequest: Equatable {
         var preview: Preview
@@ -35,10 +40,32 @@ struct FindBar: View {
         return count > 1 ? "Find in \(count) terminals" : "Find"
     }
 
+    private var resultLabel: String? {
+        if appState.findStatus == .notFound { return "Not found" }
+        guard let countResult, countResult.preview == preview else { return nil }
+        return countResult.label
+    }
+
+    private var resultHelp: String {
+        let targets = preview.targets.count
+        if targets > 1, case .found(let count) = appState.findStatus {
+            return "\(resultLabel ?? "Find") · \(count)/\(targets) terminals"
+        }
+        return resultLabel ?? scopeLabel
+    }
+
+    private var displayedResult: String {
+        let targets = preview.targets.count
+        if targets > 1, case .found(let count) = appState.findStatus {
+            return resultLabel.map { "\(count)/\(targets) · \($0)" } ?? "\(count)/\(targets) terminals"
+        }
+        return resultLabel ?? ""
+    }
+
     var body: some View {
         @Bindable var appState = appState
 
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(theme.textMuted.color)
@@ -49,7 +76,7 @@ struct FindBar: View {
                 .textFieldStyle(.plain)
                 .font(SBFont.ui(13))
                 .foregroundStyle(theme.text.color)
-                .frame(width: 170)
+                .frame(minWidth: 42, idealWidth: 150, maxWidth: 170)
                 .focused($fieldFocused)
                 .onSubmit {
                     // Return searches up, ⇧Return down; `onSubmit` carries no
@@ -62,25 +89,19 @@ struct FindBar: View {
                 .onChange(of: appState.findQuery) { appState.clearFindResults() }
                 .accessibilityLabel(scopeLabel)
 
-            if appState.findStatus == .notFound {
-                Text("Not found")
-                    .font(SBFont.ui(12))
-                    .foregroundStyle(theme.ansiRed.color)
-                    .fixedSize()
-            } else if case .found(let count) = appState.findStatus,
-                      connectionStore.terminalSearchTargets.count > 1 {
-                Text("\(count)/\(connectionStore.terminalSearchTargets.count) terminals")
-                    .font(SBFont.ui(12))
-                    .foregroundStyle(theme.textMuted.color)
-                    .fixedSize()
-            }
-
-            if appState.findStatus != .notFound, let matchLabel {
-                Text(matchLabel)
-                    .font(SBFont.ui(12).monospacedDigit())
-                    .foregroundStyle(theme.textMuted.color)
-                    .fixedSize()
-            }
+            Color.clear
+                .frame(minWidth: 28, idealWidth: 96, maxWidth: 96)
+                .frame(height: 22)
+                .overlay(alignment: .trailing) {
+                    Text(displayedResult)
+                        .font(SBFont.ui(12).monospacedDigit())
+                        .foregroundStyle((appState.findStatus == .notFound ? theme.ansiRed : theme.textMuted).color)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(resultHelp)
+                .help(resultHelp)
 
             Button {
                 appState.findCaseSensitive.toggle()
@@ -125,9 +146,8 @@ struct FindBar: View {
             fieldFocused = true
         }
         .task(id: CountRequest(preview: preview, step: appState.findStep)) {
-            matchLabel = nil
             let request = preview
-            guard !request.query.isEmpty else { return }
+            guard !request.query.isEmpty else { countResult = nil; return }
             do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
             var revisions: [Int]?
             while !Task.isCancelled {
@@ -148,8 +168,9 @@ struct FindBar: View {
                     guard !Task.isCancelled else { return }
                     if complete, views.map(\.searchBufferRevision) == currentRevisions {
                         revisions = currentRevisions
-                        if let current { matchLabel = "\(current) of \(total)" }
-                        else { matchLabel = total == 1 ? "1 match" : "\(total) matches" }
+                        let label = if let current { "\(current) of \(total)" }
+                            else { total == 1 ? "1 match" : "\(total) matches" }
+                        countResult = CountResult(preview: request, label: label)
                     }
                 }
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -168,7 +189,7 @@ struct FindBar: View {
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(theme.textSecondary.color)
         }
-        .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 24, height: 24)))
+        .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 22, height: 24)))
         .help(help)
         .accessibilityLabel(help)
     }

@@ -9,6 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Keep the terminal find bar steady as the current match changes and prevent server load details from clipping uptime and process rows.
 - Follow the sidebar position setting during SFTP sessions and point transfer arrows toward their destination.
 - Preserve the number, order and pane of open tabs when saving session settings and reconnecting. Ask before ending live connections.
 - Download all selected files and folders from the file list's Download to Downloads action.

@@ -1,10 +1,26 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import SwiftTerm
 @testable import Termstead
 
 @MainActor
 struct TerminalFindTests {
+    @Test func findBarKeepsItsWidthWhenTheStatusAppears() {
+        let terminal = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        let connections = ConnectionStore()
+        func width(for status: AppState.FindStatus) -> CGFloat {
+            let state = AppState()
+            state.findStatus = status
+            let view = FindBar(theme: .graphite, terminal: terminal)
+                .environment(state)
+                .environment(connections)
+            return NSHostingView(rootView: view).fittingSize.width
+        }
+        #expect(width(for: .idle) == width(for: .notFound))
+        #expect(width(for: .found(1)) == width(for: .notFound))
+    }
+
     private func highlights(_ view: SSHTerminalView, rows: Range<Int>) -> [Int: IndexSet] {
         view.search.highlightedColumns(term: view.searchHighlightTerm, options: view.searchHighlightOptions, rows: rows)
     }
