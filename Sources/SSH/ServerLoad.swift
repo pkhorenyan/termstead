@@ -175,6 +175,9 @@ enum ServerLoadPreview {
       5083  118.4  compressor
     """
 
+    static let network = ServerNetworkDetails(interface: "eth0", ipv4: "192.0.2.10",
+                                              ipv6: "2001:db8::10", speedMbps: 25_000)
+
     static func history(endingAt now: Date) -> [ServerLoad.Reading] {
         let variations = [0.83, 0.91, 0.96, 0.88, 0.98, 1.0, 0.94, 1.0, 1.0, 1.0]
         return variations.enumerated().map { index, value in
@@ -182,6 +185,34 @@ enum ServerLoadPreview {
                   cpu: value, memory: 0.94 + value * 0.06,
                   receive: 1_680_000_000 * value, send: 998_000_000 * value)
         }
+    }
+}
+
+struct ServerNetworkDetails: Equatable, Sendable {
+    var interface: String
+    var ipv4: String?
+    var ipv6: String?
+    var speedMbps: UInt64?
+    var hasDefaultRoute = true
+
+    var linkSpeed: String? {
+        speedMbps.map { speed in
+            if speed < 1_000 { return "\(speed) Mb/s" }
+            return (Double(speed) / 1_000).formatted(.number.precision(.fractionLength(0...3))) + " Gb/s"
+        }
+    }
+
+    /// One field per line, so IPv6 addresses and missing fields are unambiguous.
+    static func parse(_ output: String) -> Self? {
+        var fields: [String: String] = [:]
+        for line in output.split(whereSeparator: \.isNewline) {
+            let pair = line.split(separator: "\t", maxSplits: 1)
+            if pair.count == 2 { fields[String(pair[0])] = String(pair[1]) }
+        }
+        guard let interface = fields["device"] else { return nil }
+        let speed = fields["speed"].flatMap(UInt64.init).flatMap { $0 > 0 ? $0 : nil }
+        return Self(interface: interface, ipv4: fields["ipv4"], ipv6: fields["ipv6"],
+                    speedMbps: speed, hasDefaultRoute: fields["default"] != "0")
     }
 }
 
@@ -318,6 +349,47 @@ enum ServerLoadScript {
     static let diskInterval = 10
     static let unsupported = "@unsupported"
     static let blockEnd = "@end"
+
+    static let networkText = #"""
+    export LC_ALL=C
+    command -v ip >/dev/null 2>&1 || exit 0
+    default_device() {
+      ip "$1" route show default 2>/dev/null | awk '
+        $1=="default" {
+          dev=""; metric=0
+          for(i=2;i<NF;i++) {
+            if($i=="dev" && dev=="") dev=$(i+1)
+            if($i=="metric") metric=$(i+1)+0
+          }
+          if(dev!="" && (chosen=="" || metric<best)) { chosen=dev; best=metric }
+        }
+        END { if(chosen!="") print chosen }
+      '
+    }
+    address() {
+      ip "$1" -o addr show dev "$device" scope global 2>/dev/null | awk '
+        $3=="inet" || $3=="inet6" {
+          if($0 !~ /[[:space:]](tentative|deprecated|dadfailed)[[:space:]]/) {
+            sub(/\/.*/, "", $4); print $4; exit
+          }
+        }
+      '
+    }
+    device=$(default_device -4)
+    [ -n "$device" ] || device=$(default_device -6)
+    has_default=1
+    if [ -z "$device" ]; then
+      has_default=0
+      device=$(ip -o addr show scope global 2>/dev/null | awk '
+        ($3=="inet" || $3=="inet6") && $0 !~ /[[:space:]](tentative|deprecated|dadfailed)[[:space:]]/ {
+          sub(/@.*/, "", $2); print $2; exit
+        }')
+    fi
+    [ -n "$device" ] || exit 0
+    printf 'device\t%s\ndefault\t%s\nipv4\t%s\nipv6\t%s\n' "$device" "$has_default" "$(address -4)" "$(address -6)"
+    speed=$(cat "/sys/class/net/$device/speed" 2>/dev/null)
+    printf 'speed\t%s\n' "$speed"
+    """#
 
     // /proc is available on small Linux hosts that ship BusyBox ps. Sample
     // CPU ticks twice to measure recent usage and match by PID and start time.

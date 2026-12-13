@@ -309,6 +309,12 @@ struct SFTPClient: Equatable, Sendable {
                                arguments: shellArguments(ServerLoadScript.processText), input: nil)
     }
 
+    func serverNetworkDetails() async throws -> ServerNetworkDetails? {
+        let output = try await Self.execute(executable: SSHLaunch.executable,
+                                            arguments: shellArguments(ServerLoadScript.networkText), input: nil)
+        return ServerNetworkDetails.parse(output)
+    }
+
     // MARK: - Running
 
     @discardableResult

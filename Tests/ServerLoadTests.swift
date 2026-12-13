@@ -4,6 +4,18 @@ import Testing
 
 @MainActor
 struct ServerLoadTests {
+    @Test func parsesDefaultInterfaceAddressesAndNegotiatedSpeed() throws {
+        let details = try #require(ServerNetworkDetails.parse(
+            "device\teth0\nipv4\t192.0.2.10\nipv6\t2001:db8::10\nspeed\t10000\n"))
+        #expect(details == .init(interface: "eth0", ipv4: "192.0.2.10", ipv6: "2001:db8::10", speedMbps: 10_000))
+        #expect(details.linkSpeed == "10 Gb/s")
+        #expect(ServerNetworkDetails.parse("device\teth0\ndefault\t0\nipv4\t192.0.2.10\n") ==
+                .init(interface: "eth0", ipv4: "192.0.2.10", ipv6: nil, speedMbps: nil, hasDefaultRoute: false))
+        #expect(ServerNetworkDetails.parse("device\twg0\nipv4\t\nipv6\t2001:db8::20\nspeed\t-1\n") ==
+                .init(interface: "wg0", ipv4: nil, ipv6: "2001:db8::20", speedMbps: nil))
+        #expect(ServerNetworkDetails.parse("") == nil)
+    }
+
     /// One block as `ServerLoadScript` prints it on a Debian server.
     private func block(cpu: String = "cpu  4705 356 584 3699 23 23 0 0 0 0",
                        received: UInt64 = 98_765, sent: UInt64 = 4_321, uptime: Double = 12_345.67,

@@ -773,6 +773,10 @@ final class TestLabTests {
             let processes = try await client.serverProcessSummary()
             #expect(processes.contains("PID"))
             #expect(processes.split(whereSeparator: \.isNewline).count > 1)
+            let network = try #require(await client.serverNetworkDetails())
+            #expect(network.interface == "eth0")
+            #expect(!network.hasDefaultRoute)
+            #expect(network.ipv4 != nil)
             #expect(!connection.loadIsUnsupported)
 
             connection.watchesLoad = false

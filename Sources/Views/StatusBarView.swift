@@ -203,6 +203,8 @@ private struct ServerLoadView: View {
 
     @State private var showsDetails = false
 
+    @State private var showsNetworkDetails = false
+
     var body: some View {
         HStack(spacing: 0) {
             detailsButton
@@ -233,7 +235,7 @@ private struct ServerLoadView: View {
         .help("Show server load history")
         .accessibilityLabel("Server load details")
         .popover(isPresented: $showsDetails, arrowEdge: .top) {
-            ServerLoadDetails(tab: tab, theme: theme)
+            ServerLoadDetails(tab: tab, theme: theme, section: .system)
         }
     }
 
@@ -252,13 +254,22 @@ private struct ServerLoadView: View {
             }
             if network {
                 metricDivider
-                figure("Network receive", icon: "arrow.down", value: ServerLoad.rate(load.receiveRate),
-                       valueWidth: 53)
-                    .help(load.details)
-                metricDivider
-                figure("Network send", icon: "arrow.up", value: ServerLoad.rate(load.sendRate),
-                       valueWidth: 53)
-                    .help(load.details)
+                Button { showsNetworkDetails.toggle() } label: {
+                    HStack(spacing: 0) {
+                        figure("Network receive", icon: "arrow.down", value: ServerLoad.rate(load.receiveRate),
+                               valueWidth: 53)
+                        metricDivider
+                        figure("Network send", icon: "arrow.up", value: ServerLoad.rate(load.sendRate),
+                               valueWidth: 53)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Show network details")
+                .accessibilityLabel("Network details")
+                .popover(isPresented: $showsNetworkDetails, arrowEdge: .top) {
+                    ServerLoadDetails(tab: tab, theme: theme, section: .network)
+                }
             }
         }
         .fixedSize()
@@ -484,9 +495,17 @@ struct RDPTransferStatusItem: View {
 }
 
 private struct ServerLoadDetails: View {
+    enum Section: String, CaseIterable {
+        case system = "System"
+        case network = "Network"
+    }
+
     var tab: Connection
     var theme: Theme
+    @State var section: Section
     @State private var processes: String?
+    @State private var network: ServerNetworkDetails?
+    @State private var loadedNetwork = false
 
     var body: some View {
         if let load = tab.serverLoad {
@@ -494,54 +513,23 @@ private struct ServerLoadDetails: View {
             let now = history.last?.time ?? Date()
             VStack(alignment: .leading, spacing: 10) {
                 Text(tab.title).font(SBFont.ui(15, .semibold)).lineLimit(1).help(tab.title)
+                Picker("Monitor", selection: $section) {
+                    ForEach(Section.allCases, id: \.self) { item in
+                        Text(item.rawValue).tag(item)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
                 HStack {
                     Text(ServerLoadPreview.isRequested ? "Test data · 60 s" : "Last 60 seconds")
                     Spacer()
-                    if let cores = load.logicalCPUs { Text("\(cores) logical CPUs") }
+                    if section == .system, let cores = load.logicalCPUs { Text("\(cores) logical CPUs") }
                 }
                 .foregroundStyle(theme.textMuted.color)
-                chart("CPU", value: load.cpu.map(ServerLoad.percent) ?? "–",
-                      samples: history.map { ($0.time, $0.cpu) }, end: now, scale: 1)
-                detailRow("I/O wait", value: load.ioWait.map(ServerLoad.percent) ?? "–")
-                    .help("Share of CPU time spent waiting for I/O")
-                chart("Memory", value: ServerLoad.percent(load.memoryShare),
-                      samples: history.map { ($0.time, $0.memory) }, end: now, scale: 1)
-                VStack(spacing: 4) {
-                    detailRow("Available RAM", value: ServerLoad.bytes(load.memoryAvailable))
-                        .help("RAM available to applications, including reclaimable cache")
-                    if let swap = load.swap {
-                        detailRow("Swap used", value: swap.total == 0 ? "Disabled"
-                                  : "\(ServerLoad.bytes(swap.used)) / \(ServerLoad.bytes(swap.total))")
-                    }
-                }
-                let networkScale = max(1, history.flatMap { [$0.receive ?? 0, $0.send ?? 0] }.max() ?? 1)
-                chart("Network received", value: ServerLoad.rate(load.receiveRate),
-                      samples: history.map { ($0.time, $0.receive) }, end: now, scale: networkScale)
-                chart("Network sent", value: ServerLoad.rate(load.sendRate),
-                      samples: history.map { ($0.time, $0.send) }, end: now, scale: networkScale)
-                VStack(spacing: 4) {
-                    if load.loadAverage.count == 3 {
-                        detailRow("Load average",
-                                  value: load.loadAverage.map { String(format: "%.2f", $0) }.joined(separator: "  "))
-                    }
-                    if load.uptime > 0 {
-                        detailRow("Uptime", value: ServerLoad.duration(load.uptime))
-                    }
-                }
-                Divider()
-                Text("Processes by CPU").font(SBFont.ui(12, .semibold))
-                if let processes {
-                    Text(processes)
-                        .font(SBFont.mono(11))
-                        .lineLimit(7, reservesSpace: true)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                } else {
-                    Text("Loading processes…")
-                        .font(SBFont.mono(11))
-                        .lineLimit(7, reservesSpace: true)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .foregroundStyle(theme.textMuted.color)
+
+                switch section {
+                case .system: system(load, history: history, end: now)
+                case .network: networkContent(load, history: history, end: now)
                 }
             }
             .padding(.horizontal, 12)
@@ -551,21 +539,102 @@ private struct ServerLoadDetails: View {
             .font(SBFont.ui(12).monospacedDigit())
             .foregroundStyle(theme.text.color)
             .background(theme.chrome.color)
-            .task(id: tab.id) {
-                if ServerLoadPreview.isRequested {
-                    processes = ServerLoadPreview.processes
-                    return
-                }
-                while !Task.isCancelled {
-                    let output = try? await tab.sftp?.serverProcessSummary()
-                    guard !Task.isCancelled else { return }
-                    let clean = output?.split(whereSeparator: \.isNewline).prefix(7).map { line in
-                        line.filter { $0.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) } }
-                    }.joined(separator: "\n") ?? ""
-                    processes = clean.split(whereSeparator: \.isNewline).count > 1 ? clean : "Process list unavailable"
-                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            .task(id: section) {
+                switch section {
+                case .system: await refreshProcesses()
+                case .network: await refreshNetwork()
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func system(_ load: ServerLoad, history: [ServerLoad.Reading], end: Date) -> some View {
+        chart("CPU", value: load.cpu.map(ServerLoad.percent) ?? "–",
+              samples: history.map { ($0.time, $0.cpu) }, end: end, scale: 1)
+        detailRow("I/O wait", value: load.ioWait.map(ServerLoad.percent) ?? "–")
+            .help("Share of CPU time spent waiting for I/O")
+        chart("Memory", value: ServerLoad.percent(load.memoryShare),
+              samples: history.map { ($0.time, $0.memory) }, end: end, scale: 1)
+        VStack(spacing: 4) {
+            detailRow("Available RAM", value: ServerLoad.bytes(load.memoryAvailable))
+                .help("RAM available to applications, including reclaimable cache")
+            if let swap = load.swap {
+                detailRow("Swap used", value: swap.total == 0 ? "Disabled"
+                          : "\(ServerLoad.bytes(swap.used)) / \(ServerLoad.bytes(swap.total))")
+            }
+        }
+        VStack(spacing: 4) {
+            if load.loadAverage.count == 3 {
+                detailRow("Load average",
+                          value: load.loadAverage.map { String(format: "%.2f", $0) }.joined(separator: "  "))
+            }
+            if load.uptime > 0 { detailRow("Uptime", value: ServerLoad.duration(load.uptime)) }
+        }
+        Divider()
+        Text("Processes by CPU").font(SBFont.ui(12, .semibold))
+        Text(processes ?? "Loading processes…")
+            .font(SBFont.mono(11))
+            .lineLimit(7, reservesSpace: true)
+            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle((processes == nil ? theme.textMuted : theme.text).color)
+            .textSelection(.enabled)
+    }
+
+    @ViewBuilder
+    private func networkContent(_ load: ServerLoad, history: [ServerLoad.Reading], end: Date) -> some View {
+        let scale = max(1, history.flatMap { [$0.receive ?? 0, $0.send ?? 0] }.max() ?? 1)
+        chart("Network received", value: ServerLoad.rate(load.receiveRate),
+              samples: history.map { ($0.time, $0.receive) }, end: end, scale: scale)
+        chart("Network sent", value: ServerLoad.rate(load.sendRate),
+              samples: history.map { ($0.time, $0.send) }, end: end, scale: scale)
+        Divider()
+        VStack(spacing: 6) {
+            detailRow("Default interface", value: network.map { $0.hasDefaultRoute ? $0.interface : "None" } ?? "–")
+            if let network, !network.hasDefaultRoute {
+                detailRow("Address interface", value: network.interface)
+            }
+            detailRow("IPv4 address", value: network?.ipv4 ?? "–").textSelection(.enabled)
+            if let ipv6 = network?.ipv6 {
+                detailRow("IPv6 address", value: ipv6).textSelection(.enabled)
+            }
+            detailRow("Link speed", value: network?.linkSpeed ?? "–")
+                .help("Link speed reported by the interface")
+        }
+        if !loadedNetwork || network == nil {
+            Text(loadedNetwork ? "Interface information unavailable" : "Reading interface information…")
+                .foregroundStyle(theme.textMuted.color)
+        }
+    }
+
+    private func refreshProcesses() async {
+        if ServerLoadPreview.isRequested {
+            processes = ServerLoadPreview.processes
+            return
+        }
+        while !Task.isCancelled {
+            let output = try? await tab.sftp?.serverProcessSummary()
+            guard !Task.isCancelled else { return }
+            let clean = output?.split(whereSeparator: \.isNewline).prefix(7).map { line in
+                line.filter { $0.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) } }
+            }.joined(separator: "\n") ?? ""
+            processes = clean.split(whereSeparator: \.isNewline).count > 1 ? clean : "Process list unavailable"
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+        }
+    }
+
+    private func refreshNetwork() async {
+        if ServerLoadPreview.isRequested {
+            network = ServerLoadPreview.network
+            loadedNetwork = true
+            return
+        }
+        while !Task.isCancelled {
+            let details = try? await tab.sftp?.serverNetworkDetails()
+            guard !Task.isCancelled else { return }
+            network = details
+            loadedNetwork = true
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
         }
     }
 
