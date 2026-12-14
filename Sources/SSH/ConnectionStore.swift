@@ -100,7 +100,7 @@ final class ConnectionStore {
         let alert = NSAlert()
         alert.messageText = snippet.name
         alert.informativeText = "Enter values to send this snippet to \(tab.title)\(targets.isEmpty ? "" : " and \(targets.count) other terminals")."
-        alert.addButton(withTitle: "Preview")
+        alert.addButton(withTitle: "Send")
         alert.addButton(withTitle: "Cancel")
         let fields = variables.map { _ in NSTextField(string: "") }
         for field in fields { field.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true }
@@ -114,19 +114,10 @@ final class ConnectionStore {
         alert.accessoryView = scroll
         alert.window.initialFirstResponder = fields.first
         alert.beginSheetModal(for: window) { [weak self, weak tab] response in
-            guard response == .alertFirstButtonReturn, let self, let tab else { return }
+            guard response == .alertFirstButtonReturn, let self, let tab,
+                  self.snippetTarget === tab, self.broadcastTargets(from: tab).map(\.id) == targets else { return }
             let values = Dictionary(uniqueKeysWithValues: zip(variables, fields.map(\.stringValue)))
-            let filled = snippet.fillingVariables(values)
-            let preview = NSAlert()
-            preview.messageText = "Send \(snippet.name)?"
-            preview.informativeText = filled.text
-            preview.addButton(withTitle: "Send")
-            preview.addButton(withTitle: "Cancel")
-            preview.beginSheetModal(for: window) { [weak self, weak tab] response in
-                guard response == .alertFirstButtonReturn, let self, let tab,
-                      self.snippetTarget === tab, self.broadcastTargets(from: tab).map(\.id) == targets else { return }
-                self.deliver(filled, to: tab)
-            }
+            self.deliver(snippet.fillingVariables(values), to: tab)
         }
     }
 

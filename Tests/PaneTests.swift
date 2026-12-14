@@ -619,6 +619,41 @@ struct PaneWindowTests {
                 "a pane left out still got the typing")
     }
 
+    @Test func snippetArgumentsSendFromTheFirstSheetOnlyToTheOriginalPanes() async throws {
+        let (window, store, _) = try await window(.sideBySide, tabs: [["left"], ["right"]])
+        defer { store.closeAll(); window.close() }
+        let terminals = store.connections.map(\.terminalView)
+        for terminal in terminals {
+            terminal.startProcess(executable: "/bin/cat", args: [], environment: nil, execName: "cat")
+        }
+        store.toggleBroadcast()
+        try await settle()
+
+        func submit(_ value: String, button: String, changeTargets: Bool = false) async throws {
+            store.send(Snippet(name: "Template", text: "echo {{name}}", pressReturn: false))
+            let sheet = try #require(window.attachedSheet)
+            let content = try #require(sheet.contentView)
+            let field = try #require(views(NSTextField.self, in: content).first { $0.isEditable })
+            sheet.makeFirstResponder(nil)
+            field.stringValue = value
+            if changeTargets { store.toggleBroadcast(pane: 1) }
+            let action = try #require(views(NSButton.self, in: content).first { $0.title == button })
+            action.performClick(nil)
+            for _ in 0..<40 where window.attachedSheet != nil { try await Task.sleep(for: .milliseconds(25)) }
+            try await settle()
+            #expect(window.attachedSheet == nil)
+        }
+
+        try await submit("skip", button: "Cancel")
+        try await submit("two words", button: "Send")
+        try await submit("changed", button: "Send", changeTargets: true)
+        for terminal in terminals {
+            let screen = String(decoding: terminal.getTerminal().getBufferAsData(), as: UTF8.self)
+            #expect(screen.contains("echo 'two words'"))
+            #expect(!screen.contains("skip") && !screen.contains("changed"))
+        }
+    }
+
     /// A snippet is sent with a double-click in the sidebar — a mouse event
     /// in progress, which would keep typing from being broadcast — and still
     /// reaches every pane, as a paste does.

@@ -39,7 +39,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Click the network metrics in the status bar to see one minute of traffic history and the primary interface's IPv4 addresses, MAC address and link speed. Expand the list to see all active interfaces.
 - Click any disk indicator to see used and available space and free inodes for all monitored mounts.
 - Show CPU I/O wait, available RAM and swap usage in the server load popover.
-- Fill snippet arguments written as `{{name}}` and preview the expanded command before sending.
+- Fill in snippet arguments such as `{{name}}` and click Send directly in the same dialog.
 - Open file properties from the context menu and edit Unix permissions in octal.
 - Display live transfer speed and estimated time remaining for files with a known size.
 - Count terminal search matches across scrollback and show the current match number in a single terminal.
