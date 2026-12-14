@@ -377,13 +377,13 @@ private struct DiskDetailsButton<Label: View>: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .frame(width: pathWidth, alignment: .leading)
-                            .help(row.mount.path)
+                            .help(row.mount.isReadOnly ? "\(row.mount.path) (read-only)" : row.mount.path)
                         Text(row.used)
                             .frame(width: usedWidth, alignment: .trailing)
                             .foregroundStyle((row.mount.isNearlyFull ? theme.ansiYellow : theme.text).color)
                         Text(row.available).frame(width: availableWidth, alignment: .trailing)
                         Text(row.freeInodes).frame(width: inodeWidth, alignment: .trailing)
-                            .foregroundStyle((row.mount.freeInodes == 0 ? theme.ansiYellow : theme.text).color)
+                            .foregroundStyle((!row.mount.isReadOnly && row.mount.freeInodes == 0 ? theme.ansiYellow : theme.text).color)
                     }
                 }
             }

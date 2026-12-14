@@ -9,6 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Ignore immutable package images in disk monitoring and suppress low-space warnings on read-only mounts.
 - Prevent Copy to Downloads from copying a local folder into itself or a subfolder. Other files in the batch still copy.
 - Preserve setuid, setgid and sticky bits in local file properties.
 - Remove unchanged SFTP working copies on quit and keep pending edits available for recovery.

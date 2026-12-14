@@ -129,14 +129,29 @@ struct MountedFileSystem: Equatable, Sendable, Identifiable {
     var available: UInt64
     var percent: Int
     var freeInodes: UInt64? = nil
+    var isReadOnly = false
 
     var id: String { path }
-    var isNearlyFull: Bool { percent >= 90 }
+    var isNearlyFull: Bool { !isReadOnly && percent >= 90 }
 
     var details: String {
         let usedSize = ByteCountFormatter.string(fromByteCount: Int64(clamping: used), countStyle: .binary)
         let freeSize = ByteCountFormatter.string(fromByteCount: Int64(clamping: available), countStyle: .binary)
         return "\(path) · \(usedSize) used · \(freeSize) available"
+    }
+
+    static func parseList(_ block: String) -> [Self] {
+        var readOnly = Set<String>()
+        var mounts: [String: Self] = [:]
+        for line in block.split(whereSeparator: \.isNewline) {
+            if line.hasPrefix("ro ") {
+                readOnly.insert(String(line.dropFirst(3)))
+            } else if var mount = parse(String(line)) {
+                mount.isReadOnly = readOnly.contains(mount.path)
+                mounts[mount.path] = mount
+            }
+        }
+        return mounts.values.sorted { $0.path < $1.path }
     }
 
     static func parse(_ line: String) -> Self? {
@@ -534,13 +549,18 @@ enum ServerLoadScript {
         # ZFS datasets, without querying remote or automatic mounts.
         disk_usage() {
           set -- /
-          while read -r source target kind rest; do
-            [ "$target" = / ] && continue
-            case "$kind" in nfs|nfs4|cifs|smb3|autofs) continue ;; esac
-            case "$source:$kind" in /dev/*:*|*:zfs) ;; *) continue ;; esac
+          while read -r source target kind options rest; do
+            if [ "$target" != / ]; then
+              # Ignore immutable images such as Snap packages.
+              case "$kind" in nfs|nfs4|cifs|smb3|autofs|squashfs|iso9660|erofs) continue ;; esac
+              case "$source:$kind" in /dev/*:*|*:zfs) ;; *) continue ;; esac
+            fi
             case "$target" in *'\\012'*) continue ;; esac
             mount=$(printf '%b' "$target")
-            [ -d "$mount" ] && set -- "$@" "$mount"
+            [ -d "$mount" ] || continue
+            # Keep read-only disks in the table without raising capacity alerts.
+            case ",$options," in *,ro,*) printf 'ro %s\\n' "$mount" ;; esac
+            [ "$mount" = / ] || set -- "$@" "$mount"
           done < /proc/mounts
           LC_ALL=C stat -f -c 'v2 %b %f %a %S %c %d %n' "$@" 2>/dev/null
         }
@@ -647,11 +667,7 @@ final class ServerLoadWatch {
     }
 
     private func receiveDisks(_ block: String) {
-        var files: [String: MountedFileSystem] = [:]
-        for line in block.split(whereSeparator: \.isNewline) {
-            if let file = MountedFileSystem.parse(String(line)) { files[file.path] = file }
-        }
-        disks = (files.values.sorted { $0.path < $1.path }, .now)
+        disks = (MountedFileSystem.parseList(block), .now)
     }
 
     /// Collects output and hands back each complete block. The reads come on

@@ -139,6 +139,46 @@ struct ServerLoadTests {
         #expect(MountedFileSystem.parse("v2 100 80 75 4096 0 0 /")?.freeInodes == nil)
     }
 
+    @Test func diskSamplerSkipsSnapImagesAndWarnsOnlyForWritableMounts() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for name in ["snap", "archive pool", "data"] {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent(name),
+                                                    withIntermediateDirectories: true)
+        }
+        let mounts = """
+        /dev/root / ext4 ro,relatime 0 0
+        /dev/loop0 \(folder.path)/snap squashfs ro,nodev 0 0
+        /dev/sdb1 \(folder.path)/archive\\040pool ext4 nodev,ro 0 0
+        /dev/sdc1 \(folder.path)/data ext4 rw,relatime 0 0
+
+        """
+        try Data(mounts.utf8).write(to: folder.appendingPathComponent("mounts"))
+        // Run one iteration of the actual shell loop with a full disk at each path.
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.currentDirectoryURL = folder
+        let fixture = """
+        stat() {
+          shift 3
+          for mount in "$@"; do echo "v2 100 0 0 4096 100 0 $mount"; done
+        }
+        sleep() { return 1; }
+
+        """
+        process.arguments = ["-c", fixture + ServerLoadScript.diskText.replacingOccurrences(of: "/proc/mounts", with: "./mounts")]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+        let files = MountedFileSystem.parseList(output)
+        #expect(files.map(\.path) == ["/", folder.path + "/archive pool", folder.path + "/data"])
+        #expect(files.filter(\.isNearlyFull).map(\.path) == [folder.path + "/data"])
+        #expect(files.filter(\.isReadOnly).map(\.path) == ["/", folder.path + "/archive pool"])
+    }
+
     @Test func aRecedingIOWaitCounterDoesNotGiveAFalseReading() throws {
         let first = try #require(ServerLoadSample.parse(block()))
         let second = try #require(ServerLoadSample.parse(block(cpu: "cpu  4775 356 589 3719 20 23 0 0 0 0")))
