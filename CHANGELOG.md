@@ -42,7 +42,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Display live transfer speed and estimated time remaining for files with a known size.
 - Count terminal search matches across scrollback and show the current match number in a single terminal.
 - Click CPU or RAM in the status bar to see one minute of server metrics, load averages, uptime and the processes using the most CPU.
-- Highlight every visible terminal search match as you type, with softer backgrounds for secondary matches and a brighter fill for the current match. Text selection stays independent. Works across broadcast panes and scrollback.
+- Highlight every visible terminal search match as you type. Keep the current match bright and use a muted tint for the others across broadcast panes and scrollback. Text selection stays independent.
 
 ## [0.15.0] - 2026-12-07
 

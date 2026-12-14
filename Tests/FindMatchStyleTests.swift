@@ -16,6 +16,7 @@ struct FindMatchStyleTests {
         view.cacheDisplay(in: view.bounds, to: rep)
         let highlight = Theme.graphite.findMatch
         let secondary = Theme.graphite.secondaryFindMatch
+        #expect(view.searchHighlightForegroundColor == Theme.graphite.onSecondaryFindMatch.nsColor)
         var activePixels = 0
         var secondaryPixels = 0
         for y in 0..<rep.pixelsHigh {
@@ -76,13 +77,15 @@ struct FindMatchStyleTests {
         #expect(view.selectionActive, "a theme change keeps the match")
         #expect(view.selectedTextBackgroundColor == Theme.daylight.findMatch.nsColor)
         #expect(view.selectedTextForegroundColor == Theme.daylight.onFindMatch.nsColor)
+        #expect(view.searchHighlightBackgroundColor == Theme.daylight.secondaryFindMatch.nsColor)
+        #expect(view.searchHighlightForegroundColor == Theme.daylight.onSecondaryFindMatch.nsColor)
     }
 
     /// The match must read at a glance and its text must stay easy to read,
     /// in every theme.
     @Test(arguments: Theme.all)
     func theMatchStandsOutAndStaysReadable(_ theme: Theme) {
-        #expect(theme.onFindMatch.contrast(with: theme.secondaryFindMatch) >= 4.5)
+        #expect(theme.onSecondaryFindMatch.contrast(with: theme.secondaryFindMatch) >= 4.5)
         #expect(theme.secondaryFindMatch.contrast(with: theme.terminal) < theme.findMatch.contrast(with: theme.terminal))
         #expect(theme.onFindMatch.contrast(with: theme.findMatch) >= 6.5,
                 "\(theme.name): text on the match")

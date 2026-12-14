@@ -41,8 +41,11 @@ extension Theme {
     /// gives it ~1.9:1 on the canvas, its chroma does the rest, and the text
     /// on it keeps 6.5:1 or better.
     var findMatch: RGB { isDark ? ansiYellow : Self.lightFindMatch }
-    var secondaryFindMatch: RGB { terminal.mix(findMatch, 0.72) }
     var onFindMatch: RGB { isDark ? terminal : text }
+
+    var secondaryFindMatch: RGB { terminal.mix(findMatch, 0.60) }
+    /// Black keeps text readable on the muted fill even in Nord.
+    var onSecondaryFindMatch: RGB { isDark ? RGB(0x000000) : text }
 
     private static let lightFindMatch = RGB(0xFFA51F)
 }
