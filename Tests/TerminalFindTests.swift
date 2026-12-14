@@ -51,6 +51,51 @@ struct TerminalFindTests {
         #expect(all?.current == 2)
     }
 
+    @Test func liveOutputUpdatesTheSearchStatusWithoutMovingTheSelection() async {
+        let state = AppState()
+        state.openFind()
+        state.findQuery = "ready"
+        let views = (0..<2).map { _ in SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300)) }
+        state.find(in: views, upward: true)
+        #expect(state.findStatus == .notFound)
+        views[0].feed(text: "ready ready\r\n")
+        let first = await state.recountFind(in: views)
+        #expect(first?.total == 2)
+        #expect(state.findStatus == .found(1))
+        views[1].feed(text: "READY\r\n")
+        let both = await state.recountFind(in: views)
+        #expect(both?.total == 3)
+        #expect(state.findStatus == .found(2))
+        #expect(views.allSatisfy { !$0.selectionActive })
+        for view in views { view.feed(text: "\u{1b}[2J") }
+        let cleared = await state.recountFind(in: views)
+        #expect(cleared?.total == 0)
+        #expect(state.findStatus == .notFound)
+    }
+
+    @Test func reverseFindUsesTheSameNonOverlappingMatchesAsTheCounter() async {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        view.resize(cols: 8, rows: 3)
+        view.feed(text: "\r\n1234567100000")
+        for (upward, index) in [(true, 2), (true, 1), (true, 2), (false, 1), (false, 2)] {
+            #expect(view.find("00", upward: upward, caseSensitive: true))
+            let count = await view.searchMatchCount("00", caseSensitive: true)
+            #expect(count?.total == 2)
+            #expect(count?.current == index)
+            #expect(view.getSelection() == "00")
+        }
+        #expect(highlights(view, rows: 2..<3)[2] == IndexSet(integersIn: 0..<4))
+    }
+
+    @Test func aSingleOverlappingMatchStillHasAnIndex() async {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        view.feed(text: "1000\r\n")
+        #expect(view.find("00", upward: true, caseSensitive: true))
+        let count = await view.searchMatchCount("00", caseSensitive: true)
+        #expect(count?.total == 1)
+        #expect(count?.current == 1)
+    }
+
     @Test func livePreviewDoesNotMoveScrollbackOrCopyText() async throws {
         let (view, pasteboard) = terminal()
         defer { pasteboard.releaseGlobally() }

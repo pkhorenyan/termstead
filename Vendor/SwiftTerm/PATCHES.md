@@ -7,6 +7,13 @@ need Xcode's separately downloaded Metal Toolchain to build.
 Only `Sources/SwiftTerm` is kept (without `Documentation.docc`), and
 `Package.swift` declares the library alone.
 
+## Keep reverse navigation in sync with the match counter
+
+When two literal matches overlap, reverse search uses the same left-to-right
+non-overlapping ranges as forward search and the counter. This keeps the
+selected match numbered when searching for repeated text. Cycling back from
+the first match also covers the bottom row and wrapped continuations.
+
 ## Highlight every visible search match
 
 The macOS renderer draws secondary search matches separately from the active

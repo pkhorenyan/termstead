@@ -9,6 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Refresh terminal search results and broadcast pane counts as output changes. Keep repeated matches numbered when searching backwards.
 - Ignore immutable package images in disk monitoring and suppress low-space warnings on read-only mounts.
 - Prevent Copy to Downloads from copying a local folder into itself or a subfolder. Other files in the batch still copy.
 - Preserve setuid, setgid and sticky bits in local file properties.

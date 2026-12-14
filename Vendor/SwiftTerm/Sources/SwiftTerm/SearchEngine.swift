@@ -123,8 +123,14 @@ final class SearchEngine {
             }
         }
 
-        if result == nil && startRow != maxRow {
-            for y in stride(from: maxRow, through: startRow, by: -1) {
+        if result == nil, previousSelection != nil, maxRow >= 0 {
+            // Wrap even when the selection is on the bottom row. A wrapped
+            // line can only be searched from its first physical row.
+            let lines = terminal.displayBuffer.lines
+            var first = min(startRow, maxRow)
+            while first > 0 && lines[first].isWrapped { first -= 1 }
+            searchPosition.startCol = terminal.cols
+            for y in stride(from: maxRow, through: first, by: -1) {
                 searchPosition.startRow = y
                 result = findInLine(term: term, searchPosition: &searchPosition, searchOptions: searchOptions, isReverseSearch: isReverseSearch)
                 if result != nil {
@@ -134,6 +140,34 @@ final class SearchEngine {
         }
 
         return result
+    }
+
+    /// Count and preview take non-overlapping matches from the left. A
+    /// backwards search for "00" in "1000" otherwise picks the last two
+    /// zeros, which have no index in that list.
+    private func lastLiteralMatch(_ term: String, in line: String, before end: String.Index,
+                                  options: String.CompareOptions) -> Range<String.Index>? {
+        let text = line as NSString
+        let range = NSRange(location: 0, length: end.utf16Offset(in: line))
+        let last = text.range(of: term, options: options.union(.backwards), range: range)
+        guard last.location != NSNotFound, last.length > 0 else { return nil }
+        // Keep the fast reverse lookup unless an earlier match overlaps it.
+        let start = max(0, last.location - last.length + 1)
+        let window = NSRange(location: start, length: NSMaxRange(last) - start)
+        guard start < last.location,
+              text.range(of: term, options: options, range: window).location < last.location
+        else { return Range(last, in: line) }
+
+        var cursor = 0
+        var result: NSRange?
+        while cursor < range.length {
+            let match = text.range(of: term, options: options,
+                                   range: NSRange(location: cursor, length: range.length - cursor))
+            guard match.location != NSNotFound, match.length > 0 else { break }
+            result = match
+            cursor = NSMaxRange(match)
+        }
+        return result.flatMap { Range($0, in: line) }
     }
 
     private func isWholeWord (searchIndex: Int, line: String, term: String) -> Bool {
@@ -227,18 +261,12 @@ final class SearchEngine {
             let clampedOffset = min(offset, stringLine.count)
             let offsetIndex = stringLine.index(stringLine.startIndex, offsetBy: clampedOffset)
 
-            if isReverseSearch {
-                if clampedOffset - matchTerm.count >= 0 {
-                    let range = stringLine.startIndex..<offsetIndex
-                    if let foundRange = stringLine.range(of: matchTerm, options: searchOptions.union(.backwards), range: range) {
-                        resultIndex = stringLine.distance(from: stringLine.startIndex, to: foundRange.lowerBound)
-                    }
-                }
-            } else {
-                let range = offsetIndex..<stringLine.endIndex
-                if let foundRange = stringLine.range(of: matchTerm, options: searchOptions, range: range) {
-                    resultIndex = stringLine.distance(from: stringLine.startIndex, to: foundRange.lowerBound)
-                }
+            let foundRange = isReverseSearch
+                ? lastLiteralMatch(term, in: stringLine, before: offsetIndex, options: searchOptions)
+                : stringLine.range(of: term, options: searchOptions, range: offsetIndex..<stringLine.endIndex)
+            if let foundRange {
+                resultIndex = stringLine.distance(from: stringLine.startIndex, to: foundRange.lowerBound)
+                matchTerm = String(stringLine[foundRange])
             }
         }
 

@@ -153,25 +153,11 @@ struct FindBar: View {
             while !Task.isCancelled {
                 let views = connectionStore.terminalSearchTargets.map(\.terminalView)
                 let currentRevisions = views.map(\.searchBufferRevision)
-                if revisions != currentRevisions {
-                    var total = 0
-                    var current: Int?
-                    var complete = true
-                    for view in views {
-                        guard let count = await view.searchMatchCount(request.query, caseSensitive: request.caseSensitive) else {
-                            complete = false
-                            break
-                        }
-                        total += count.total
-                        if views.count == 1 { current = count.current }
-                    }
-                    guard !Task.isCancelled else { return }
-                    if complete, views.map(\.searchBufferRevision) == currentRevisions {
-                        revisions = currentRevisions
-                        let label = if let current { "\(current) of \(total)" }
-                            else { total == 1 ? "1 match" : "\(total) matches" }
-                        countResult = CountResult(preview: request, label: label)
-                    }
+                if revisions != currentRevisions, let count = await appState.recountFind(in: views) {
+                    revisions = currentRevisions
+                    let label = if let current = count.current { "\(current) of \(count.total)" }
+                        else { count.total == 1 ? "1 match" : "\(count.total) matches" }
+                    countResult = CountResult(preview: request, label: label)
                 }
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
             }

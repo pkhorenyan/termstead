@@ -284,6 +284,28 @@ final class AppState {
         findStatus = matches > 0 ? .found(matches) : .notFound
     }
 
+    /// Refresh the result and the number of matching panes together, without
+    /// moving the selection when a command prints more output.
+    func recountFind(in terminals: [SSHTerminalView]) async -> (total: Int, current: Int?)? {
+        let query = findQuery, sensitive = findCaseSensitive, step = findStep
+        guard !terminals.isEmpty, !query.isEmpty else { return nil }
+        let revisions = terminals.map(\.searchBufferRevision)
+        var total = 0, matches = 0
+        var current: Int?
+        for terminal in terminals {
+            guard let count = await terminal.searchMatchCount(query, caseSensitive: sensitive) else { return nil }
+            total += count.total
+            if count.total > 0 { matches += 1 }
+            if terminals.count == 1 { current = count.current }
+        }
+        guard !Task.isCancelled, findQuery == query, findCaseSensitive == sensitive,
+              findStep == step, terminals.map(\.searchBufferRevision) == revisions else { return nil }
+        if findStatus != .idle {
+            findStatus = matches > 0 ? .found(matches) : .notFound
+        }
+        return (total, current)
+    }
+
     func clearFindResults() {
         for terminal in searchedTerminals.allObjects { terminal.endFind() }
         searchedTerminals.removeAllObjects()
