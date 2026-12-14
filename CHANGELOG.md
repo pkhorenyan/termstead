@@ -9,6 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Fit the snippet editor to its contents so the title and both footer buttons stay visible.
 - Refresh terminal search results and broadcast pane counts as output changes. Keep repeated matches numbered when searching backwards.
 - Ignore immutable package images in disk monitoring and suppress low-space warnings on read-only mounts.
 - Prevent Copy to Downloads from copying a local folder into itself or a subfolder. Other files in the batch still copy.

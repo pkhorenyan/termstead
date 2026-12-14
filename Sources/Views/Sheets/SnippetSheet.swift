@@ -57,7 +57,6 @@ struct SnippetSheet: View {
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 18)
-            .frame(maxHeight: .infinity, alignment: .top)
 
             HStack(spacing: 10) {
                 Spacer(minLength: 0)
@@ -76,7 +75,8 @@ struct SnippetSheet: View {
             .padding(.vertical, 16)
             .overlay(alignment: .top) { Divider1(theme.border) }
         }
-        .frame(width: 520, height: 500)
+        .frame(width: 520)
+        .fixedSize(horizontal: false, vertical: true)
         .background(theme.chrome.color)
         .onAppear(perform: load)
     }

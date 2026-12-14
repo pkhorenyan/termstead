@@ -55,6 +55,34 @@ struct FormModalityTests {
         for _ in 0..<60 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
     }
 
+    @Test func snippetFormsKeepTheFooterInsideTheWindow() async throws {
+        let snippet = Snippet(name: "Find large files", text: "du -ah . | sort -rh | head -20", pressReturn: false)
+        let store = SnippetStore(url: nil, snippets: [snippet])
+        for id in [nil, snippet.id] {
+            let host = FormWindowHost()
+            defer { host.dismiss() }
+            host.present(route: .snippet(id: id), theme: .graphite, themeStore: ThemeStore(),
+                         sessionStore: .sample(), connectionStore: ConnectionStore(), snippetStore: store)
+            try await settle { NSApp.modalWindow != nil }
+            let window = try #require(NSApp.modalWindow)
+            let content = try #require(window.contentView)
+            content.layoutSubtreeIfNeeded()
+            let image = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+            content.cacheDisplay(in: content.bounds, to: image)
+            // Sample the right padding inside Save, away from its text.
+            // The 36pt button should have 16pt of clear space above and below.
+            let scale = CGFloat(image.pixelsHigh) / content.bounds.height
+            func pixel(_ fromBottom: CGFloat) throws -> NSColor {
+                try #require(image.colorAt(x: image.pixelsWide - Int(36 * scale),
+                                           y: image.pixelsHigh - Int(fromBottom * scale)))
+            }
+            let background = try pixel(60)
+            #expect(try pixel(8) == background)
+            #expect(try pixel(22) != background)
+            #expect(try pixel(46) != background)
+        }
+    }
+
     @Test func formIsModalAndTheMainQueueKeepsRunning() async throws {
         let parent = testWindow(NSRect(x: 200, y: 200, width: 900, height: 600), [.titled])
         parent.orderFront(nil)
