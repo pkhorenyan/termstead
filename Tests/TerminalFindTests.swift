@@ -6,19 +6,31 @@ import Testing
 
 @MainActor
 struct TerminalFindTests {
-    @Test func findBarKeepsItsWidthWhenTheStatusAppears() {
-        let terminal = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+    @Test func findBarStaysCompactAndKeepsItsWidthWhenTheStatusAppears() {
         let connections = ConnectionStore()
-        func width(for status: AppState.FindStatus) -> CGFloat {
+        let first = Connection(sessionID: nil, title: "First", address: "", keyDescription: "")
+        connections.add(first)
+        func width(for status: AppState.FindStatus, query: String = "") -> CGFloat {
             let state = AppState()
+            state.findQuery = query
             state.findStatus = status
-            let view = FindBar(theme: .graphite, terminal: terminal)
+            let view = FindBar(theme: .graphite, terminal: first.terminalView)
                 .environment(state)
                 .environment(connections)
-            return NSHostingView(rootView: view).fittingSize.width
+            return NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 900, height: 300)).width
         }
-        #expect(width(for: .idle) == width(for: .notFound))
-        #expect(width(for: .found(1)) == width(for: .notFound))
+        let empty = width(for: .idle)
+        #expect(empty <= 336)
+        #expect(width(for: .notFound, query: String(repeating: "abc", count: 40)) == empty)
+        #expect(width(for: .found(1), query: "abc") == empty)
+
+        connections.setLayout(.sideBySide)
+        connections.add(Connection(sessionID: nil, title: "Second", address: "", keyDescription: ""))
+        connections.focus(pane: 0)
+        connections.toggleBroadcast()
+        let broadcast = width(for: .idle)
+        #expect(broadcast > empty && broadcast <= 360)
+        #expect(width(for: .found(2), query: "abc") == broadcast)
     }
 
     private func highlights(_ view: SSHTerminalView, rows: Range<Int>) -> [Int: IndexSet] {

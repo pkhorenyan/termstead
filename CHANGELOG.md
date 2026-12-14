@@ -20,7 +20,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Align labels and values in server load details and write zero-byte readings as 0 B.
 - Make the monitoring popover narrower and anchor it to the CPU and RAM button.
 - Restore tabs and pane focus in the sample workspace using a snapshot separate from the user's saved sessions.
-- Keep the terminal find bar steady as the current match changes and prevent server load details from clipping uptime and process rows.
+- Make the terminal find bar narrower and keep its width steady when moving between matches.
+- Prevent server load details from clipping uptime and process rows.
 - Follow the sidebar position setting during SFTP sessions and point transfer arrows toward their destination.
 - Preserve the number, order and pane of open tabs when saving session settings and reconnecting. Ask before ending live connections.
 - Download all selected files and folders from the file list's Download to Downloads action.

@@ -64,6 +64,8 @@ struct FindBar: View {
 
     var body: some View {
         @Bindable var appState = appState
+        // Broadcast search also shows how many panes have matches.
+        let resultWidth: CGFloat = connectionStore.terminalSearchTargets.count > 1 ? 96 : 72
 
         HStack(spacing: 4) {
             Image(systemName: "magnifyingglass")
@@ -76,7 +78,7 @@ struct FindBar: View {
                 .textFieldStyle(.plain)
                 .font(SBFont.ui(13))
                 .foregroundStyle(theme.text.color)
-                .frame(minWidth: 42, idealWidth: 150, maxWidth: 170)
+                .frame(minWidth: 42, idealWidth: 120, maxWidth: 120)
                 .focused($fieldFocused)
                 .onSubmit {
                     // Return searches up, ⇧Return down; `onSubmit` carries no
@@ -90,13 +92,14 @@ struct FindBar: View {
                 .accessibilityLabel(scopeLabel)
 
             Color.clear
-                .frame(minWidth: 28, idealWidth: 96, maxWidth: 96)
+                .frame(minWidth: 28, idealWidth: resultWidth, maxWidth: resultWidth)
                 .frame(height: 22)
                 .overlay(alignment: .trailing) {
                     Text(displayedResult)
                         .font(SBFont.ui(12).monospacedDigit())
                         .foregroundStyle((appState.findStatus == .notFound ? theme.ansiRed : theme.textMuted).color)
                         .lineLimit(1)
+                        .allowsTightening(true)
                         .minimumScaleFactor(0.75)
                 }
                 .accessibilityElement(children: .ignore)
