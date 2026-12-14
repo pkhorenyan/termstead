@@ -282,6 +282,15 @@ final class FileTransferQueue {
             kind = file.kind
             size = file.size
         }
+        // Copy to Downloads is a download even when both ends are on this Mac.
+        // Reject it before creating a staging directory inside the source.
+        if client.isLocal, target.isLocal, kind == .directory {
+            let source = switch operation {
+            case .upload(let url, _): url
+            case .download(let file, _, _): URL(fileURLWithPath: file.path, isDirectory: true)
+            }
+            try await LocalFiles.validateCopy(of: source, into: folder)
+        }
         let destination = try await target.list(folder)
         try Task.checkCancellation()
         let ignoresCase = target.isLocal && (try? URL(fileURLWithPath: destination.path)
@@ -315,11 +324,6 @@ final class FileTransferQueue {
             }
         }
         let finalPath = RemotePath.join(destination.path, finalName)
-        if target.isLocal, case .upload(let url, _) = operation, kind == .directory,
-           let original = LocalFiles.realPath(url.path),
-           destination.path == original || destination.path.hasPrefix(original + "/") {
-            throw SFTPError.failed("A folder cannot be copied into itself.")
-        }
         let browser = self.browser
         let transfer: (String, Int64, Int64?) async throws -> Void = { stage, offset, sourceSize in
             let stagedFile = RemotePath.join(stage, name)

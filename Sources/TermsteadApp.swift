@@ -474,6 +474,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// straight after `applicationShouldTerminate`, and this never ran.
     func applicationWillTerminate(_ notification: Notification) {
         FileBrowser.cleanClipboardFiles()
+        // Quitting bypasses tab closure, including in windows without tab memory.
+        // Leave the tabs in place for the snapshot below.
+        for tab in connectionStore?.connections ?? [] { tab.stopFileBrowser() }
         guard let tabMemoryKey, let connectionStore, let themeStore else { return }
         if themeStore.reopenTabsAtLaunch {
             TabMemory(connectionStore).save(to: .standard, key: tabMemoryKey)

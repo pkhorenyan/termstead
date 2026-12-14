@@ -426,6 +426,10 @@ final class Connection: Identifiable {
         return made
     }
 
+    func stopFileBrowser() {
+        browser?.stop()
+    }
+
     /// The user's login shell, in their home folder, as Terminal starts it:
     /// a leading "-" in its name makes it a login shell, which reads the
     /// profile — the app's own environment, from Finder, has no `PATH` of
@@ -540,7 +544,7 @@ final class Connection: Identifiable {
         reconnect?.cancel()
         stopLog()
         stopLoadWatch()
-        browser?.stop()
+        stopFileBrowser()
         stopFileAccess()
         // SwiftTerm stops watching the process the moment `terminate` signals
         // it, and the tab's own watch goes here: without this nobody called

@@ -23,6 +23,16 @@ struct RemoteFile: Identifiable, Hashable, Sendable {
 
     var id: String { path }
     var isHidden: Bool { hasHiddenFlag || name.hasPrefix(".") }
+
+    var permissionMode: UInt16? {
+        guard permissions.count == 9 else { return nil }
+        var result: UInt16 = 0
+        for (index, bit) in permissions.enumerated() {
+            if "rwxst".contains(bit) { result |= 1 << (8 - index) }
+            if "sStT".contains(bit), index % 3 == 2 { result |= 1 << (11 - index / 3) }
+        }
+        return result
+    }
 }
 
 enum RemotePath {

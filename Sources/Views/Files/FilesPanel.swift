@@ -1274,16 +1274,7 @@ private struct FilePropertiesSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var mode = ""
 
-    private var originalMode: UInt16? {
-        let bits = Array(file.permissions)
-        guard bits.count == 9 else { return nil }
-        var result: UInt16 = 0
-        for (index, bit) in bits.enumerated() {
-            if "rwxst".contains(bit) { result |= 1 << (8 - index) }
-            if "sStT".contains(bit), index % 3 == 2 { result |= 1 << (11 - index / 3) }
-        }
-        return result
-    }
+    private var originalMode: UInt16? { file.permissionMode }
 
     private var editedMode: UInt16? {
         guard (3...4).contains(mode.count), mode.utf8.allSatisfy({ (48...55).contains($0) }) else { return nil }

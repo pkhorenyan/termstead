@@ -151,12 +151,12 @@ struct LocalFiles: FileSource {
                 let attributes = (try? FileManager.default.attributesOfItem(atPath: url.path)) ?? [:]
                 let kind: RemoteFile.Kind = values?.isSymbolicLink == true ? .symlink
                     : values?.isDirectory == true ? .directory : .file
-                let mode = (attributes[.posixPermissions] as? NSNumber)?.uint16Value ?? 0
+                let mode = (attributes[.posixPermissions] as? NSNumber)?.uint16Value
                 return RemoteFile(name: url.lastPathComponent,
                                   path: RemotePath.join(resolved.path, url.lastPathComponent),
                                   kind: kind, size: Int64(values?.fileSize ?? 0),
                                   modified: values?.contentModificationDate,
-                                  permissions: Self.permissions(mode),
+                                  permissions: mode.map(Self.permissions) ?? "",
                                   owner: attributes[.ownerAccountName] as? String ?? "",
                                   group: attributes[.groupOwnerAccountName] as? String ?? "",
                                   hasHiddenFlag: values?.isHidden == true)
@@ -243,6 +243,18 @@ struct LocalFiles: FileSource {
         return path.hasPrefix("/") ? path : nil
     }
 
+    static func validateCopy(of directory: URL, into folder: String) async throws {
+        try await offMain {
+            let destination = URL(fileURLWithPath: folder, isDirectory: true)
+            var relationship: FileManager.URLRelationship = .other
+            try FileManager.default.getRelationship(&relationship,
+                ofDirectoryAt: directory.resolvingSymlinksInPath(), toItemAt: destination.resolvingSymlinksInPath())
+            guard relationship == .other else {
+                throw SFTPError.failed("A folder cannot be copied into itself.")
+            }
+        }
+    }
+
     private func copy(_ source: URL, to target: URL) async throws {
         try await Self.offMain {
             do {
@@ -261,10 +273,10 @@ struct LocalFiles: FileSource {
 
     /// `rwxr-xr-x`, as `ls` writes it.
     static func permissions(_ mode: UInt16) -> String {
-        let letters: [Character] = ["r", "w", "x"]
-        return String((0..<9).map { bit in
-            mode & (1 << (8 - bit)) != 0 ? letters[bit % 3] : "-"
-        })
+        // Keep s/S and t/T when Properties converts the display back to octal.
+        var buffer = [CChar](repeating: 0, count: 12)
+        strmode(Int32(mode), &buffer)
+        return String(decoding: buffer[1...9].map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
     private static func message(_ error: any Error, path: String) -> String {

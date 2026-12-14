@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import CryptoKit
 import Testing
 @testable import Termstead
@@ -383,6 +383,58 @@ struct FileBrowserOrderingTests {
         #expect(browser.activities.count(where: { $0.state == .done }) == 2)
     }
 
+    @Test func copyToDownloadsRejectsItselfAndAncestorsButContinuesTheBatch() async throws {
+        let file = try localFile()
+        let root = file.deletingLastPathComponent()
+        let downloads = root.appendingPathComponent("Downloads")
+        let alias = root.appendingPathComponent("alias")
+        let manager = FileManager.default
+        defer { try? manager.removeItem(at: root) }
+        try manager.createDirectory(at: downloads, withIntermediateDirectories: false)
+        try manager.createSymbolicLink(at: alias, withDestinationURL: downloads)
+        let browser = FileBrowser(localFiles: LocalFiles())
+        defer { browser.stop() }
+        browser.downloadsDirectory = alias
+        await browser.load(root.path)
+        let folder = try #require(browser.files.first { $0.name == "Downloads" })
+        let document = try #require(browser.files.first { $0.name == "config" })
+        let parent = RemoteFile(name: root.lastPathComponent, path: root.path, kind: .directory,
+                                size: 0, modified: nil, permissions: "", owner: "", group: "")
+        browser.downloadToDownloads([folder, parent, document])
+        try await wait { browser.activities.last?.state == .done }
+        let rejected = FileBrowser.Activity.State.failed("A folder cannot be copied into itself.")
+        #expect(browser.activities.map(\.state) == [rejected, rejected, .done])
+        #expect(try manager.contentsOfDirectory(atPath: downloads.path) == ["config"])
+        #expect(try Data(contentsOf: downloads.appendingPathComponent("config")) == Data("first".utf8))
+    }
+
+    @Test func allPermissionBitsRoundTripThroughProperties() {
+        var file = RemoteFile(name: "entry", path: "/entry", kind: .file, size: 0,
+                              modified: nil, permissions: "", owner: "", group: "")
+        #expect(file.permissionMode == nil)
+        #expect(LocalFiles.permissions(0o1777) == "rwxrwxrwt")
+        #expect(LocalFiles.permissions(0o7644) == "rwSr-Sr-T")
+        for mode: UInt16 in 0...0o7777 {
+            file.permissions = LocalFiles.permissions(mode)
+            #expect(file.permissionMode == mode)
+        }
+    }
+
+    @Test func localDirectoryPropertiesKeepTheStickyBit() async throws {
+        let root = try localFile().deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("shared")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try #require(chmod(folder.path, 0o1777) == 0)
+        let browser = FileBrowser(localFiles: LocalFiles())
+        defer { browser.stop() }
+        await browser.load(root.path)
+        let entry = try #require(browser.files.first { $0.name == "shared" })
+        #expect(entry.permissionMode == 0o1777)
+        browser.changePermissions(of: entry, to: 0o1775)
+        try await wait { browser.files.contains { $0.name == "shared" && $0.permissionMode == 0o1775 } }
+    }
+
     @Test func filePropertiesApplyLocalPermissions() async throws {
         let url = try localFile()
         let folder = url.deletingLastPathComponent()
@@ -505,6 +557,37 @@ struct FileBrowserOrderingTests {
         try await wait { await client.activeSaves == 0 }
         #expect(await client.savedContents == Data("second".utf8))
         #expect(browser.activities.contains { $0.state == .failed("upload failed") })
+    }
+
+    @Test func quittingCleansOnlyUnchangedEditsAcrossTabs() async throws {
+        let tabs = ConnectionStore()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { tabs.closeAll(); try? FileManager.default.removeItem(at: folder) }
+        var copies: [URL] = []
+        for kind in [SessionKind.ssh, .sftp, .sftp] {
+            let tab = Connection(sessionID: nil, title: "Test", address: "", keyDescription: "", kind: kind)
+            tabs.add(tab)
+            let browser = tab.fileBrowser
+            browser.editDirectory = folder
+            browser.clientOverride = ControlledFiles()
+            let count = copies.count
+            browser.openDocument = { copies.append($0) }
+            browser.open(RemoteFile(name: "config", path: "/config", kind: .file, size: 8,
+                                    modified: nil, permissions: "", owner: "", group: ""))
+            try await wait { copies.count > count }
+        }
+        // One known offline save and one write still inside the watcher debounce.
+        let changed = Data("pending".utf8)
+        try changed.write(to: copies[1], options: .atomic)
+        try await wait { tabs.connections[1].fileBrowser.activities.contains { $0.localURL == copies[1] } }
+        try changed.write(to: copies[2], options: .atomic)
+        let delegate = AppDelegate()
+        delegate.connectionStore = tabs
+        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        #expect(!FileManager.default.fileExists(atPath: copies[0].path))
+        #expect(try Data(contentsOf: copies[1]) == changed)
+        #expect(try Data(contentsOf: copies[2]) == changed)
+        #expect(tabs.connections.count == 3)
     }
 
     @Test(arguments: [false, true])
