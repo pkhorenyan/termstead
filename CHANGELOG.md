@@ -7,6 +7,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-14
+
 ### Fixed
 
 - Fit the snippet editor to its contents so the title and both footer buttons stay visible.
