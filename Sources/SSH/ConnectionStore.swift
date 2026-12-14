@@ -97,26 +97,10 @@ final class ConnectionStore {
         }
         guard let window = tab.terminalView.window ?? NSApp.keyWindow, window.attachedSheet == nil else { return }
         let targets = broadcastTargets(from: tab).map(\.id)
-        let alert = NSAlert()
-        alert.messageText = snippet.name
-        alert.informativeText = "Enter values to send this snippet to \(tab.title)\(targets.isEmpty ? "" : " and \(targets.count) other terminals")."
-        alert.addButton(withTitle: "Send")
-        alert.addButton(withTitle: "Cancel")
-        let fields = variables.map { _ in NSTextField(string: "") }
-        for field in fields { field.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true }
-        let grid = NSGridView(views: zip(variables, fields).map { [NSTextField(labelWithString: $0.0), $0.1] })
-        grid.frame.size = grid.fittingSize
-        let scroll = NSScrollView(frame: NSRect(origin: .zero, size: NSSize(width: grid.frame.width + 20,
-                                                                          height: min(250, grid.frame.height))))
-        scroll.documentView = grid
-        scroll.hasVerticalScroller = grid.frame.height > 250
-        scroll.drawsBackground = false
-        alert.accessoryView = scroll
-        alert.window.initialFirstResponder = fields.first
-        alert.beginSheetModal(for: window) { [weak self, weak tab] response in
-            guard response == .alertFirstButtonReturn, let self, let tab,
-                  self.snippetTarget === tab, self.broadcastTargets(from: tab).map(\.id) == targets else { return }
-            let values = Dictionary(uniqueKeysWithValues: zip(variables, fields.map(\.stringValue)))
+        SnippetArgumentPrompt.present(in: window, title: snippet.name, variables: variables,
+                                      destination: tab.title, otherTerminals: targets.count) { [weak self, weak tab] values in
+            guard let self, let tab, self.snippetTarget === tab,
+                  self.broadcastTargets(from: tab).map(\.id) == targets else { return }
             self.deliver(snippet.fillingVariables(values), to: tab)
         }
     }

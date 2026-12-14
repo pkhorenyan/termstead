@@ -619,6 +619,34 @@ struct PaneWindowTests {
                 "a pane left out still got the typing")
     }
 
+    @Test func longSnippetFormsKeepFieldsAndActionsInReach() async throws {
+        let (window, store, _) = try await window(.single, tabs: [["test"]])
+        defer { store.closeAll(); window.close() }
+        let names = [String(repeating: "long_name_", count: 10)] + (2...9).map { "argument_\($0)" }
+        let template = names.map { "{{\($0)}}" }.joined(separator: " ")
+        store.send(Snippet(name: "Template", text: template))
+        let sheet = try #require(window.attachedSheet)
+        defer { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+        try await settle()
+        let content = try #require(sheet.contentView)
+        let fields = views(NSTextField.self, in: content).filter(\.isEditable)
+        #expect(fields.count == names.count)
+        let first = try #require(fields.first { $0.accessibilityLabel() == names.first })
+        let last = try #require(fields.first { $0.accessibilityLabel() == names.last })
+        let scroll = try #require(first.enclosingScrollView)
+        #expect(first.frame.width == last.frame.width)
+        #expect(first.frame.width < window.frame.width)
+        #expect(first.visibleRect.contains(first.bounds.insetBy(dx: -4, dy: -4)))
+        #expect(!last.visibleRect.intersects(last.bounds))
+        #expect(sheet.makeFirstResponder(last))
+        try await settle()
+        #expect(last.visibleRect.contains(last.bounds.insetBy(dx: -4, dy: -4)))
+        for title in ["Cancel", "Send"] {
+            let button = try #require(views(NSButton.self, in: content).first { $0.title == title })
+            #expect(!button.isDescendant(of: scroll))
+        }
+    }
+
     @Test func snippetArgumentsSendFromTheFirstSheetOnlyToTheOriginalPanes() async throws {
         let (window, store, _) = try await window(.sideBySide, tabs: [["left"], ["right"]])
         defer { store.closeAll(); window.close() }
@@ -630,12 +658,17 @@ struct PaneWindowTests {
         try await settle()
 
         func submit(_ value: String, button: String, changeTargets: Bool = false) async throws {
-            store.send(Snippet(name: "Template", text: "echo {{name}}", pressReturn: false))
+            store.send(Snippet(name: "Template", text: "echo {{name}} {{message2}}", pressReturn: false))
             let sheet = try #require(window.attachedSheet)
             let content = try #require(sheet.contentView)
-            let field = try #require(views(NSTextField.self, in: content).first { $0.isEditable })
+            let fields = views(NSTextField.self, in: content).filter(\.isEditable)
+            let first = try #require(fields.first { $0.accessibilityLabel() == "name" })
+            let second = try #require(fields.first { $0.accessibilityLabel() == "message2" })
+            #expect(first.enclosingScrollView == nil)
+            #expect(first.frame.minX == second.frame.minX && first.frame.width == second.frame.width)
             sheet.makeFirstResponder(nil)
-            field.stringValue = value
+            first.stringValue = value
+            second.stringValue = "end"
             if changeTargets { store.toggleBroadcast(pane: 1) }
             let action = try #require(views(NSButton.self, in: content).first { $0.title == button })
             action.performClick(nil)
@@ -649,7 +682,7 @@ struct PaneWindowTests {
         try await submit("changed", button: "Send", changeTargets: true)
         for terminal in terminals {
             let screen = String(decoding: terminal.getTerminal().getBufferAsData(), as: UTF8.self)
-            #expect(screen.contains("echo 'two words'"))
+            #expect(screen.contains("echo 'two words' 'end'"))
             #expect(!screen.contains("skip") && !screen.contains("changed"))
         }
     }
