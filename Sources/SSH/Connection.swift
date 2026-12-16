@@ -1155,15 +1155,19 @@ final class SSHTerminalView: LocalProcessTerminalView {
         copyPasteboard.setString(text, forType: .string)
     }
 
-    /// Copies once the mouse lets go, not on every step of the drag that makes
-    /// the selection: each copy would land in a clipboard manager's history.
-    /// SwiftTerm's `mouseUp` is `public`, not `open`, so it cannot be
-    /// overridden here — the button state is polled instead, briefly.
+    /// Copy the local gesture before the application's next redraw can clear it.
+    override func mouseUp(with event: NSEvent) {
+        let shouldCopy = isShiftSelecting && copyOnSelect && !isFinding
+        super.mouseUp(with: event)
+        if shouldCopy { copy(self) }
+    }
+
+    /// Coalesce other selection changes into a single clipboard entry.
     override func selectionChanged(source: Terminal) {
         super.selectionChanged(source: source)
         if !isFinding { showsMatch = false }
-        guard copyOnSelect, selectionActive, !isFinding else { return }
         pendingCopy?.cancel()
+        guard copyOnSelect, selectionActive, !isFinding, !isShiftSelecting else { return }
         pendingCopy = Task { @MainActor [weak self] in
             for _ in 0..<600 where NSEvent.pressedMouseButtons & 1 != 0 {
                 try? await Task.sleep(for: .milliseconds(50))

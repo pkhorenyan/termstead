@@ -1032,10 +1032,10 @@ These have each cost real time. They are not hypothetical.
   Swift 5 mode) but call back on the main queue. The relay copies what it needs
   into locals and uses `MainActor.assumeIsolated`; capturing `self` there is a
   Swift 6 error.
-- **SwiftTerm 1.11's `mouseUp` is `public`, not `open`**, and its `selection`
-  is internal. Copy-on-select hooks `selectionChanged(source:)`, reads
-  `selectionActive`/`getSelection()`, and polls the mouse button to copy once
-  on release.
+- **Shift-drag in mouse-tracking apps** is handled locally by the vendored
+  SwiftTerm. `SSHTerminalView.mouseUp` copies it synchronously on release
+  before further output can clear it. Other selections use
+  `selectionChanged(source:)` and poll the mouse button to copy once on release.
 - **Clicking a sidebar row hands the keyboard to the tree**, not to the row:
   `RowInteraction.keyboard` makes `TreeKeyView` — one view behind the list —
   the first responder, and it takes ⌫, the arrows, Return and Esc. A row is

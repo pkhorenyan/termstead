@@ -1623,11 +1623,18 @@ extension TerminalView {
         scrollTo (row: newPosition)
     }
       
+    var shouldClearSelectionOnOutput: Bool {
+        #if os(macOS)
+        return allowMouseReporting && !isShiftSelecting
+        #else
+        return allowMouseReporting
+        #endif
+    }
+
     func feedPrepare()
     {
         search.invalidate()
-        // Preserve manual selection while output is streaming when mouse reporting is disabled.
-        if allowMouseReporting {
+        if shouldClearSelectionOnOutput {
             selection.active = false
         }
         startDisplayUpdates()

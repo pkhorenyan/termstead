@@ -133,7 +133,9 @@
   as you type and press Return to search its subfolders.
 - **Select through the scrollback.** Drag a text selection above or below
   the terminal to scroll automatically. Selections stay readable in light
-  themes and stop before the scrollbar.
+  themes and stop before the scrollbar. In apps that capture the mouse,
+  hold Shift as you start dragging to select text locally. Release the
+  mouse to copy, or press ⌘C if you turned off **Copy text when selected**.
 - **Keyword highlighting** of errors, warnings, IP addresses and URLs in output
   the server did not color itself — or, for network gear, interface names,
   up/down and MAC addresses too.

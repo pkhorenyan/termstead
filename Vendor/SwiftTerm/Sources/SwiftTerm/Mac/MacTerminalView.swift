@@ -490,8 +490,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
     
     open func linefeed(source: Terminal) {
-        // Preserve manual selection while output is streaming when mouse reporting is disabled.
-        if allowMouseReporting {
+        if shouldClearSelectionOnOutput {
             selection.selectNone()
         }
     }
@@ -1241,6 +1240,14 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     private var selectionDragLocation: NSPoint?
     private var selectionDragOrigin: Position?
 
+    /// Shift was down when a local selection began in a mouse-tracking app.
+    /// Keep the entire gesture local even if Shift comes up first.
+    public private(set) var isShiftSelecting = false
+
+    private var reportsMouseGesture: Bool {
+        allowMouseReporting && !isShiftSelecting && terminal.mouseMode != .off
+    }
+
     private func stopSelectionAutoscroll() {
         selectionScrollTimer?.invalidate()
         selectionScrollTimer = nil
@@ -1286,7 +1293,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
 
     private func scrollSelection() {
         guard window != nil, didSelectionDrag, selection.active,
-              !(allowMouseReporting && terminal.mouseMode != .off),
+              !reportsMouseGesture,
               let point = selectionDragLocation else {
             stopSelectionAutoscroll()
             return
@@ -1303,7 +1310,10 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow == nil { stopSelectionAutoscroll() }
+        if newWindow == nil {
+            stopSelectionAutoscroll()
+            isShiftSelecting = false
+        }
         super.viewWillMove(toWindow: newWindow)
     }
     
@@ -1311,7 +1321,10 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         stopSelectionAutoscroll()
         selectionDragOrigin = nil
         didSelectionDrag = false
-        if allowMouseReporting && terminal.mouseMode.sendButtonPress() {
+        isShiftSelecting = allowMouseReporting && terminal.mouseMode != .off
+            && event.modifierFlags.contains(.shift)
+        if reportsMouseGesture && terminal.mouseMode.sendButtonPress() {
+            selection.selectNone()
             sharedMouseEvent(with: event)
             return
         }
@@ -1320,7 +1333,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         
         switch event.clickCount {
         case 1:
-            if selection.active && event.modifierFlags.contains(.shift) {
+            if !isShiftSelecting && selection.active && event.modifierFlags.contains(.shift) {
                 selection.shiftExtend(bufferPosition: hit)
             } else {
                 selection.active = false
@@ -1349,10 +1362,14 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     
     var didSelectionDrag: Bool = false
     
-    public override func mouseUp(with event: NSEvent) {
+    open override func mouseUp(with event: NSEvent) {
         stopSelectionAutoscroll()
         selectionDragOrigin = nil
         didSelectionDrag = false
+        if isShiftSelecting {
+            isShiftSelecting = false
+            return
+        }
         if event.modifierFlags.contains(.command){
             if let payload = getPayload(for: event) as? String {
                 if let (url, params) = urlAndParamsFrom(payload: payload) {
@@ -1376,19 +1393,14 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         let displayBuffer = terminal.displayBuffer
         let mouseHit = calculateMouseHit(with: event)
         let hit = mouseHit.grid
-        if allowMouseReporting {
+        if reportsMouseGesture {
+            stopSelectionAutoscroll()
             if terminal.mouseMode.sendMotionEvent() {
-                stopSelectionAutoscroll()
                 let flags = encodeMouseEvent(with: event)
                 let screenRow = max (0, min (displayBuffer.rows - 1, hit.row - displayBuffer.yDisp))
                 terminal.sendMotion(buttonFlags: flags, x: hit.col, y: screenRow, pixelX: mouseHit.pixels.col, pixelY: mouseHit.pixels.row)
-            
-                return
             }
-            if terminal.mouseMode != .off {
-                stopSelectionAutoscroll()
-                return
-            }
+            return
         }
                 
         if !selection.active {

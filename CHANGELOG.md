@@ -7,6 +7,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Hold Shift and drag to select and copy text in terminal apps that capture the mouse, including Codex CLI, Vim and tmux.
+
 ## [0.16.0] - 2026-12-14
 
 ### Fixed

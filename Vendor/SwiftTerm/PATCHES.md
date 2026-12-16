@@ -7,6 +7,15 @@ need Xcode's separately downloaded Metal Toolchain to build.
 Only `Sources/SwiftTerm` is kept (without `Documentation.docc`), and
 `Package.swift` declares the library alone.
 
+## Shift-drag in mouse-tracking applications
+
+On macOS, Shift at mouse-down keeps the press, drag and release local while
+an application tracks the mouse. The selection can scroll past the viewport
+and survives incoming output during the drag. The view exposes
+`isShiftSelecting` and makes `mouseUp` overridable so Termstead can copy on
+release before another redraw clears the selection. Outside mouse tracking,
+Shift-click still extends the current selection.
+
 ## Keep reverse navigation in sync with the match counter
 
 When two literal matches overlap, reverse search uses the same left-to-right
