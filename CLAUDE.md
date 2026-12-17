@@ -1033,8 +1033,8 @@ These have each cost real time. They are not hypothetical.
   into locals and uses `MainActor.assumeIsolated`; capturing `self` there is a
   Swift 6 error.
 - **Shift-drag in mouse-tracking apps** is handled locally by the vendored
-  SwiftTerm. `SSHTerminalView.mouseUp` copies it synchronously on release
-  before further output can clear it. Other selections use
+  SwiftTerm. `SSHTerminalView.mouseUp` copies on release or preserves the
+  text for manual copying across redraws. Other selections use
   `selectionChanged(source:)` and poll the mouse button to copy once on release.
 - **Clicking a sidebar row hands the keyboard to the tree**, not to the row:
   `RowInteraction.keyboard` makes `TreeKeyView` — one view behind the list —

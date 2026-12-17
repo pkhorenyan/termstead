@@ -84,7 +84,15 @@ struct CopyOnSelectTests {
         view.mouseDragged(with: mouse(.leftMouseDragged, 11, .shift))
         view.mouseUp(with: mouse(.leftMouseUp, 11, .shift))
         #expect(reports.isEmpty)
+
+        // A live display can refresh several times before the user presses ⌘C.
+        view.feed(byteArray: Array("\u{1b}[2;1Hother row\r\n".utf8)[...])
+        #expect(view.selectionActive)
         #expect(view.getSelection() == "world")
+        #expect(view.menu(for: mouse(.rightMouseDown, 6))?.item(withTitle: "Copy")?.isEnabled == true)
+        view.feed(text: "\u{1b}[1;7Hother")
+        let copy = NSMenuItem(title: "Copy", action: #selector(SSHTerminalView.copy(_:)), keyEquivalent: "c")
+        #expect(view.validateUserInterfaceItem(copy))
         #expect(pasteboard.string(forType: .string) == "hello")
         view.copy(view)
         #expect(pasteboard.string(forType: .string) == "world")
@@ -96,6 +104,28 @@ struct CopyOnSelectTests {
         #expect(reports.first?.hasSuffix("M") == true)
         #expect(reports.last?.hasSuffix("m") == true)
         #expect(!view.selectionActive)
+        #expect(view.getSelection() == nil)
+        #expect(!view.validateUserInterfaceItem(copy))
+    }
+
+    @Test(arguments: ["\u{1b}[?1002l", "\u{1b}[?1049l"])
+    func manualSelectionEndsWithMouseTrackingOrTheAlternateScreen(_ exit: String) throws {
+        let (view, pasteboard) = terminal(copyOnSelect: false)
+        defer { pasteboard.releaseGlobally() }
+        view.feed(text: "\u{1b}[?1049h\u{1b}[?1002h\u{1b}[Hhello")
+        func click(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: NSPoint(x: 2, y: view.bounds.maxY - 5),
+                modifierFlags: .shift, timestamp: 0, windowNumber: 0, context: nil,
+                eventNumber: 0, clickCount: 2, pressure: 1)!
+        }
+        view.mouseDown(with: click(.leftMouseDown))
+        view.mouseUp(with: click(.leftMouseUp))
+        view.feed(text: "\u{1b}[2;1Hrefresh")
+        #expect(view.getSelection() == "hello")
+        view.feed(text: exit)
+        #expect(!view.selectionActive)
+        view.copy(view)
+        #expect(pasteboard.string(forType: .string) == nil)
     }
 
     @Test func doubleClickOnEitherCellOfAnEmojiCopiesIt() throws {

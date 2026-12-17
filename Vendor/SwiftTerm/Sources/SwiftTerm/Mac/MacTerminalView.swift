@@ -458,6 +458,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
     
     open func bufferActivated(source: Terminal) {
+        if preservedShiftText != nil { selection.selectNone() }
         pendingScrollDelta = 0
         updateScroller ()
     }
@@ -1158,6 +1159,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
     
     open func selectionChanged(source: Terminal) {
+        preservedShiftText = nil
         needsDisplay = true
     }
     
@@ -1243,6 +1245,15 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     /// Shift was down when a local selection began in a mouse-tracking app.
     /// Keep the entire gesture local even if Shift comes up first.
     public private(set) var isShiftSelecting = false
+
+    /// A live display can replace the selected cells between mouse-up and ⌘C.
+    /// Keep their original text only for the lifetime of this selection.
+    private(set) var preservedShiftText: String?
+
+    public func preserveShiftSelection() {
+        guard isShiftSelecting, let text = getSelection(), !text.isEmpty else { return }
+        preservedShiftText = text
+    }
 
     private var reportsMouseGesture: Bool {
         allowMouseReporting && !isShiftSelecting && terminal.mouseMode != .off
@@ -1673,6 +1684,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
     
     public func mouseModeChanged(source: Terminal) {
+        if source.mouseMode == .off && preservedShiftText != nil { selection.selectNone() }
         pendingScrollDelta = 0
         if source.mouseMode == .anyEvent {
             startTracking()

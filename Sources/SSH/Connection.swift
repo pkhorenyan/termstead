@@ -1155,11 +1155,13 @@ final class SSHTerminalView: LocalProcessTerminalView {
         copyPasteboard.setString(text, forType: .string)
     }
 
-    /// Copy the local gesture before the application's next redraw can clear it.
+    /// Keep a manual selection available through redraws until the user copies it.
     override func mouseUp(with event: NSEvent) {
-        let shouldCopy = isShiftSelecting && copyOnSelect && !isFinding
+        if isShiftSelecting && !isFinding {
+            if copyOnSelect { copy(self) }
+            else { preserveShiftSelection() }
+        }
         super.mouseUp(with: event)
-        if shouldCopy { copy(self) }
     }
 
     /// Coalesce other selection changes into a single clipboard entry.

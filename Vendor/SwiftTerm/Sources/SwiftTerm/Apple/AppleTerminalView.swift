@@ -1625,7 +1625,7 @@ extension TerminalView {
       
     var shouldClearSelectionOnOutput: Bool {
         #if os(macOS)
-        return allowMouseReporting && !isShiftSelecting
+        return allowMouseReporting && !isShiftSelecting && preservedShiftText == nil
         #else
         return allowMouseReporting
         #endif
@@ -1973,6 +1973,9 @@ extension TerminalView {
     public func getSelection () -> String?
     {
         if selection.active {
+            #if os(macOS)
+            if let preservedShiftText { return preservedShiftText }
+            #endif
             return selection.getSelectedText()
         }
         return nil

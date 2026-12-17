@@ -11,9 +11,11 @@ Only `Sources/SwiftTerm` is kept (without `Documentation.docc`), and
 
 On macOS, Shift at mouse-down keeps the press, drag and release local while
 an application tracks the mouse. The selection can scroll past the viewport
-and survives incoming output during the drag. The view exposes
-`isShiftSelecting` and makes `mouseUp` overridable so Termstead can copy on
-release before another redraw clears the selection. Outside mouse tracking,
+and survives incoming output during the drag. Termstead overrides `mouseUp`
+to copy on release or call `preserveShiftSelection()` for manual copying.
+In the latter case the highlight survives redraws and ⌘C reads the text
+as it was on release. Changing the selection, disabling mouse tracking or
+switching screen buffers discards the saved text. Outside mouse tracking,
 Shift-click still extends the current selection.
 
 ## Keep reverse navigation in sync with the match counter
