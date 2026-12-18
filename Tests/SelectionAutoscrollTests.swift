@@ -18,23 +18,26 @@ struct SelectionAutoscrollTests {
         return (window, view)
     }
 
-    private func mouse(_ type: NSEvent.EventType, in view: SSHTerminalView, y: CGFloat) -> NSEvent {
+    private func mouse(_ type: NSEvent.EventType, in view: SSHTerminalView, y: CGFloat,
+                       flags: NSEvent.ModifierFlags = []) -> NSEvent {
         NSEvent.mouseEvent(with: type, location: view.convert(NSPoint(x: 20, y: y), to: nil),
-                           modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
                            windowNumber: view.window?.windowNumber ?? 0, context: nil,
                            eventNumber: 0, clickCount: 1, pressure: 1)!
     }
 
-    private func drag(_ view: SSHTerminalView, to y: CGFloat) {
-        view.mouseDown(with: mouse(.leftMouseDown, in: view, y: view.bounds.midY))
+    private func drag(_ view: SSHTerminalView, to y: CGFloat, flags: NSEvent.ModifierFlags = []) {
+        view.mouseDown(with: mouse(.leftMouseDown, in: view, y: view.bounds.midY, flags: flags))
         view.mouseDragged(with: mouse(.leftMouseDragged, in: view, y: y))
     }
 
-    @Test func aStationaryPointerAboveScrollsAndExtendsFromThePress() async throws {
+    @Test(arguments: [false, true])
+    func aStationaryPointerAboveScrollsAndExtendsFromThePress(mouseTracking: Bool) async throws {
         let (window, view) = terminal()
         defer { window.close() }
+        if mouseTracking { view.feed(text: "\u{1b}[?1002h") }
         let top = view.getTerminal().getTopVisibleRow()
-        drag(view, to: view.bounds.maxY + 8)
+        drag(view, to: view.bounds.maxY + 8, flags: mouseTracking ? .shift : [])
         let initial = try #require(view.getSelection())
         #expect(initial.contains("line"), "The first drag must retain the press as its anchor")
         try await Task.sleep(for: .milliseconds(180))
