@@ -33,15 +33,9 @@ struct TermsteadApp: App {
                 .background(SessionAutosave(storage: storage))
                 .onAppear {
                     TransferNotifications.shared.start()
-                    let store = connectionStore
                     let state = appState
-                    TransferNotifications.shared.onOpen = { [weak store, weak state] id in
-                        guard let store, let state else { return }
-                        if store.connections.contains(where: { $0.id == id }) {
-                            store.presentsDesktop = false
-                            store.activeID = id
-                            state.showLocalFiles()
-                        }
+                    TransferNotifications.shared.onOpen = { [weak state] id in
+                        state?.workspaceAction = .showTransfer(id)
                         let window = NSApp.windows.first { window in
                             window.titlebarAccessoryViewControllers.contains {
                                 $0.identifier?.rawValue == "sb.titlebar.actions"
@@ -52,6 +46,7 @@ struct TermsteadApp: App {
                     }
                     appDelegate.connectionStore = connectionStore
                     appDelegate.themeStore = themeStore
+                    appDelegate.appState = appState
                     appDelegate.tabMemoryKey = storage.tabMemoryKey
                 }
                 .environment(themeStore)
@@ -130,6 +125,37 @@ struct TermsteadApp: App {
             Button("New Group…") { appState.route = .newGroup(parentGroupID: nil) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(formIsOpen)
+            Divider()
+            Menu("Workspaces") {
+                Button("Save Current Workspace…") { appState.workspaceAction = .save }
+                if !connectionStore.workspaces.isEmpty {
+                    if connectionStore.workspaceID != nil {
+                        Button("Update Workspace") { appState.workspaceAction = .update }
+                    }
+                    Divider()
+                    Button("Default") { appState.workspaceAction = .select(nil) }
+                        .disabled(connectionStore.workspaceID == nil)
+                    ForEach(connectionStore.workspaces) { workspace in
+                        Button(workspace.name) { appState.workspaceAction = .select(workspace.id) }
+                            .disabled(connectionStore.workspaceID == workspace.id)
+                    }
+                    Divider()
+                    Menu("Manage Workspaces") {
+                        ForEach(connectionStore.workspaces) { workspace in
+                            Menu(workspace.name) {
+                                Button("Rename…") { appState.workspaceAction = .rename(workspace.id) }
+                                Button("Delete…") { appState.workspaceAction = .delete(workspace.id) }
+                            }
+                        }
+                    }
+                    ForEach(connectionStore.fileConflictTabs) { tab in
+                        Button("Resolve File Conflict: \(connectionStore.workspaceLabel(for: tab.id)) / \(tab.title)") {
+                            appState.workspaceAction = .showTransfer(tab.id)
+                        }
+                    }
+                }
+            }
+            .disabled(formIsOpen)
             Divider()
             Button("Import Sessions…") { appState.route = .sessionTransfer(.importFile(groupID: sessionStore.selectedGroupID)) }
                 .disabled(formIsOpen || appState.isImporting)
@@ -434,6 +460,7 @@ enum Metrics {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var connectionStore: ConnectionStore?
     weak var themeStore: ThemeStore?
+    weak var appState: AppState?
     var tabMemoryKey: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -476,10 +503,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         FileBrowser.cleanClipboardFiles()
         // Quitting bypasses tab closure, including in windows without tab memory.
         // Leave the tabs in place for the snapshot below.
-        for tab in connectionStore?.connections ?? [] { tab.stopFileBrowser() }
+        for tab in connectionStore?.allTabs ?? [] { tab.stopFileBrowser() }
         guard let tabMemoryKey, let connectionStore, let themeStore else { return }
         if themeStore.reopenTabsAtLaunch {
-            TabMemory(connectionStore).save(to: .standard, key: tabMemoryKey)
+            var memory = TabMemory(connectionStore)
+            if let appState {
+                let defaults = UserDefaults.standard
+                memory.workspaceAppearance = .init(
+                    sidebarWidth: defaults.object(forKey: "sidebar.width") as? Double ?? Double(Metrics.sidebarWidth),
+                    sidebarHidden: appState.isSidebarHidden,
+                    sidebarSide: themeStore.sidebarSide.rawValue,
+                    sidebarTab: appState.sidebarTab.rawValue,
+                    columns: defaults.object(forKey: "panes.columns") as? Double ?? 0.5,
+                    rows: defaults.object(forKey: "panes.rows") as? Double ?? 0.5,
+                    localDirectory: appState.localFiles.displayedPath)
+            }
+            memory.save(to: .standard, key: tabMemoryKey)
         } else {
             UserDefaults.standard.removeObject(forKey: tabMemoryKey)
         }

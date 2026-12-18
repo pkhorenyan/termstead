@@ -16,6 +16,7 @@ struct WindowConfigurator: NSViewRepresentable {
     var titlebarTitle: String?
     /// Set by the main window: the sidebar button right after the name.
     var sidebarToggle: SidebarToggle?
+    var workspaceMenu: TitlebarWorkspaceMenu?
     /// Remembers where the window was and how big, across launches.
     var frameAutosaveName: String?
     /// Set by the main window: adds the gear at the trailing end.
@@ -66,6 +67,13 @@ struct WindowConfigurator: NSViewRepresentable {
         window.appearance = theme.appearance
         if let titlebarTitle { installTitle(on: window, text: titlebarTitle) }
         if let sidebarToggle { installSidebarToggle(on: window, toggle: sidebarToggle) }
+        if let workspaceMenu {
+            installWorkspaceMenu(on: window, content: workspaceMenu)
+        } else if let index = window.titlebarAccessoryViewControllers.firstIndex(where: {
+            $0.identifier?.rawValue == "sb.titlebar.workspaces"
+        }) {
+            window.removeTitlebarAccessoryViewController(at: index)
+        }
         if let onOpenAppearance { installActions(on: window, action: onOpenAppearance) }
 
         // Sheets, popovers and the Appearance window are each their own
@@ -125,6 +133,42 @@ struct WindowConfigurator: NSViewRepresentable {
         host.frame = NSRect(x: 0, y: 0, width: TitlebarSidebarButton.width, height: toolbarHeight)
         controller.view = host
         window.addTitlebarAccessoryViewController(controller)
+    }
+
+    private func installWorkspaceMenu(on window: NSWindow, content: TitlebarWorkspaceMenu) {
+        let identifier = NSUserInterfaceItemIdentifier("sb.titlebar.workspaces")
+        let host: NSHostingView<TitlebarWorkspaceAccessory>
+        if let existing = window.titlebarAccessoryViewControllers.first(where: { $0.identifier == identifier }),
+           let installed = existing.view as? NSHostingView<TitlebarWorkspaceAccessory> {
+            host = installed
+            host.rootView = TitlebarWorkspaceAccessory(menu: content, verticalOffset: host.rootView.verticalOffset)
+            host.setFrameSize(NSSize(width: host.rootView.width, height: toolbarHeight))
+        } else {
+            let accessory = TitlebarWorkspaceAccessory(menu: content)
+            host = NSHostingView(rootView: accessory)
+            host.frame = NSRect(x: 0, y: 0, width: accessory.width, height: toolbarHeight)
+            let controller = NSTitlebarAccessoryViewController()
+            controller.identifier = identifier
+            controller.layoutAttribute = .leading
+            controller.view = host
+            window.addTitlebarAccessoryViewController(controller)
+        }
+
+        // AppKit can position accessories added after the initial layout slightly
+        // differently from those installed with the window. Align their centers
+        // in window coordinates once the titlebar has laid them out.
+        DispatchQueue.main.async { [weak window, weak host] in
+            guard let window, let host, host.window === window,
+                  let sidebar = window.titlebarAccessoryViewControllers.first(where: {
+                      $0.identifier?.rawValue == "sb.titlebar.sidebar"
+                  })?.view else { return }
+            let sidebarY = sidebar.convert(NSPoint(x: sidebar.bounds.midX, y: sidebar.bounds.midY), to: nil).y
+            let workspaceY = host.convert(NSPoint(x: host.bounds.midX, y: host.bounds.midY), to: nil).y
+            let offset = workspaceY - sidebarY
+            if abs(host.rootView.verticalOffset - offset) > 0.1 {
+                host.rootView.verticalOffset = offset
+            }
+        }
     }
 
     /// The gear at the trailing end of the titlebar. Same shape as

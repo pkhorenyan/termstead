@@ -49,6 +49,15 @@ final class AppState {
     }
 
     var route: Route?
+    enum WorkspaceAction: Equatable {
+        case save, update
+        case select(UUID?)
+        case rename(UUID)
+        case delete(UUID)
+        case showTransfer(UUID)
+    }
+
+    var workspaceAction: WorkspaceAction?
     /// A tab waiting for "Close the connection?" to be answered.
     var pendingClose: UUID?
     /// Several tabs to close at once ("Close Other Tabs"), waiting on the
@@ -196,7 +205,7 @@ final class AppState {
     /// Other sessions switch from Sessions only if their first folder loads.
     func showFiles(afterLoginOf connection: Connection, in store: ConnectionStore,
                    opensFilesAfterLogin: Bool = true) async {
-        guard store.active === connection else { return }
+        guard store.active === connection, !connection.preservesSidebarOnLogin else { return }
         if connection.kind == .sftp {
             guard connection.isLoggedIn else { return }
             showLocalFiles()

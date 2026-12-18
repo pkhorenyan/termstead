@@ -103,7 +103,7 @@ struct SessionSheet: View {
     @State private var confirmsReconnect = false
 
     private func requestReconnect() {
-        reconnectCount = editingSessionID.map {
+        reconnectCount = editingSessionID.flatMap { sessionStore.session($0) }.map {
             connectionStore.reconnectableTabs(for: $0).filter { $0.state.isRunning }.count
         } ?? 0
         if reconnectCount > 0 { confirmsReconnect = true }
@@ -158,7 +158,7 @@ struct SessionSheet: View {
             Button("Cancel", role: .cancel) {}
             Button("Save & Reconnect") { save(thenConnect: true) }
         } message: {
-            Text("This will end the connections in \(reconnectCount) open \(reconnectCount == 1 ? "tab" : "tabs") before reconnecting.")
+            Text("This will reconnect \(reconnectCount) open \(reconnectCount == 1 ? "tab" : "tabs") across all workspaces. Any running commands may stop.")
         }
     }
 

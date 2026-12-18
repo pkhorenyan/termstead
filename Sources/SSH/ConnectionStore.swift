@@ -37,8 +37,8 @@ enum PaneLayout: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// The open tabs, the panes they are in, and which is in front. Runtime only:
-/// nothing here is saved — see `TabMemory`.
+/// The current panes, the live tabs parked in other workspaces and the
+/// saved workspace layouts. TabMemory holds the serializable tab snapshots.
 ///
 /// One store for every pane, each tab carrying its pane's number. Whatever
 /// acts on "the tab in front" — the menus, the status bar, the SFTP panel,
@@ -54,6 +54,159 @@ final class ConnectionStore {
     var presentsDesktop = false
     /// The tab chosen last in each pane.
     private var activeByPane: [Int: UUID] = [:]
+
+    struct WorkspaceLayout: Codable, Equatable, Sendable {
+        var sidebarWidth: Double
+        var sidebarHidden: Bool
+        var sidebarSide: String
+        var sidebarTab: String
+        var columns: Double
+        var rows: Double
+        var localDirectory: String?
+    }
+
+    struct Workspace: Codable, Identifiable {
+        var id = UUID()
+        var name: String
+        var memory: TabMemory
+        var appearance: WorkspaceLayout
+    }
+
+    private struct LiveWorkspace {
+        var tabs: [Connection]
+        var layout: PaneLayout
+        var fronts: [Int: UUID]
+        var focus: Int
+        var appearance: WorkspaceLayout
+    }
+
+    private let unnamedWorkspace = UUID()
+    private var parkedWorkspaces: [UUID: LiveWorkspace] = [:]
+    private(set) var workspaces: [Workspace] = []
+    private(set) var workspaceID: UUID?
+    private var workspaceDefaultsKey: String?
+    var workspaceName: String? { workspaces.first { $0.id == workspaceID }?.name }
+    var allTabs: [Connection] { connections + parkedWorkspaces.values.flatMap(\.tabs) }
+    var fileConflictTabs: [Connection] { allTabs.filter(\.hasFileConflict) }
+
+    func workspaceLabel(for tabID: UUID) -> String {
+        if connections.contains(where: { $0.id == tabID }) { return workspaceName ?? "Default" }
+        guard let key = parkedWorkspaces.first(where: { $0.value.tabs.contains { $0.id == tabID } })?.key else { return "Default" }
+        return workspaces.first(where: { $0.id == key })?.name ?? "Default"
+    }
+
+    func switchToWorkspace(containing tabID: UUID, appearance: WorkspaceLayout, sessions: SessionStore) -> WorkspaceLayout? {
+        guard let key = parkedWorkspaces.first(where: { $0.value.tabs.contains { $0.id == tabID } })?.key else { return nil }
+        return switchWorkspace(key == unnamedWorkspace ? nil : key, appearance: appearance, sessions: sessions)
+    }
+
+    func loadWorkspaces(key: String?, sessions: SessionStore) {
+        guard let key else { return }
+        workspaceDefaultsKey = key + ".workspaces"
+        if let data = UserDefaults.standard.data(forKey: key + ".workspaces"),
+           var saved = try? JSONDecoder().decode([Workspace].self, from: data) {
+            // Bind legacy tabs before the session tree can be edited. A missing
+            // name must stay unresolved even if it is later reused.
+            var migrated = false
+            for index in saved.indices {
+                for tab in saved[index].memory.tabs.indices {
+                    guard let name = saved[index].memory.tabs[tab].sessionID,
+                          saved[index].memory.tabs[tab].sessionIdentity == nil else { continue }
+                    saved[index].memory.tabs[tab].sessionIdentity = sessions.session(name)?.persistentID ?? UUID()
+                    migrated = true
+                }
+            }
+            workspaces = saved
+            if migrated { persistWorkspaces() }
+        }
+    }
+
+    private func persistWorkspaces() {
+        guard let key = workspaceDefaultsKey,
+              let data = try? JSONEncoder().encode(workspaces) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+    }
+
+    func saveWorkspace(name: String, appearance: WorkspaceLayout) {
+        let workspace = Workspace(name: name, memory: TabMemory(self), appearance: appearance)
+        if let previous = workspaceID {
+            parkedWorkspaces[previous] = nil
+        }
+        workspaceID = workspace.id
+        workspaces.append(workspace)
+        persistWorkspaces()
+    }
+
+    func restoreWorkspaceIdentity(_ id: UUID?) {
+        workspaceID = workspaces.contains(where: { $0.id == id }) ? id : nil
+    }
+
+    func updateWorkspace(appearance: WorkspaceLayout) {
+        guard let index = workspaces.firstIndex(where: { $0.id == workspaceID }) else { return }
+        workspaces[index].memory = TabMemory(self)
+        workspaces[index].appearance = appearance
+        persistWorkspaces()
+    }
+
+    func renameWorkspace(_ id: UUID, name: String) {
+        guard let index = workspaces.firstIndex(where: { $0.id == id }) else { return }
+        workspaces[index].name = name
+        persistWorkspaces()
+    }
+
+    func deleteWorkspace(_ id: UUID) {
+        // The current workspace becomes unnamed; its tabs remain open.
+        if workspaceID == id {
+            resetBroadcast()
+            workspaceID = nil
+            if let unnamed = parkedWorkspaces.removeValue(forKey: unnamedWorkspace) {
+                for tab in unnamed.tabs {
+                    tab.pane = PaneLayout.pane(tab.pane, from: unnamed.layout, to: layout)
+                    connections.append(tab)
+                }
+                updateLoadWatches()
+            }
+        }
+        if let parked = parkedWorkspaces.removeValue(forKey: id) {
+            for tab in parked.tabs {
+                tab.close()
+                forgetForwards(ofClosed: tab)
+            }
+        }
+        workspaces.removeAll { $0.id == id }
+        persistWorkspaces()
+    }
+
+    func switchWorkspace(_ id: UUID?, appearance: WorkspaceLayout, sessions: SessionStore) -> WorkspaceLayout? {
+        guard id != workspaceID, id == nil || workspaces.contains(where: { $0.id == id }) else { return nil }
+        let destination = id ?? unnamedWorkspace
+        let previous = workspaceID ?? unnamedWorkspace
+        parkedWorkspaces[previous] = LiveWorkspace(tabs: connections, layout: layout,
+            fronts: activeByPane, focus: focusedPane, appearance: appearance)
+        for tab in connections { tab.watchesLoad = false }
+        resetBroadcast()
+        presentsDesktop = false
+        connections = []
+        activeByPane = [:]
+        layout = .single
+        focusedPane = 0
+        workspaceID = id
+        if let parked = parkedWorkspaces.removeValue(forKey: destination) {
+            connections = parked.tabs
+            layout = parked.layout
+            activeByPane = parked.fronts
+            focusedPane = parked.focus
+            updateLoadWatches()
+            return parked.appearance
+        }
+        if let workspace = workspaces.first(where: { $0.id == id }) {
+            workspace.memory.reopen(in: self, sessions: sessions, preservesSidebar: true)
+            return workspace.appearance
+        }
+        var empty = appearance
+        empty.localDirectory = nil
+        return empty
+    }
 
     /// The focused pane's tab in front. Setting it brings that tab forward in
     /// its own pane and focuses the pane.
@@ -117,7 +270,7 @@ final class ConnectionStore {
 
     /// Settings ▸ "Reconnect when the connection drops", for every tab.
     var reconnectsAutomatically = false {
-        didSet { for connection in connections { connection.reconnectsAutomatically = reconnectsAutomatically } }
+        didSet { for connection in allTabs { connection.reconnectsAutomatically = reconnectsAutomatically } }
     }
 
     private func updateLoadWatches() {
@@ -163,6 +316,11 @@ final class ConnectionStore {
     private(set) var broadcastExcluded: Set<Int> = []
 
     var canBroadcast: Bool { layout.paneCount > 1 }
+
+    private func resetBroadcast() {
+        isBroadcasting = false
+        broadcastExcluded = []
+    }
 
     func supportsBroadcastInput(in pane: Int) -> Bool {
         active(in: pane)?.kind.hasTerminal == true
@@ -261,23 +419,21 @@ final class ConnectionStore {
         updateLoadWatches()
     }
 
-    func isLive(_ sessionID: String) -> Bool {
-        connections.contains { $0.sessionID == sessionID && $0.state.isRunning }
+    /// Only the current workspace can bring a tab forward. A reused label
+    /// must not select a still-running tab for a deleted host.
+    func liveTab(for session: Session) -> Connection? {
+        connections.first { $0.belongs(to: session) && $0.state.isRunning && !$0.isTunnelOnly }
     }
 
     /// Double-click, Return, "Connect": brings the session's running tab to the
     /// front if there is one, and only otherwise opens another. `newTab` always
     /// opens another — a second shell on the same server is a normal thing to want.
     func connect(sessionID: String, in store: SessionStore, newTab: Bool = false) {
-        // Not the tunnel connection, even shown as a tab: it has no shell.
-        if !newTab, let existing = connections.first(where: {
-            $0.sessionID == sessionID && $0.state.isRunning && !$0.isTunnelOnly
-        }) {
+        guard let session = store.session(sessionID) else { return }
+        if !newTab, let existing = liveTab(for: session) {
             activeID = existing.id
             return
         }
-        guard let session = store.session(sessionID) else { return }
-
         let connection = makeConnection(for: session)
         add(connection)
         start(connection, session: session, in: store)
@@ -285,7 +441,8 @@ final class ConnectionStore {
 
     private func makeConnection(for session: Session) -> Connection {
         Connection(sessionID: session.id, title: session.id, address: session.statusAddress,
-                   keyDescription: Self.keyDescription(for: session), kind: session.kind)
+                   keyDescription: Self.keyDescription(for: session), kind: session.kind,
+                   sessionIdentity: session.persistentID)
     }
 
     private func start(_ connection: Connection, session: Session, in store: SessionStore) {
@@ -374,7 +531,7 @@ final class ConnectionStore {
 
     func refreshVNCFileAccess(sessionID: String, in store: SessionStore) {
         guard let session = store.session(sessionID), session.kind == .vnc else { return }
-        for connection in connections where connection.sessionID == sessionID && connection.state.isRunning {
+        for connection in allTabs where connection.belongs(to: session) && connection.state.isRunning {
             configureVNCFileAccess(connection, session: session, in: store)
         }
     }
@@ -401,28 +558,42 @@ final class ConnectionStore {
         return plan
     }
 
-    func reconnectableTabs(for sessionID: String) -> [Connection] {
-        connections.filter { $0.sessionID == sessionID && !$0.isTunnelOnly }
+    func reconnectableTabs(for session: Session) -> [Connection] {
+        allTabs.filter { $0.belongs(to: session) && !$0.isTunnelOnly }
     }
 
     /// Replace each tab in its existing slot and retain the selection in every pane.
     func reconnect(sessionID: String, in store: SessionStore) {
         guard let session = store.session(sessionID) else { return }
-        let old = reconnectableTabs(for: sessionID)
+        let old = reconnectableTabs(for: session)
         guard !old.isEmpty else {
             connect(sessionID: sessionID, in: store, newTab: true)
             return
         }
-        let fronts = (0..<layout.paneCount).compactMap { active(in: $0)?.id }
+        var replacements: [UUID: Connection] = [:]
         for previous in old {
-            guard let index = connections.firstIndex(where: { $0 === previous }) else { continue }
             let fresh = makeConnection(for: session)
             configureTab(fresh)
             fresh.pane = previous.pane
             previous.close()
-            connections[index] = fresh
-            if fronts.contains(previous.id) { activeByPane[fresh.pane] = fresh.id }
-            start(fresh, session: session, in: store)
+            replacements[previous.id] = fresh
+        }
+        func replace(in tabs: inout [Connection], fronts: inout [Int: UUID]) {
+            for index in tabs.indices {
+                let previous = tabs[index]
+                guard let fresh = replacements[previous.id] else { continue }
+                tabs[index] = fresh
+                if fronts[previous.pane] == previous.id { fronts[previous.pane] = fresh.id }
+            }
+        }
+        replace(in: &connections, fronts: &activeByPane)
+        for key in Array(parkedWorkspaces.keys) {
+            guard var parked = parkedWorkspaces[key] else { continue }
+            replace(in: &parked.tabs, fronts: &parked.fronts)
+            parkedWorkspaces[key] = parked
+        }
+        for previous in old {
+            if let fresh = replacements[previous.id] { start(fresh, session: session, in: store) }
         }
         updateLoadWatches()
     }
@@ -438,10 +609,17 @@ final class ConnectionStore {
         for id in Array(tunnelLaunches.keys) {
             tunnelLaunches[id]?.plan.renameSessionAccount(from: oldID, to: newID)
         }
-        for connection in connections where connection.sessionID == oldID && !connection.isTunnelOnly {
+        for connection in allTabs where connection.sessionID == oldID && !connection.isTunnelOnly {
             connection.sessionID = newID
             connection.title = newID
         }
+        for index in workspaces.indices {
+            for tab in workspaces[index].memory.tabs.indices
+                where workspaces[index].memory.tabs[tab].sessionID == oldID {
+                workspaces[index].memory.tabs[tab].sessionID = newID
+            }
+        }
+        persistWorkspaces()
         renameTunnels(from: oldID, to: newID)
     }
 
@@ -470,7 +648,19 @@ final class ConnectionStore {
     }
 
     func close(_ id: UUID) {
-        guard let index = connections.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = connections.firstIndex(where: { $0.id == id }) else {
+            for key in Array(parkedWorkspaces.keys) {
+                guard var parked = parkedWorkspaces[key],
+                      let closing = parked.tabs.first(where: { $0.id == id }) else { continue }
+                parked.tabs.removeAll { $0.id == id }
+                if parked.fronts[closing.pane] == id { parked.fronts[closing.pane] = nil }
+                parkedWorkspaces[key] = parked
+                closing.close()
+                forgetForwards(ofClosed: closing)
+                return
+            }
+            return
+        }
         let closing = connections[index]
         closing.close()
         detach(closing)
@@ -553,7 +743,7 @@ final class ConnectionStore {
         setting && connections.contains { $0.id == id && $0.state.isRunning }
     }
 
-    var liveCount: Int { (connections + tunnels).filter(\.state.isRunning).count }
+    var liveCount: Int { (allTabs + tunnels).filter(\.state.isRunning).count }
 
     func closeActive() {
         guard let id = active?.id else { return }
@@ -561,7 +751,8 @@ final class ConnectionStore {
     }
 
     func closeAll() {
-        for connection in connections + tunnels { connection.close() }
+        for connection in allTabs + tunnels { connection.close() }
+        parkedWorkspaces.removeAll()
         connections.removeAll()
         tunnels.removeAll()
         forwardStates = [:]

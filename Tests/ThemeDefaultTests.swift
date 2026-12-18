@@ -12,6 +12,9 @@ struct ThemeDefaultTests {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let store = ThemeStore(defaults: defaults)
+        #expect(!store.showLoadOnHover)
+        defaults.set(true, forKey: "window.showLoadOnHover")
+        #expect(ThemeStore(defaults: defaults).snapshot.showLoadOnHover)
         #expect(!store.followSystem)
         #expect(store.current.id == Theme.graphite.id)
         #expect(store.current.isDark)

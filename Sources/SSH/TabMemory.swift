@@ -8,14 +8,19 @@ struct TabMemory: Codable, Equatable, Sendable {
     struct Tab: Codable, Equatable, Sendable {
         /// A saved session, by name.
         var sessionID: String?
+        /// Older snapshots only had a name. Once bound, never fall back to that name.
+        var sessionIdentity: UUID?
         /// A quick connection's address, as it was typed.
         var address: String?
         /// A shell on this Mac.
         var local: Bool?
         /// The pane it was in; `nil` before there were panes, and for the first.
         var pane: Int?
+        var remoteDirectory: String?
     }
 
+    var workspaceID: UUID?
+    var workspaceAppearance: ConnectionStore.WorkspaceLayout?
     var tabs: [Tab]
     /// Which of them was in front, in the focused pane.
     var active: Int?
@@ -42,10 +47,13 @@ struct TabMemory: Codable, Equatable, Sendable {
         // A tunnel connection shown as a tab is no shell to reopen: port
         // forwarding is started by hand, and would come back as a terminal.
         let all = store.connections.filter { !$0.isTunnelOnly }
+        workspaceID = store.workspaceID
         tabs = all.map { connection in
             var tab = connection.isLocalShell ? Tab(local: true)
-                : connection.sessionID.map { Tab(sessionID: $0) } ?? Tab(address: connection.address)
+                : connection.sessionID.map { Tab(sessionID: $0, sessionIdentity: connection.sessionIdentity) }
+                    ?? Tab(address: connection.address)
             tab.pane = connection.pane == 0 ? nil : connection.pane
+            tab.remoteDirectory = connection.rememberedFileDirectory
             return tab
         }
         active = store.active.flatMap { front in all.firstIndex { $0.id == front.id } }
@@ -58,7 +66,7 @@ struct TabMemory: Codable, Equatable, Sendable {
     }
 
     func save(to defaults: UserDefaults, key: String = Self.key) {
-        guard !tabs.isEmpty, let data = try? JSONEncoder().encode(self) else {
+        guard !tabs.isEmpty || workspaceID != nil, let data = try? JSONEncoder().encode(self) else {
             defaults.removeObject(forKey: key)
             return
         }
@@ -75,8 +83,11 @@ struct TabMemory: Codable, Equatable, Sendable {
     func reopenable(in sessions: SessionStore) -> TabMemory {
         var kept: [Tab] = []
         var renumbered: [Int: Int] = [:]
-        for (index, tab) in tabs.enumerated() {
-            if let id = tab.sessionID, sessions.session(id) == nil { continue }
+        for (index, var tab) in tabs.enumerated() {
+            if let identity = tab.sessionIdentity {
+                guard let session = sessions.sessions.values.first(where: { $0.persistentID == identity }) else { continue }
+                tab.sessionID = session.id
+            } else if let id = tab.sessionID, sessions.session(id) == nil { continue }
             if tab.sessionID == nil, tab.local != true, (tab.address ?? "").isEmpty { continue }
             renumbered[index] = kept.count
             kept.append(tab)
@@ -88,7 +99,7 @@ struct TabMemory: Codable, Equatable, Sendable {
     /// Opens the tabs again, in their panes and order, with the same ones in
     /// front and the same pane focused.
     @MainActor
-    func reopen(in connections: ConnectionStore, sessions: SessionStore) {
+    func reopen(in connections: ConnectionStore, sessions: SessionStore, preservesSidebar: Bool = false) {
         let plan = reopenable(in: sessions)
         let layout = plan.layout ?? .single
         connections.setLayout(layout)
@@ -103,7 +114,11 @@ struct TabMemory: Codable, Equatable, Sendable {
             } else if let address = tab.address {
                 connections.connect(address: address)
             }
-            if let last = connections.connections.last { opened.append(last.id) }
+            if let last = connections.connections.last {
+                last.initialFileDirectory = tab.remoteDirectory
+                last.preservesSidebarOnLogin = preservesSidebar
+                opened.append(last.id)
+            }
         }
         for front in plan.fronts ?? [] where opened.indices.contains(front) {
             connections.activeID = opened[front]

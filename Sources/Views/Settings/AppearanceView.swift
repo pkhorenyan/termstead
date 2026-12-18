@@ -262,6 +262,13 @@ struct AppearanceView: View {
                                 caption: "CPU, memory, disk and network of the server in front, in the status bar. Linux servers.") {
                         settingSwitch($themeStore.showServerLoad, label: "Show server load")
                     }
+                    divider
+                    settingsRow("Show details on hover",
+                                caption: "Hover over CPU, RAM, disk or network in the status bar to see details.") {
+                        settingSwitch($themeStore.showLoadOnHover, label: "Show details on hover")
+                    }
+                    .disabled(!themeStore.showServerLoad)
+                    .opacity(themeStore.showServerLoad ? 1 : 0.5)
                 }
             }
         }

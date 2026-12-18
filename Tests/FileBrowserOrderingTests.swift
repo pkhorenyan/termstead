@@ -20,6 +20,10 @@ private actor ControlledFiles: FileSource {
     private var folderCreation: CheckedContinuation<Void, any Error>?
     private var downloadDelay: Duration?
     private(set) var stagedDownload: URL?
+    private var shellDirectory: String?
+    private(set) var terminalDirectoryReads = 0
+
+    func setShellDirectory(_ path: String) { shellDirectory = path }
 
     func failNextDownload() { interruptedDownloads += 1 }
     func holdNextDownload(for delay: Duration = .seconds(30)) { downloadDelay = delay }
@@ -88,7 +92,10 @@ private actor ControlledFiles: FileSource {
     func rename(_ path: String, to newPath: String) async throws {}
     func removeFile(_ path: String) async throws {}
     func removeDirectory(_ path: String) async throws {}
-    func terminalDirectory() async -> String? { nil }
+    func terminalDirectory() async -> String? {
+        terminalDirectoryReads += 1
+        return shellDirectory
+    }
 }
 
 @MainActor
@@ -179,6 +186,38 @@ struct FileBrowserOrderingTests {
         let browser = FileBrowser(connection: nil)
         browser.clientOverride = client
         return (browser, client)
+    }
+
+    @Test func switchingTabsKeepsTheBrowsedFolderWithTerminalFollowingEnabled() async throws {
+        let (browser, client) = browser()
+        let previous = browser.followsTerminal
+        defer { browser.followsTerminal = previous; browser.stop() }
+        await client.setShellDirectory("/home")
+        browser.followsTerminal = true
+        // Let the explicit enabling of Follow Terminal finish first.
+        try await wait { await client.hasListing("/home") }
+        await client.finishListing("/home")
+        try await wait { browser.path == "/home" && !browser.isLoading }
+        let browse = Task { await browser.load("/var/log") }
+        try await wait { await client.hasListing("/var/log") }
+        await client.finishListing("/var/log")
+        await browse.value
+        let reads = await client.terminalDirectoryReads
+        browser.isShown = false
+        browser.isShown = true
+        browser.start()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await client.terminalDirectoryReads == reads)
+        #expect(browser.path == "/var/log")
+        // A command in the hidden terminal should still be followed on return.
+        browser.isShown = false
+        await client.setShellDirectory("/tmp")
+        browser.terminalMayHaveMoved()
+        browser.isShown = true
+        browser.start()
+        try await wait { await client.hasListing("/tmp") }
+        await client.finishListing("/tmp")
+        try await wait { browser.path == "/tmp" && !browser.isLoading }
     }
 
     @Test(arguments: [true, false])
@@ -283,6 +322,78 @@ struct FileBrowserOrderingTests {
         #expect(browser.hasHiddenContents)
         browser.showHidden = true
         #expect(browser.visibleFiles.contains { $0.name == ".env" })
+    }
+
+    @Test func transferConflictIsVisibleOnItsBackgroundConnection() async throws {
+        let source = try localFile()
+        let root = source.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let destination = root.appendingPathComponent("destination")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        try Data("existing".utf8).write(to: destination.appendingPathComponent(source.lastPathComponent))
+        let connection = Connection(sessionID: nil, title: "Test", address: "", keyDescription: "", isLocalShell: true)
+        let tabs = ConnectionStore()
+        tabs.add(connection)
+        defer { tabs.closeAll() }
+        let browser = connection.fileBrowser
+        browser.clientOverride = LocalFiles()
+        let appearance = ConnectionStore.WorkspaceLayout(sidebarWidth: 300, sidebarHidden: false,
+            sidebarSide: "left", sidebarTab: "files", columns: 0.5, rows: 0.5)
+        tabs.saveWorkspace(name: "Files", appearance: appearance)
+        let sessions = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
+        _ = tabs.switchWorkspace(nil, appearance: appearance, sessions: sessions)
+        browser.upload([source], into: destination.path)
+        try await wait { browser.transfers.conflict != nil }
+        #expect(tabs.fileConflictTabs.map(\.id) == [connection.id])
+        let conflict = try #require(browser.transfers.conflict)
+        browser.transfers.resolve(conflict.id, with: .skip, forBatch: false)
+        try await wait { browser.activities.last?.state == .skipped }
+        #expect(tabs.fileConflictTabs.isEmpty)
+    }
+
+    @Test func workspaceDownloadWaitsForItsOwnDirectoryEvenAfterFailure() async throws {
+        let source = try localFile()
+        let root = source.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let previous = root.appendingPathComponent("previous")
+        let missing = root.appendingPathComponent("missing")
+        try FileManager.default.createDirectory(at: previous, withIntermediateDirectories: false)
+        let local = FileBrowser(localFiles: LocalFiles())
+        let remote = FileBrowser(localFiles: LocalFiles())
+        defer { local.stop(); remote.stop() }
+        await remote.load(root.path)
+        let file = try #require(remote.files.first { $0.name == "config" })
+        await local.load(previous.path)
+        try #require(local.downloadDestination != nil)
+        local.restoreLocalDirectory(missing.path)
+        #expect(local.downloadDestination == nil)
+        #expect(local.path == nil)
+        remote.download([file], into: local)
+        try await wait { !local.isLoading }
+        #expect(local.problem != nil)
+        #expect(local.displayedPath == missing.path)
+        remote.download([file], into: local)
+        #expect(remote.activities.isEmpty)
+        try FileManager.default.createDirectory(at: missing, withIntermediateDirectories: false)
+        local.refresh()
+        try await wait { local.downloadDestination != nil }
+        remote.download([file], into: local)
+        try await wait { remote.activities.last?.state == .done }
+        #expect(FileManager.default.fileExists(atPath: missing.appendingPathComponent("config").path))
+        #expect(!FileManager.default.fileExists(atPath: previous.appendingPathComponent("config").path))
+    }
+
+    @Test func rapidWorkspaceSwitchInvalidatesPreviousLocalNavigation() async throws {
+        let root = try localFile().deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let local = FileBrowser(localFiles: LocalFiles())
+        defer { local.stop() }
+        local.restoreLocalDirectory(root.path)
+        local.restoreLocalDirectory(nil)
+        await Task.yield()
+        #expect(local.displayedPath == nil)
+        #expect(local.downloadDestination == nil)
+        #expect(!local.isLoading)
     }
 
     @Test func anOldListingCannotReplaceTheNewDirectory() async throws {

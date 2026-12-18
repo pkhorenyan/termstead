@@ -48,7 +48,7 @@ struct TunnelLaunch {
 /// in a terminal nobody sees.
 extension ConnectionStore {
     /// Tabs and tunnel connections alike.
-    var everyConnection: [Connection] { connections + tunnels }
+    var everyConnection: [Connection] { allTabs + tunnels }
 
     /// The callbacks every connection gets, tab or not.
     func wire(_ connection: Connection) {
@@ -225,7 +225,7 @@ extension ConnectionStore {
 
     /// Ends a tunnel connection, in the tab strip or not.
     private func drop(_ connection: Connection) {
-        if connections.contains(where: { $0 === connection }) {
+        if allTabs.contains(where: { $0 === connection }) {
             close(connection.id)
         } else {
             tunnels.removeAll { $0 === connection }

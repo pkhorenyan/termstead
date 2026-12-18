@@ -60,11 +60,17 @@ final class FileBrowser {
     }
 
     var connectionID: UUID? { connection?.id }
+    func fileConflictChanged(_ pending: Bool) { connection?.hasFileConflict = pending }
     var notificationHost: String { connection?.fileAccessTitle ?? connection?.title ?? "" }
 
     private(set) var path: String? {
         didSet { if path != oldValue && !nameFilter.isEmpty { nameFilter = "" } }
     }
+    // Keep an unavailable workspace folder for Retry, never as a transfer target.
+    private var restoringDirectory: String?
+    var displayedPath: String? { path ?? restoringDirectory }
+    private var acceptsDownloads: Bool { isLocal && !stopped && !isLoading && problem == nil }
+    var downloadDestination: String? { acceptsDownloads ? path : nil }
     private(set) var files: [RemoteFile] = [] {
         didSet { updateVisibleFiles() }
     }
@@ -274,17 +280,19 @@ final class FileBrowser {
     /// Set by the panel: nothing is asked of the server while nobody looks.
     @ObservationIgnored var isShown = false
     @ObservationIgnored private var follow: Task<Void, Never>?
+    @ObservationIgnored private var terminalMovedWhileHidden = false
 
-    /// Shows the terminal's folder (or the home folder) the first time, and
-    /// catches up with the terminal each time the panel comes back.
+    /// Keep each tab's browsed directory when its panel comes back.
+    /// Catch up with the shell only when input may have changed its directory.
     func start() {
         guard !stopped, !isLoading else { return }
         retryDelay = .seconds(1)
-        if path == nil {
-            Task { await loadFirstFolder() }
-        } else if localSource != nil {
+        if localSource != nil {
             refresh()
-        } else {
+        } else if path == nil {
+            Task { await loadFirstFolder() }
+        } else if terminalMovedWhileHidden {
+            terminalMovedWhileHidden = false
             Task { await followTerminal() }
         }
     }
@@ -302,6 +310,7 @@ final class FileBrowser {
         remoteDrag = nil
         retry?.cancel()
         follow?.cancel()
+        terminalMovedWhileHidden = false
         loadRequest = UUID()
         isLoading = false
         path = nil
@@ -316,7 +325,11 @@ final class FileBrowser {
         let request = beginLoad()
         defer { if request == loadRequest { isLoading = false } }
         let directory: String?
-        if canFollowTerminal && followsTerminal { directory = await client?.terminalDirectory() } else { directory = nil }
+        if let remembered = connection?.initialFileDirectory {
+            directory = remembered
+        } else if canFollowTerminal && followsTerminal {
+            directory = await client?.terminalDirectory()
+        } else { directory = nil }
         guard isCurrent(request) else { return }
         await load(directory, request: request)
     }
@@ -331,7 +344,12 @@ final class FileBrowser {
 
     /// Return was pressed in the terminal; a `cd` may have run.
     func terminalMayHaveMoved() {
-        guard followsTerminal, isShown else { return }
+        guard canFollowTerminal, followsTerminal else { return }
+        guard isShown else {
+            terminalMovedWhileHidden = true
+            return
+        }
+        terminalMovedWhileHidden = false
         follow?.cancel()
         follow = Task { [weak self] in
             // The shell runs the line after Return arrives; give it a moment.
@@ -349,13 +367,37 @@ final class FileBrowser {
         await load(directory)
     }
 
-    func refresh() { Task { await load(path) } }
-    func goUp() { if let path { Task { await load(RemotePath.parent(of: path)) } } }
-    func goHome() { Task { await load(nil) } }
+    /// The local SFTP panel is shared. Invalidate the previous listing before
+    /// the first suspension, even when the new folder takes a while to open.
+    func restoreLocalDirectory(_ directory: String?) {
+        guard localSource != nil, !stopped else { return }
+        sourceRevision = UUID()
+        restoringDirectory = directory
+        path = nil
+        files = []
+        clearSelection()
+        problem = nil
+        let request = beginLoad()
+        guard directory != nil || isShown else {
+            isLoading = false
+            return
+        }
+        Task { await load(directory, request: request) }
+    }
+
+    private func navigate(to directory: String?) {
+        guard !stopped else { return }
+        let request = beginLoad()
+        Task { await load(directory, request: request) }
+    }
+
+    func refresh() { navigate(to: displayedPath) }
+    func goUp() { if let path { navigate(to: RemotePath.parent(of: path)) } }
+    func goHome() { navigate(to: nil) }
     func go(to path: String) {
         let trimmed = path.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
-        Task { await load(trimmed) }
+        navigate(to: trimmed)
     }
 
     func revealSearchResult(_ file: RemoteFile) async {
@@ -412,6 +454,8 @@ final class FileBrowser {
             let listing = try await client.list(directory)
             guard isCurrent(request) else { return }
             path = listing.path
+            restoringDirectory = nil
+            connection?.initialFileDirectory = nil
             files = listing.files
             problem = nil
             retryDelay = .seconds(1)
@@ -485,10 +529,13 @@ final class FileBrowser {
     func rename(_ file: RemoteFile, to name: String) {
         guard let client, let name = Self.validName(name), name != file.name else { return }
         let target = RemotePath.join(RemotePath.parent(of: file.path), name)
+        let listing = loadRequest
         Task {
             await perform("Rename to “\(name)”") { try await client.rename(file.path, to: target) }
-            await load(path)
-            selection = target
+            guard isCurrent(listing) else { return }
+            let refresh = beginLoad()
+            await load(path, request: refresh)
+            if isCurrent(refresh) { selection = target }
         }
     }
 
@@ -506,7 +553,9 @@ final class FileBrowser {
         let revision = sourceRevision
         Task {
             for file in files {
-                guard !stopped, revision == sourceRevision else { return }
+                // A workspace switch changes the Mac panel's listing, but an
+                // ongoing local move still has the same source and destination.
+                guard !stopped, localSource != nil || revision == sourceRevision else { return }
                 await perform("Move “\(file.name)”") {
                     try await client.rename(file.path, to: RemotePath.join(folder, file.name))
                 }
@@ -578,7 +627,7 @@ final class FileBrowser {
 
     func downloadDrag(_ reference: RemoteFileDragReference, into local: FileBrowser, directory: String) -> Bool {
         guard reference.connectionID == connection?.id, let remoteDrag, remoteDrag.token == reference.token,
-              !stopped, local.isLocal else { return false }
+              !stopped, local.downloadDestination != nil else { return false }
         self.remoteDrag = nil
         download(remoteDrag.files, into: local, directory: directory)
         return true
@@ -683,7 +732,7 @@ final class FileBrowser {
     }
 
     func download(_ files: [RemoteFile], into local: FileBrowser, directory: String? = nil) {
-        guard local.isLocal, let path = directory ?? local.path else { return }
+        guard local.acceptsDownloads, let path = directory ?? local.path else { return }
         transfers.download(files, to: URL(fileURLWithPath: path, isDirectory: true), refresh: local)
     }
 

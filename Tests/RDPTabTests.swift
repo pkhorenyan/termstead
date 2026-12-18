@@ -30,7 +30,8 @@ struct RDPTabTests {
         #expect(tab.kind == .rdp)
         #expect(desktop.phase == .showing)
         #expect(tab.state.isRunning)
-        #expect(connections.isLive("lab-rdp"))
+        let session = try #require(SessionStore.sample().session("lab-rdp"))
+        #expect(connections.liveTab(for: session) === tab)
         #expect((desktop.size?.width ?? 0) > 0)
         connections.closeAll()
     }

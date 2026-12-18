@@ -153,6 +153,7 @@ private struct ActiveServerLoadItem: View {
         if let load = tab.serverLoad {
             // Offered room before the address, which truncates.
             ServerLoadView(tab: tab, load: load, theme: theme)
+                .id(tab.id)
                 .layoutPriority(1)
         }
     }
@@ -195,13 +196,46 @@ struct VNCTransferStatusItem: View {
     }
 }
 
+/// A short grace period lets the pointer cross the gap to the popover.
+struct LoadPopoverState {
+    enum Metric { case system, disk, network }
+    var active: Metric?
+    var hovered: Metric?
+    var insideDetails = false
+    var openedByClick = false
+
+    mutating func click(_ metric: Metric) {
+        self = active == metric ? LoadPopoverState() : LoadPopoverState(active: metric, openedByClick: true)
+    }
+
+    mutating func hover(_ metric: Metric, entering: Bool) {
+        if entering {
+            hovered = metric
+        } else if hovered == metric {
+            hovered = nil
+        }
+    }
+
+    enum Pending: Equatable { case show(Metric), hide }
+    var pending: Pending? {
+        guard !openedByClick, !insideDetails, hovered != active else { return nil }
+        return hovered.map(Pending.show) ?? .hide
+    }
+
+    mutating func apply(_ action: Pending) {
+        guard pending == action else { return }
+        active = hovered
+    }
+}
+
 /// The server in front: CPU, memory, mounted file systems and traffic.
 private struct ServerLoadView: View {
     var tab: Connection
     var load: ServerLoad
     var theme: Theme
 
-    @State private var activeDetails: ServerLoadDetails.Section?
+    @Environment(ThemeStore.self) private var themeStore
+    @State private var details = LoadPopoverState()
 
     var body: some View {
         HStack(spacing: 0) {
@@ -211,17 +245,21 @@ private struct ServerLoadView: View {
                 diskButton
             }
             metricDivider
-            ViewThatFits(in: .horizontal) {
-                networkButton(showsRates: true).fixedSize()
-                networkButton(showsRates: false).fixedSize()
-            }
+            networkButton
         }
         .font(SBFont.ui(11.5).monospacedDigit())
         .accessibilityElement(children: .contain)
+        .onChange(of: themeStore.showLoadOnHover) { details = LoadPopoverState() }
+        .task(id: details.pending) {
+            guard let action = details.pending else { return }
+            try? await Task.sleep(for: .milliseconds(action == .hide ? 300 : 250))
+            guard !Task.isCancelled, NSApp.isActive else { return }
+            details.apply(action)
+        }
     }
 
     private var detailsButton: some View {
-        Button { toggleDetails(.system) } label: {
+        metricButton(.system, help: "Show server load history") {
             HStack(spacing: 0) {
                 figure("CPU", title: "CPU", icon: "cpu", value: load.cpu.map(ServerLoad.percent) ?? "–",
                        valueWidth: 32, warns: (load.cpu ?? 0) >= 0.9)
@@ -232,18 +270,18 @@ private struct ServerLoadView: View {
             }
             .fixedSize()
             .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Show server load history")
-        .accessibilityLabel("Server load details")
-        .popover(isPresented: presentation(for: .system), arrowEdge: .top) {
+        } details: {
             ServerLoadDetails(tab: tab, theme: theme, section: .system)
         }
+        .accessibilityLabel("Server load details")
     }
 
     private var diskButton: some View {
         let root = load.fileSystems.first { $0.path == "/" }
-        return DiskDetailsButton(mounts: load.fileSystems, theme: theme) {
+        let fullMounts = load.fileSystems.filter(\.isNearlyFull)
+        let help = fullMounts.isEmpty ? "Show disk details"
+            : "Disk space low on " + fullMounts.map(\.path).joined(separator: ", ")
+        return metricButton(.disk, help: help) {
             HStack(spacing: 3) {
                 metricIcon("internaldrive")
                     .accessibilityHidden(true)
@@ -251,42 +289,63 @@ private struct ServerLoadView: View {
                        valueWidth: 32, warns: load.fileSystems.contains(where: \.isNearlyFull))
             }
             .fixedSize()
+        } details: {
+            DiskDetails(mounts: load.fileSystems, theme: theme)
         }
+        .accessibilityLabel("Disk details")
+        .accessibilityValue(load.fileSystems.map { "\($0.path) \($0.percent)%" }.joined(separator: ", "))
     }
 
-    private func networkButton(showsRates: Bool) -> some View {
-        Button { toggleDetails(.network) } label: {
-            HStack(spacing: 0) {
-                if showsRates {
-                    figure("Network receive", icon: "arrow.down", value: ServerLoad.rate(load.receiveRate),
-                           valueWidth: 53)
-                    metricDivider
-                    figure("Network send", icon: "arrow.up", value: ServerLoad.rate(load.sendRate),
-                           valueWidth: 53)
-                } else {
-                    metricIcon("arrow.up.arrow.down")
-                        .frame(width: 20, height: 15)
-                }
+    private var networkButton: some View {
+        metricButton(.network, help: "Show network details") {
+            ViewThatFits(in: .horizontal) {
+                networkLabel(showsRates: true).fixedSize()
+                networkLabel(showsRates: false).fixedSize()
             }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Show network details")
-        .accessibilityLabel("Network details")
-        .popover(isPresented: presentation(for: .network), arrowEdge: .top) {
+        } details: {
             ServerLoadDetails(tab: tab, theme: theme, section: .network)
         }
+        .accessibilityLabel("Network details")
     }
 
-    private func toggleDetails(_ section: ServerLoadDetails.Section) {
-        activeDetails = activeDetails == section ? nil : section
+    private func networkLabel(showsRates: Bool) -> some View {
+        HStack(spacing: 0) {
+            if showsRates {
+                figure("Network receive", icon: "arrow.down", value: ServerLoad.rate(load.receiveRate),
+                       valueWidth: 53)
+                metricDivider
+                figure("Network send", icon: "arrow.up", value: ServerLoad.rate(load.sendRate),
+                       valueWidth: 53)
+            } else {
+                metricIcon("arrow.up.arrow.down")
+                    .frame(width: 20, height: 15)
+            }
+        }
+        .contentShape(Rectangle())
     }
 
-    private func presentation(for section: ServerLoadDetails.Section) -> Binding<Bool> {
-        Binding(get: { activeDetails == section }, set: { shown in
-            if shown { activeDetails = section }
-            else if activeDetails == section { activeDetails = nil }
+    private func metricButton<Label: View, Content: View>(
+        _ metric: LoadPopoverState.Metric, help: String,
+        @ViewBuilder label: () -> Label, @ViewBuilder details content: @escaping () -> Content
+    ) -> some View {
+        let presented = Binding(get: { details.active == metric }, set: { shown in
+            if !shown && details.active == metric { details = LoadPopoverState() }
         })
+        return Button { details.click(metric) } label: {
+            label().contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(themeStore.showLoadOnHover ? "" : help)
+        .onHover { entering in
+            if themeStore.showLoadOnHover { details.hover(metric, entering: entering) }
+        }
+        .popover(isPresented: presented, arrowEdge: .top) {
+            content()
+                .contentShape(Rectangle())
+                .onHover { inside in
+                    if details.active == metric { details.insideDetails = inside }
+                }
+        }
     }
 
     private var metricDivider: some View {
@@ -329,28 +388,11 @@ private struct ServerLoadView: View {
     }
 }
 
-private struct DiskDetailsButton<Label: View>: View {
+private struct DiskDetails: View {
     let mounts: [MountedFileSystem]
     let theme: Theme
-    @ViewBuilder var label: () -> Label
-    @State private var isOpen = false
 
     var body: some View {
-        let fullMounts = mounts.filter(\.isNearlyFull)
-        Button { isOpen.toggle() } label: {
-            label().contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(fullMounts.isEmpty ? "Show disk details"
-              : "Disk space low on " + fullMounts.map(\.path).joined(separator: ", "))
-        .accessibilityLabel("Disk details")
-        .accessibilityValue(mounts.map { "\($0.path) \($0.percent)%" }.joined(separator: ", "))
-        .popover(isPresented: $isOpen, arrowEdge: .top) {
-            mountTable
-        }
-    }
-
-    private var mountTable: some View {
         let rows = mounts.map { mount in
             (mount: mount, used: "\(ServerLoad.bytes(mount.used)) · \(mount.percent)%",
              available: ServerLoad.bytes(mount.available), freeInodes: mount.freeInodes?.formatted() ?? "–")

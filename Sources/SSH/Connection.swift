@@ -25,6 +25,12 @@ final class Connection: Identifiable {
     let id = UUID()
     /// The saved session this tab belongs to; `nil` for a quick connection.
     var sessionID: String?
+    /// Captured at creation so reusing a deleted session's name cannot retarget this tab.
+    let sessionIdentity: UUID?
+    func belongs(to session: Session) -> Bool {
+        if let sessionIdentity { return sessionIdentity == session.persistentID }
+        return sessionID == session.id
+    }
     var title: String
     /// `user@host:port`, as the status bar shows it.
     var address: String
@@ -133,7 +139,8 @@ final class Connection: Identifiable {
 
     init(sessionID: String?, title: String, address: String, keyDescription: String,
          keychain: KeychainStore = .shared, isTunnelOnly: Bool = false, kind: SessionKind = .ssh,
-         isLocalShell: Bool = false) {
+         isLocalShell: Bool = false, sessionIdentity: UUID? = nil) {
+        self.sessionIdentity = sessionIdentity
         self.keychain = keychain
         self.isTunnelOnly = isTunnelOnly
         self.isLocalShell = isLocalShell
@@ -419,6 +426,11 @@ final class Connection: Identifiable {
 
     /// The tab's file browser, made the first time the Files panel shows it.
     @ObservationIgnored private var browser: FileBrowser?
+    var preservesSidebarOnLogin = false
+    var hasFileConflict = false
+    var initialFileDirectory: String?
+    var rememberedFileDirectory: String? { browser?.path ?? initialFileDirectory }
+
     var fileBrowser: FileBrowser {
         if let browser { return browser }
         let made = FileBrowser(connection: self)

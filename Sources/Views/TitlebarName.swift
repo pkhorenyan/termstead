@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// A window's name, shown inside the real titlebar as a leading accessory view.
@@ -172,5 +173,158 @@ extension PaneLayout {
         case .stacked: "Two panes, one above the other (⇧⌘D)"
         case .grid: "Four panes"
         }
+    }
+}
+
+
+struct TitlebarWorkspaceAccessory: View {
+    var menu: TitlebarWorkspaceMenu
+    var verticalOffset: CGFloat = 0
+
+    private let leadingInset: CGFloat = 7
+    var width: CGFloat { menu.width + leadingInset }
+
+    var body: some View {
+        menu
+            .frame(width: menu.width, height: Metrics.toolbarHeight)
+            .overlay(alignment: .leading) {
+                HStack(spacing: 10) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundStyle(menu.conflicts.isEmpty ? menu.theme.textSecondary.color : menu.theme.ansiYellow.color)
+                    Text(menu.displayName)
+                        .font(.system(size: 13))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .medium))
+                }
+                .foregroundStyle(menu.theme.textSecondary.color)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .padding(.leading, leadingInset)
+            .offset(y: verticalOffset)
+    }
+}
+
+struct TitlebarWorkspaceMenu: NSViewRepresentable {
+    var theme: Theme
+    var workspaces: [ConnectionStore.Workspace]
+    var activeID: UUID?
+    struct FileConflict {
+        var id: UUID
+        var label: String
+    }
+    var conflicts: [FileConflict]
+    var showTransfer: (UUID) -> Void
+    var select: (UUID?) -> Void
+    var save: () -> Void
+    var update: () -> Void
+    var rename: (ConnectionStore.Workspace) -> Void
+    var delete: (ConnectionStore.Workspace) -> Void
+
+    private var activeName: String? { workspaces.first { $0.id == activeID }?.name }
+    private var font: NSFont { .systemFont(ofSize: 13) }
+    private let maximumNameWidth: CGFloat = 360
+
+    var displayName: String {
+        guard !workspaces.isEmpty else { return "" }
+        let name = activeName ?? "Default"
+        let attributes: [NSAttributedString.Key: Any] = [.font: font]
+        guard (name as NSString).size(withAttributes: attributes).width > maximumNameWidth else { return name }
+        var prefix = String(name.prefix(Int(maximumNameWidth)))
+        while ((prefix + "…") as NSString).size(withAttributes: attributes).width > maximumNameWidth && !prefix.isEmpty {
+            prefix.removeLast()
+        }
+        return prefix + "…"
+    }
+
+    var width: CGFloat {
+        let titleWidth = (displayName as NSString).size(withAttributes: [.font: font]).width
+        return ceil(titleWidth) + (workspaces.isEmpty ? 36 : 53)
+    }
+
+    func makeNSView(context: Context) -> WorkspaceButton {
+        let button = WorkspaceButton()
+        button.isBordered = false
+        button.title = ""
+        button.target = button
+        button.action = #selector(WorkspaceButton.openMenu)
+        return button
+    }
+
+    func updateNSView(_ button: WorkspaceButton, context: Context) {
+        button.toolTip = activeName ?? "Workspaces"
+        button.setAccessibilityLabel(activeName.map { "Workspaces, \($0)" } ?? "Workspaces")
+        button.workspaceMenu = makeMenu()
+    }
+
+    private func makeMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if !workspaces.isEmpty {
+            let item = actionItem("Default") { select(nil) }
+            item.state = activeID == nil ? .on : .off
+            menu.addItem(item)
+            for workspace in workspaces {
+                let item = actionItem("\(workspace.name) (\(workspace.memory.tabs.count))") {
+                    select(workspace.id)
+                }
+                item.state = workspace.id == activeID ? .on : .off
+                item.image = NSImage(systemSymbolName: (workspace.memory.layout ?? .single).symbol,
+                                     accessibilityDescription: nil)
+                menu.addItem(item)
+            }
+            menu.addItem(.separator())
+        }
+        menu.addItem(actionItem("Save Current Workspace…", action: save))
+        if activeID != nil { menu.addItem(actionItem("Update Workspace", action: update)) }
+        if !workspaces.isEmpty {
+            menu.addItem(.separator())
+            let manage = NSMenuItem(title: "Manage Workspaces", action: nil, keyEquivalent: "")
+            let submenu = NSMenu()
+            for workspace in workspaces {
+                let item = NSMenuItem(title: workspace.name, action: nil, keyEquivalent: "")
+                let actions = NSMenu()
+                actions.addItem(actionItem("Rename…") { rename(workspace) })
+                actions.addItem(actionItem("Delete…") { delete(workspace) })
+                item.submenu = actions
+                submenu.addItem(item)
+            }
+            manage.submenu = submenu
+            menu.addItem(manage)
+        }
+        if !conflicts.isEmpty {
+            menu.addItem(.separator())
+            for conflict in conflicts {
+                let item = actionItem("Resolve File Conflict: \(conflict.label)") { showTransfer(conflict.id) }
+                item.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
+                menu.addItem(item)
+            }
+        }
+        return menu
+    }
+
+    private func actionItem(_ title: String, action: @escaping () -> Void) -> NSMenuItem {
+        let item = WorkspaceMenuItem(title: title, action: #selector(WorkspaceMenuItem.performAction), keyEquivalent: "")
+        item.target = item
+        item.handler = action
+        return item
+    }
+
+    final class WorkspaceButton: NSButton {
+        var workspaceMenu: NSMenu?
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        @objc func openMenu() {
+            let below = isFlipped ? bounds.maxY + 3 : bounds.minY - 3
+            workspaceMenu?.popUp(positioning: nil, at: NSPoint(x: 0, y: below), in: self)
+        }
+    }
+
+    private final class WorkspaceMenuItem: NSMenuItem {
+        var handler: (() -> Void)?
+        @objc func performAction() { handler?() }
     }
 }

@@ -65,7 +65,9 @@ final class FileTransferQueue {
         }
     }
 
-    private(set) var conflict: Conflict?
+    private(set) var conflict: Conflict? {
+        didSet { browser?.fileConflictChanged(conflict != nil) }
+    }
     private(set) var finishing: UUID?
     private weak var browser: FileBrowser?
     @ObservationIgnored private var jobs: [UUID: Job] = [:]

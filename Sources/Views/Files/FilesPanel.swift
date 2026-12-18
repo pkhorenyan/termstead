@@ -279,7 +279,7 @@ struct FileBrowserView: View {
         .onAppear {
             browser.isShown = true
             browser.start()
-            pathText = browser.path ?? ""
+            pathText = browser.displayedPath ?? ""
         }
         .onDisappear {
             if appState.focusedFileBrowser === browser { appState.focusedFileBrowser = nil }
@@ -287,8 +287,8 @@ struct FileBrowserView: View {
             isRevealingSearchResult = false
             closeSearch()
         }
-        .onChange(of: browser.path) {
-            pathText = browser.path ?? ""
+        .onChange(of: browser.displayedPath) {
+            pathText = browser.displayedPath ?? ""
             closeSearch()
             applySearchFocusRequest()
         }

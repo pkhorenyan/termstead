@@ -4,6 +4,186 @@ import Testing
 
 @MainActor
 struct TabMemoryTests {
+    private let appearance = ConnectionStore.WorkspaceLayout(sidebarWidth: 300, sidebarHidden: false,
+        sidebarSide: "left", sidebarTab: "sessions", columns: 0.6, rows: 0.5)
+
+    @Test func switchingWorkspacesRetainsLiveTabsAndResetsBroadcast() {
+        let sessions = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
+        let tabs = store([("first", ""), ("second", "")])
+        defer { tabs.closeAll() }
+        tabs.setLayout(.sideBySide)
+        tabs.saveWorkspace(name: "Production", appearance: appearance)
+        let id = tabs.workspaceID
+        let first = tabs.connections.first
+        tabs.toggleBroadcast()
+        _ = tabs.switchWorkspace(nil, appearance: appearance, sessions: sessions)
+        #expect(tabs.connections.isEmpty)
+        #expect(!tabs.isBroadcasting)
+        #expect(tabs.allTabs.count == 2)
+        _ = tabs.switchWorkspace(id, appearance: appearance, sessions: sessions)
+        #expect(tabs.connections.first === first)
+        #expect(tabs.layout == .sideBySide)
+        #expect(!tabs.isBroadcasting)
+    }
+
+    @Test func emptyNamedWorkspaceRetainsIdentityAndCurrentAppearance() throws {
+        let suite = "workspace-restore-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tabs = ConnectionStore()
+        tabs.saveWorkspace(name: "Empty", appearance: appearance)
+        var changed = appearance
+        changed.localDirectory = "/tmp"
+        changed.sidebarHidden = true
+        changed.sidebarTab = "files"
+        changed.columns = 0.7
+        var memory = TabMemory(tabs)
+        memory.workspaceAppearance = changed
+        memory.save(to: defaults)
+        let saved = try #require(TabMemory.load(from: defaults))
+        #expect(saved.workspaceID == tabs.workspaceID)
+        #expect(saved.workspaceAppearance == changed)
+        #expect(saved.tabs.isEmpty)
+    }
+
+    @Test func findingBackgroundTransferReturnsToItsLiveWorkspace() throws {
+        let sessions = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
+        let tabs = store([("remote", "")])
+        defer { tabs.closeAll() }
+        let remote = try #require(tabs.active)
+        var original = appearance
+        original.localDirectory = "/tmp"
+        tabs.saveWorkspace(name: "Files", appearance: original)
+        let id = try #require(tabs.workspaceID)
+        _ = tabs.switchWorkspace(nil, appearance: original, sessions: sessions)
+        remote.hasFileConflict = true
+        #expect(tabs.fileConflictTabs.map(\.id) == [remote.id])
+        #expect(tabs.workspaceLabel(for: remote.id) == "Files")
+        #expect(tabs.switchToWorkspace(containing: remote.id, appearance: appearance, sessions: sessions) == original)
+        #expect(tabs.workspaceID == id)
+        #expect(tabs.active === remote)
+        remote.hasFileConflict = false
+        #expect(tabs.fileConflictTabs.isEmpty)
+    }
+
+    @Test func restoredTabsKeepWorkspaceSidebarOnLogin() async throws {
+        let sessions = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
+        let tabs = ConnectionStore()
+        defer { tabs.closeAll() }
+        let memory = TabMemory(tabs: [.init(local: true)], active: 0)
+        memory.reopen(in: tabs, sessions: sessions, preservesSidebar: true)
+        let tab = try #require(tabs.active)
+        #expect(tab.preservesSidebarOnLogin)
+        let suite = "sidebar-restore-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults)
+        state.isSidebarHidden = true
+        await state.showFiles(afterLoginOf: tab, in: tabs)
+        #expect(state.isSidebarHidden)
+        #expect(state.sidebarTab == .sessions)
+    }
+
+    @Test func deletingTheActiveWorkspaceNeverBroadcastsToDefault() throws {
+        let sessions = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
+        let tabs = store([("stage", "")])
+        defer { tabs.closeAll() }
+        tabs.setLayout(.grid)
+        let source = try #require(tabs.active(in: 0))
+        tabs.focus(pane: 1)
+        tabs.add(Connection(sessionID: "stage2", title: "stage2", address: "", keyDescription: ""))
+        tabs.focus(pane: 0)
+        tabs.saveWorkspace(name: "Staging", appearance: appearance)
+        let id = try #require(tabs.workspaceID)
+        _ = tabs.switchWorkspace(nil, appearance: appearance, sessions: sessions)
+        tabs.setLayout(.grid)
+        tabs.focus(pane: 2)
+        let prod = Connection(sessionID: "prod", title: "prod", address: "", keyDescription: "")
+        tabs.add(prod)
+        _ = tabs.switchWorkspace(id, appearance: appearance, sessions: sessions)
+        tabs.toggleBroadcast()
+        try #require(tabs.broadcastTargets(from: source).map(\.title) == ["stage2"])
+        tabs.deleteWorkspace(id)
+        #expect(tabs.active(in: 2) === prod)
+        #expect(!tabs.isBroadcasting)
+        #expect(tabs.broadcastTargets(from: source).isEmpty)
+    }
+
+    @Test func workspaceFollowsRenamesButNeverReusesADeletedSessionsName() throws {
+        let sessions = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
+        let web = Session(id: "web", user: "one", host: "127.0.0.1", port: 1, icon: .server)
+        sessions.createSession(web, parentID: nil)
+        let tabs = ConnectionStore()
+        defer { tabs.closeAll() }
+        tabs.connect(sessionID: "web", in: sessions)
+        tabs.saveWorkspace(name: "Staging", appearance: appearance)
+        let memory = try #require(tabs.workspaces.first?.memory)
+        let identity = try #require(memory.tabs.first?.sessionIdentity)
+        #expect(identity == sessions.session("web")?.persistentID)
+        try #require(sessions.renameSession("web", to: "api"))
+        #expect(memory.reopenable(in: sessions).tabs.first?.sessionID == "api")
+        _ = sessions.delete([.init(kind: .session, id: "api")])
+        sessions.createSession(web, parentID: nil)
+        let replacement = try #require(sessions.session("web"))
+        #expect(replacement.persistentID != identity)
+        #expect(memory.reopenable(in: sessions).tabs.isEmpty)
+        #expect(tabs.liveTab(for: replacement) == nil)
+        #expect(tabs.reconnectableTabs(for: replacement).isEmpty)
+    }
+
+    @Test func legacyWorkspaceIsBoundOnceAndSurvivesSampleRelaunch() throws {
+        let key = "workspace-test-\(UUID())"
+        let defaultsKey = key + ".workspaces"
+        defer { UserDefaults.standard.removeObject(forKey: defaultsKey) }
+        let legacy = ConnectionStore.Workspace(name: "Lab",
+            memory: TabMemory(tabs: [.init(sessionID: "lab-direct")], active: 0), appearance: appearance)
+        UserDefaults.standard.set(try JSONEncoder().encode([legacy]), forKey: defaultsKey)
+        let tabs = ConnectionStore()
+        tabs.loadWorkspaces(key: key, sessions: .sample())
+        let initial = try #require(tabs.workspaces.first?.memory.tabs.first?.sessionIdentity)
+        let next = SessionStore.sample()
+        #expect(next.session("lab-direct")?.persistentID == initial)
+        _ = next.delete([.init(kind: .session, id: "lab-direct")])
+        next.createSession(Session(id: "lab-direct", user: "new", host: "127.0.0.1", port: 1, icon: .server),
+                           parentID: nil)
+        let reopened = ConnectionStore()
+        reopened.loadWorkspaces(key: key, sessions: next)
+        let saved = try #require(reopened.workspaces.first?.memory)
+        #expect(saved.tabs.first?.sessionIdentity == initial)
+        #expect(saved.reopenable(in: next).tabs.isEmpty)
+    }
+
+    @Test func reconnectReplacesParkedTabsInPlaceWithoutStealingFocus() throws {
+        let sessions = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
+        sessions.createSession(Session(id: "db", user: "u", host: "127.0.0.1", port: 1, icon: .server),
+                               parentID: nil)
+        let db = try #require(sessions.session("db"))
+        let tabs = store([("other", "")])
+        defer { tabs.closeAll() }
+        tabs.setLayout(.sideBySide)
+        tabs.focus(pane: 0)
+        tabs.connect(sessionID: db.id, in: sessions)
+        tabs.focus(pane: 1)
+        tabs.connect(sessionID: db.id, in: sessions, newTab: true)
+        let originals = Set(tabs.reconnectableTabs(for: db).map(\.id))
+        tabs.saveWorkspace(name: "Database", appearance: appearance)
+        let id = try #require(tabs.workspaceID)
+        _ = tabs.switchWorkspace(nil, appearance: appearance, sessions: sessions)
+        let current = Connection(sessionID: nil, title: "current", address: "", keyDescription: "")
+        tabs.add(current)
+        #expect(tabs.reconnectableTabs(for: db).count == 2)
+        tabs.reconnect(sessionID: db.id, in: sessions)
+        #expect(tabs.active === current)
+        #expect(tabs.connections.count == 1)
+        #expect(tabs.allTabs.count == 4)
+        #expect(originals.isDisjoint(with: tabs.allTabs.map(\.id)))
+        _ = tabs.switchWorkspace(id, appearance: appearance, sessions: sessions)
+        #expect(tabs.focusedPane == 1)
+        #expect(tabs.active(in: 0)?.sessionID == "db")
+        #expect(tabs.active(in: 1)?.sessionID == "db")
+        #expect(tabs.activeID == tabs.active?.id)
+    }
+
     @Test func sampleTabsUseTheirOwnSnapshotAndRestoreFocusInAnEmptyPane() throws {
         let suite = "termstead-tab-memory-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -87,7 +267,7 @@ struct TabMemoryTests {
         #expect(tabs.connections.filter { !$0.isTunnelOnly }.count == 1)
     }
 
-    @Test func reconnectPreservesDuplicateTabsAndPaneFocus() {
+    @Test func reconnectPreservesDuplicateTabsAndPaneFocus() throws {
         let sessions = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
         sessions.createSession(Session(id: "local", user: "u", host: "127.0.0.1", port: 1, icon: .server), parentID: nil)
         let tabs = ConnectionStore()
@@ -106,7 +286,8 @@ struct TabMemoryTests {
         #expect(tabs.tabs(in: 0).first?.sessionID == "local")
         #expect(tabs.tabs(in: 0).last === other)
         #expect(tabs.tabs(in: 1).first?.sessionID == "local")
-        #expect(tabs.reconnectableTabs(for: "local").count == 2)
+        let session = try #require(sessions.session("local"))
+        #expect(tabs.reconnectableTabs(for: session).count == 2)
         #expect(tabs.active === other)
         #expect(tabs.focusedPane == 0)
         #expect(!tabs.connections.contains { $0 === first || $0 === second })
@@ -148,9 +329,12 @@ struct TabMemoryTests {
     }
 
     /// A remote desktop's tab comes back as one, and starts connecting.
-    @Test func aRemoteDesktopTabIsReopened() {
+    @Test func aRemoteDesktopTabIsReopened() throws {
         let sessions = SessionStore.sample()
-        let memory = TabMemory(tabs: [.init(sessionID: "nas"), .init(sessionID: "lab-rdp")], active: 1)
+        // Avoid asking Keychain for the user's saved lab password in the test host.
+        let name = "rdp-test-\(UUID())"
+        try #require(sessions.renameSession("lab-rdp", to: name))
+        let memory = TabMemory(tabs: [.init(sessionID: "nas"), .init(sessionID: name)], active: 1)
         let tabs = ConnectionStore()
         defer { tabs.closeAll() }
         memory.reopen(in: tabs, sessions: sessions)

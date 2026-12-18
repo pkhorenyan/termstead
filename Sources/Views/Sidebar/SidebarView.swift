@@ -274,7 +274,7 @@ struct SidebarView: View {
                             PinnedRowView(
                                 row: row,
                                 isSelected: sessionStore.selection == .session(row.id, inPinned: true),
-                                isLive: connectionStore.isLive(row.id),
+                                isLive: connectionStore.liveTab(for: row.session) != nil,
                                 onSelect: { sessionStore.select(session: row.id, inPinned: true) },
                                 onConnect: { connect(row.id, newTab: false, inPinned: true) },
                                 onConnectInNewTab: { connect(row.id, newTab: true, inPinned: true) },
@@ -370,9 +370,8 @@ struct SidebarView: View {
         for id in ids { connectionStore.connect(sessionID: id, in: sessionStore) }
         // The same tab `connect` brings forward for a session already open.
         if case .session(let anchor, _)? = sessionStore.selection,
-           let tab = connectionStore.connections.first(where: {
-               $0.sessionID == anchor && $0.state.isRunning && !$0.isTunnelOnly
-           }) {
+           let session = sessionStore.session(anchor),
+           let tab = connectionStore.liveTab(for: session) {
             connectionStore.activeID = tab.id
         }
     }
@@ -424,7 +423,7 @@ struct SidebarView: View {
             SessionRowView(
                 row: data,
                 isPinned: sessionStore.isPinned(data.id),
-                isLive: connectionStore.isLive(data.id),
+                isLive: connectionStore.liveTab(for: data.session) != nil,
                 onConnect: { connect(data.id, newTab: false) },
                 onConnectInNewTab: { connect(data.id, newTab: true) },
                 onTogglePin: { sessionStore.togglePin(data.id) },

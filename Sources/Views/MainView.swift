@@ -13,6 +13,90 @@ struct MainView: View {
     /// All tabs share the same preferred width, remembered between launches.
     @AppStorage("sidebar.width") private var sidebarWidth: Double = Double(Metrics.sidebarWidth)
 
+    @AppStorage("panes.columns") private var workspaceColumns = 0.5
+    @AppStorage("panes.rows") private var workspaceRows = 0.5
+
+    private var workspaceAppearance: ConnectionStore.WorkspaceLayout {
+        .init(sidebarWidth: sidebarWidth, sidebarHidden: appState.isSidebarHidden,
+              sidebarSide: sidebarSide.rawValue, sidebarTab: appState.sidebarTab.rawValue,
+              columns: workspaceColumns, rows: workspaceRows, localDirectory: appState.localFiles.displayedPath)
+    }
+
+    private func selectWorkspace(_ id: UUID?) {
+        guard let appearance = connectionStore.switchWorkspace(id, appearance: workspaceAppearance,
+                                                               sessions: sessionStore) else { return }
+        applyWorkspaceAppearance(appearance)
+    }
+
+    private func applyWorkspaceAppearance(_ appearance: ConnectionStore.WorkspaceLayout) {
+        for connection in connectionStore.connections {
+            connection.preservesSidebarOnLogin = true
+        }
+        sidebarWidth = appearance.sidebarWidth
+        appState.isSidebarHidden = appearance.sidebarHidden
+        themeStore.sidebarSide = ThemeStore.SidebarSide(rawValue: appearance.sidebarSide) ?? .left
+        appState.sidebarTab = AppState.SidebarTab(rawValue: appearance.sidebarTab) ?? .sessions
+        workspaceColumns = appearance.columns
+        workspaceRows = appearance.rows
+        appState.localFiles.restoreLocalDirectory(appearance.localDirectory)
+    }
+
+    private func showTransfer(_ id: UUID) {
+        guard connectionStore.allTabs.contains(where: { $0.id == id }) else { return }
+        if let appearance = connectionStore.switchToWorkspace(containing: id, appearance: workspaceAppearance,
+                                                               sessions: sessionStore) {
+            applyWorkspaceAppearance(appearance)
+        }
+        connectionStore.presentsDesktop = false
+        connectionStore.activeID = id
+        appState.showLocalFiles()
+    }
+
+    private func promptWorkspace(existing: ConnectionStore.Workspace? = nil) {
+        let alert = NSAlert()
+        alert.messageText = existing == nil ? "Save Current Workspace" : "Rename Workspace"
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(string: existing?.name ?? "")
+        field.placeholderString = "Workspace name"
+        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        guard let window = NSApp.keyWindow, window.attachedSheet == nil else { return }
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return }
+            if let existing { connectionStore.renameWorkspace(existing.id, name: name) }
+            else { connectionStore.saveWorkspace(name: name, appearance: workspaceAppearance) }
+        }
+    }
+
+    private func deleteWorkspace(_ workspace: ConnectionStore.Workspace) {
+        let alert = NSAlert()
+        alert.messageText = "Delete “\(workspace.name)”?"
+        alert.informativeText = "Any connections kept in the background for this workspace will close."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Delete")
+        guard let window = NSApp.keyWindow else { return }
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertSecondButtonReturn { connectionStore.deleteWorkspace(workspace.id) }
+        }
+    }
+
+    private var workspaceMenu: TitlebarWorkspaceMenu? {
+        guard !connectionStore.workspaces.isEmpty else { return nil }
+        return TitlebarWorkspaceMenu(theme: theme, workspaces: connectionStore.workspaces,
+                              activeID: connectionStore.workspaceID,
+                              conflicts: connectionStore.fileConflictTabs.map {
+                                  .init(id: $0.id, label: "\(connectionStore.workspaceLabel(for: $0.id)) / \($0.title)")
+                              },
+                              showTransfer: showTransfer, select: selectWorkspace,
+                              save: { promptWorkspace() },
+                              update: { connectionStore.updateWorkspace(appearance: workspaceAppearance) },
+                              rename: { promptWorkspace(existing: $0) }, delete: deleteWorkspace)
+    }
+
     private var showsWelcome: Bool { connectionStore.connections.isEmpty && connectionStore.layout == .single }
 
     private var sidebarSide: ThemeStore.SidebarSide {
@@ -104,6 +188,28 @@ struct MainView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
             connectionStore.presentsDesktop = false
         }
+        .onChange(of: appState.workspaceAction) { _, request in
+            guard let request else { return }
+            appState.workspaceAction = nil
+            switch request {
+            case .save:
+                promptWorkspace()
+            case .update:
+                connectionStore.updateWorkspace(appearance: workspaceAppearance)
+            case .select(let id):
+                selectWorkspace(id)
+            case .rename(let id):
+                if let workspace = connectionStore.workspaces.first(where: { $0.id == id }) {
+                    promptWorkspace(existing: workspace)
+                }
+            case .delete(let id):
+                if let workspace = connectionStore.workspaces.first(where: { $0.id == id }) {
+                    deleteWorkspace(workspace)
+                }
+            case .showTransfer(let id):
+                showTransfer(id)
+            }
+        }
         .onChange(of: connectionStore.activeID) { _, _ in
             if connectionStore.presentsDesktop, connectionStore.active?.vnc == nil {
                 connectionStore.presentsDesktop = false
@@ -111,7 +217,8 @@ struct MainView: View {
                     window.toggleFullScreen(nil)
                 }
             }
-            if let connection = connectionStore.active, connection.kind == .sftp, connection.isLoggedIn {
+            if let connection = connectionStore.active, !connection.preservesSidebarOnLogin,
+               connection.kind == .sftp, connection.isLoggedIn {
                 appState.showLocalFiles()
             }
         }
@@ -123,6 +230,7 @@ struct MainView: View {
                                sidebarToggle: .init(isHidden: appState.isSidebarHidden,
                                                     side: sidebarSide,
                                                     toggle: { appState.isSidebarHidden.toggle() }),
+                               workspaceMenu: workspaceMenu,
                                frameAutosaveName: "MainWindow",
                                onOpenAppearance: {
                                    openWindow(id: TermsteadApp.appearanceWindowID)
@@ -216,6 +324,9 @@ struct MainView: View {
             if appState.applyLaunchRoute() == "appearance" {
                 openWindow(id: TermsteadApp.appearanceWindowID)
             }
+            if !appState.didReopenTabs {
+                connectionStore.loadWorkspaces(key: storage.tabMemoryKey, sessions: sessionStore)
+            }
             // Development hooks, like `-sb-route`: `-sb-connect a,b,c` opens
             // those sessions' tabs in order, the first one in front, and
             // `-sb-sidebar files` shows the Files tab, so both can be looked
@@ -255,7 +366,13 @@ struct MainView: View {
             // empty strip — the window can appear again later in the run.
             if let key = storage.tabMemoryKey, themeStore.reopenTabsAtLaunch, !appState.didReopenTabs,
                connectionStore.connections.isEmpty, let memory = TabMemory.load(from: defaults, key: key) {
-                memory.reopen(in: connectionStore, sessions: sessionStore)
+                connectionStore.restoreWorkspaceIdentity(memory.workspaceID)
+                let appearance = memory.workspaceAppearance
+                    ?? connectionStore.workspaces.first(where: { $0.id == memory.workspaceID })?.appearance
+                memory.reopen(in: connectionStore, sessions: sessionStore, preservesSidebar: appearance != nil)
+                if let appearance {
+                    applyWorkspaceAppearance(appearance)
+                }
             }
             appState.didReopenTabs = true
             // `-sb-color-picker YES` opens the custom color dialog over the window.

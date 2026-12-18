@@ -26,6 +26,7 @@ final class ThemeStore {
         static let sidebarSide = "window.sidebarSide"
         static let showFilesAfterLogin = "files.showAfterLogin"
         static let reopenTabs = "window.reopenTabs"
+        static let showLoadOnHover = "window.showLoadOnHover"
         static let showServerLoad = "window.showServerLoad"
         static let reconnect = "terminal.reconnect"
         static let logFolder = "terminal.logFolder"
@@ -181,6 +182,10 @@ final class ThemeStore {
         didSet { UserDefaults.standard.set(reopenTabsAtLaunch, forKey: Key.reopenTabs) }
     }
 
+    var showLoadOnHover: Bool {
+        didSet { UserDefaults.standard.set(showLoadOnHover, forKey: Key.showLoadOnHover) }
+    }
+
     /// The status bar shows the CPU, memory, disk and network of the server
     /// in front (`ServerLoadWatch`). On unless turned off.
     var showServerLoad: Bool {
@@ -230,6 +235,7 @@ final class ThemeStore {
         sidebarSide = defaults.string(forKey: Key.sidebarSide).flatMap(SidebarSide.init) ?? .left
         showFilesAfterLogin = Self.bool(defaults, Key.showFilesAfterLogin, default: true)
         reopenTabsAtLaunch = Self.bool(defaults, Key.reopenTabs, default: false)
+        showLoadOnHover = Self.bool(defaults, Key.showLoadOnHover, default: false)
         showServerLoad = Self.bool(defaults, Key.showServerLoad, default: true)
         reconnectAutomatically = Self.bool(defaults, Key.reconnect, default: true)
         logFolderPath = defaults.string(forKey: Key.logFolder) ?? Self.defaultLogFolderPath
@@ -448,6 +454,7 @@ extension ThemeStore {
         var showFilesAfterLogin: Bool
         var reopenTabsAtLaunch: Bool
         var showServerLoad: Bool
+        var showLoadOnHover: Bool
         var fontLigatures: Bool
         var reconnectAutomatically: Bool
         var logFolderPath: String
@@ -464,7 +471,8 @@ extension ThemeStore {
                  confirmClosingConnection: confirmClosingConnection, highlighting: highlighting,
                  scrollbackLines: scrollbackLines, sidebarSide: sidebarSide,
                  showFilesAfterLogin: showFilesAfterLogin, reopenTabsAtLaunch: reopenTabsAtLaunch,
-                 showServerLoad: showServerLoad, fontLigatures: fontLigatures,
+                 showServerLoad: showServerLoad, showLoadOnHover: showLoadOnHover,
+                 fontLigatures: fontLigatures,
                  reconnectAutomatically: reconnectAutomatically, logFolderPath: logFolderPath,
                  transferNotifications: transferNotifications)
     }
@@ -489,6 +497,7 @@ extension ThemeStore {
         showFilesAfterLogin = snapshot.showFilesAfterLogin
         reopenTabsAtLaunch = snapshot.reopenTabsAtLaunch
         showServerLoad = snapshot.showServerLoad
+        showLoadOnHover = snapshot.showLoadOnHover
         fontLigatures = snapshot.fontLigatures
         reconnectAutomatically = snapshot.reconnectAutomatically
         logFolderPath = snapshot.logFolderPath

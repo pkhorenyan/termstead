@@ -4,6 +4,38 @@ import Testing
 
 @MainActor
 struct ServerLoadTests {
+    @Test func hoverFollowsThePointerAndAllowsEnteringThePopover() {
+        var state = LoadPopoverState()
+        state.hover(.system, entering: true)
+        #expect(state.pending == .show(.system))
+        state.hover(.disk, entering: true)
+        state.hover(.system, entering: false)
+        state.apply(.show(.system))
+        #expect(state.active == nil)
+        state.apply(.show(.disk))
+        #expect(state.active == .disk)
+        state.hover(.disk, entering: false)
+        #expect(state.pending == .hide)
+        state.insideDetails = true
+        state.apply(.hide)
+        #expect(state.active == .disk)
+        state.insideDetails = false
+        state.apply(.hide)
+        #expect(state.active == nil)
+    }
+
+    @Test func clicksStillWorkAndCancelPendingHover() {
+        var state = LoadPopoverState()
+        state.hover(.disk, entering: true)
+        state.click(.network)
+        state.apply(.show(.disk))
+        state.hover(.system, entering: true)
+        #expect(state.pending == nil)
+        #expect(state.active == .network)
+        state.click(.network)
+        #expect(state.active == nil)
+    }
+
     @Test func aFullMinuteStartsAtTheChartEdge() {
         let end = Date(timeIntervalSinceReferenceDate: 100)
         let start = end.addingTimeInterval(-ServerLoad.historyDuration)

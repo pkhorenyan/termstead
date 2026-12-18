@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 extension SessionStore {
@@ -49,9 +50,16 @@ extension SessionStore {
         ]
 
         let lab = testLab()
+        // The sample tree is rebuilt at launch, but its saved workspaces persist.
+        let samples = sessions.merging(lab.sessions.map { ($0.id, $0) }) { first, _ in first }
         let store = SessionStore(
             tree: tree + [lab.group],
-            sessions: sessions.merging(lab.sessions.map { ($0.id, $0) }) { first, _ in first },
+            sessions: samples.mapValues { session in
+                var sample = session
+                let digest = SHA256.hash(data: Data("termstead.sample.\(session.id)".utf8))
+                sample.persistentID = digest.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+                return sample
+            },
             selectedID: "prod-web-01",
             pinnedIDs: ["prod-web-01", "db-primary"]
         )

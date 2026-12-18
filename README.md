@@ -5,7 +5,7 @@
 <h1 align="center">Termstead</h1>
 
 <p align="center">
-  <a href="https://github.com/pkhorenyan/termstead/releases/latest"><img src="https://img.shields.io/badge/version-0.16.0-2F6FB5" alt="Version 0.16.0"></a>
+  <a href="https://github.com/pkhorenyan/termstead/releases/latest"><img src="https://img.shields.io/badge/version-0.17.0-2F6FB5" alt="Version 0.17.0"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-2F6FB5?logo=apple&logoColor=white" alt="macOS 14 or later">
   <a href="https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution"><img src="https://img.shields.io/badge/Apple-Notarized-3DA639?logo=apple&logoColor=white" alt="Notarized by Apple"></a>
   <img src="https://img.shields.io/badge/universal-Apple%20Silicon%20%2B%20Intel-2F6FB5" alt="Universal: Apple Silicon and Intel">
@@ -40,6 +40,11 @@
   another pane's strip to move it there. Broadcast input types into every
   visible pane at once — a yellow line marks each pane that takes it, and
   any pane can be left out.
+- **Workspaces.** Save the current tabs, pane layout, sidebar and file folders
+  from File → Workspaces. Switch between named workspaces using the title bar
+  while established connections stay live in the background. Update a saved
+  workspace when its layout changes. With tab reopening enabled, the last
+  active workspace returns at launch.
 - **Your Mac's own terminal, in a tab** (⌥⌘T, or the terminal button beside
   the tab strip's +): your shell, at home, beside the servers — in any pane,
   part of broadcast input like the rest, with this Mac's files in the SFTP
@@ -103,6 +108,7 @@
   their own, with no terminal. Stop or start each one from the status bar.
 - **Server load at a glance.** The status bar shows the CPU, memory, disk and
   network of the Linux server in front, read over the connection already open.
+  Click the metrics for details, or enable hover previews in Settings → General.
 - **Passwords and key passphrases in the Keychain**, entered for you when ssh
   asks — and only for the host they were saved for.
 - **Standalone SFTP sessions.** Choose SFTP when setting up a session. Your

@@ -7,9 +7,23 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-18
+
 ### Added
 
 - Hold Shift and drag to select and copy text in terminal apps that capture the mouse, including Codex CLI, Vim and tmux.
+- Save named workspaces with their tabs, pane layouts, sidebar settings and SFTP directories. Switch between them from the title bar or File → Workspaces while keeping established connections alive in the background.
+- Restore the last active workspace and its current layout when reopening tabs at launch.
+- Open the corresponding workspace and tab from an SFTP transfer notification. Highlight unresolved file conflicts in the workspace menu.
+- Enable optional hover previews for CPU, RAM, disk and network details in Settings → General → Monitoring.
+
+### Fixed
+
+- Keep each SSH tab's browsed SFTP directory when switching tabs, including with Follow Terminal enabled.
+- Restore workspace folders safely and block downloads while the local destination is unavailable.
+- Preserve saved workspace sidebar visibility and avoid carrying broadcast input across workspace changes.
+- Keep saved workspace sessions linked by their permanent identities when sessions are renamed or deleted.
+- Apply Save & Reconnect to matching tabs in background workspaces while preserving their pane positions and focus.
 
 ## [0.16.0] - 2026-12-14
 
