@@ -335,7 +335,9 @@ struct FileBrowserView: View {
             transferConflict = browser.transfers.conflict
         }
         .sheet(item: $properties) { file in
-            FilePropertiesSheet(file: file, canEdit: browser.transferClient != nil, theme: theme) { mode in
+            FilePropertiesSheet(file: file, location: browser.s3URI(file) ?? file.path,
+                                isBucket: browser.atBucketList, canEdit: browser.transferClient != nil,
+                                theme: theme) { mode in
                 browser.changePermissions(of: file, to: mode)
             }
         }
@@ -1304,8 +1306,10 @@ private struct ActivityRow: View {
     }
 }
 
-private struct FilePropertiesSheet: View {
+struct FilePropertiesSheet: View {
     var file: RemoteFile
+    var location: String
+    var isBucket: Bool
     var canEdit: Bool
     var theme: Theme
     var apply: (UInt16) -> Void
@@ -1321,36 +1325,144 @@ private struct FilePropertiesSheet: View {
 
     private var editable: Bool { canEdit && file.kind != .symlink && file.path != "/" && originalMode != nil }
 
+    private var kind: (name: String, icon: String) {
+        if isBucket { return ("Bucket", "externaldrive") }
+        switch file.kind {
+        case .file: return ("File", "doc.text")
+        case .directory: return ("Folder", "folder.fill")
+        case .symlink: return ("Symbolic link", "arrow.up.right.square")
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Properties").font(SBFont.ui(17, .semibold))
-            Text(file.path).font(SBFont.mono(12)).textSelection(.enabled)
-            LabeledContent("Kind", value: file.kind == .directory ? "Folder" : file.kind == .symlink ? "Symbolic link" : "File")
-            if file.kind == .file { LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file)) }
-            if let date = file.modified { LabeledContent("Modified", value: date.formatted(date: .abbreviated, time: .shortened)) }
-            if !file.permissions.isEmpty {
-                LabeledContent("Owner", value: file.owner)
-                LabeledContent("Group", value: file.group)
-                LabeledContent("Permissions", value: file.permissions)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: kind.icon)
+                    .font(.system(size: 23, weight: .medium))
+                    .foregroundStyle(theme.accent.color)
+                    .frame(width: 44, height: 44)
+                    .background(theme.accent.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(file.name)
+                        .font(SBFont.ui(17, .semibold))
+                        .help(file.name)
+                    Text(location)
+                        .font(SBFont.mono(11.5))
+                        .foregroundStyle(theme.textSecondary.color)
+                        .help(location)
+                }
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                PropertyCopyButton(value: location, label: location.hasPrefix("s3://") ? "Copy S3 URI" : "Copy Path", theme: theme)
             }
-            if let tag = file.eTag { LabeledContent("ETag", value: tag).textSelection(.enabled) }
-            if editable { TextField("Octal permissions, e.g. 644", text: $mode).font(SBFont.mono(13)) }
-            HStack {
+            .padding(.vertical, 18)
+            Divider1(theme.border)
+            VStack(alignment: .leading, spacing: 10) {
+                row("Kind") { Text(kind.name) }
+                if file.kind == .file {
+                    row("Size") {
+                        Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
+                            .help("\(file.size) bytes")
+                    }
+                }
+                if let date = file.modified {
+                    row("Modified") { Text(date.formatted(date: .abbreviated, time: .shortened)) }
+                }
+                if let tag = file.eTag {
+                    Divider1(theme.border).padding(.vertical, 2)
+                    row("ETag") {
+                        HStack(spacing: 6) {
+                            Text(tag)
+                                .font(SBFont.mono(11.5))
+                                .lineLimit(3)
+                                .truncationMode(.middle)
+                                .help(tag)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            PropertyCopyButton(value: tag, label: "Copy ETag", theme: theme)
+                        }
+                    }
+                }
+                if !file.permissions.isEmpty {
+                    Divider1(theme.border).padding(.vertical, 2)
+                    row("Owner") { Text(file.owner.isEmpty ? "—" : file.owner) }
+                    row("Group") { Text(file.group.isEmpty ? "—" : file.group) }
+                    row("Permissions") { Text(file.permissions).font(SBFont.mono(12)) }
+                    if editable {
+                        row("Octal") {
+                            TextField("644", text: $mode)
+                                .textFieldStyle(.roundedBorder)
+                                .font(SBFont.mono(12))
+                                .frame(width: 74)
+                                .accessibilityLabel("Octal permissions")
+                        }
+                    }
+                }
+            }
+            .font(SBFont.ui(13, .medium))
+            .padding(.vertical, 16)
+            Divider1(theme.border)
+            HStack(spacing: 8) {
                 Spacer()
-                Button(editable ? "Cancel" : "Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(editable ? "Cancel" : "Done") { dismiss() }
+                    .buttonStyle(SecondaryButtonStyle(theme: theme, height: 30, horizontalPadding: 16, filled: true))
+                    .keyboardShortcut(.cancelAction)
                 if editable {
                     Button("Apply") {
                         if let editedMode { apply(editedMode); dismiss() }
                     }
+                    .buttonStyle(PrimaryButtonStyle(theme: theme, height: 30))
                     .keyboardShortcut(.defaultAction)
                     .disabled(editedMode == nil || editedMode == originalMode)
+                    .opacity(editedMode == nil || editedMode == originalMode ? 0.45 : 1)
                 }
             }
+            .padding(.vertical, 14)
         }
-        .padding(22)
-        .frame(width: 415)
+        .padding(.horizontal, 20)
+        .frame(width: 420)
         .foregroundStyle(theme.text.color)
         .background(theme.chrome.color)
         .onAppear { if let originalMode { mode = String(format: "%03o", originalMode) } }
+    }
+
+    private func row<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 12) {
+            Text(label)
+                .font(SBFont.ui(12.5))
+                .foregroundStyle(theme.textSecondary.color)
+                .frame(width: 80, alignment: .leading)
+            content()
+                .textSelection(.enabled)
+                .lineLimit(2)
+        }
+    }
+}
+
+private struct PropertyCopyButton: View {
+    let value: String
+    let label: String
+    let theme: Theme
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            copied = NSPasteboard.general.setString(value, forType: .string)
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle((copied ? theme.accent : theme.textSecondary).color)
+        }
+        .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 24, height: 24)))
+        .help(copied ? "Copied" : label)
+        .accessibilityLabel(label)
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(1.2))
+            if !Task.isCancelled { copied = false }
+        }
     }
 }

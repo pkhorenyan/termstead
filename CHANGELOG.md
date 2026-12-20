@@ -16,6 +16,11 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   edit a working copy in a Mac app. Termstead asks before replacing the
   object and checks whether it has changed since you opened it.
 
+### Changed
+
+- File properties now group details under the file name and path. Copy the
+  full path, S3 URI or ETag directly from the properties window.
+
 ## [0.17.0] - 2026-12-18
 
 ### Added
