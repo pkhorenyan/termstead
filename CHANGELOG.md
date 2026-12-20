@@ -13,7 +13,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   specific bucket or list buckets, search folders, copy S3 URIs and transfer
   files and folders with the existing queue. Supports custom endpoints,
   temporary credentials and multipart uploads. Double-click an object to
-  download it to the folder open in the Local panel.
+  edit a working copy in a Mac app. Termstead asks before replacing the
+  object and checks whether it has changed since you opened it.
 
 ## [0.17.0] - 2026-12-18
 

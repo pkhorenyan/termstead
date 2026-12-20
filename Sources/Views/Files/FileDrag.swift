@@ -6,7 +6,6 @@ struct FileDrag: NSViewRepresentable {
     var file: RemoteFile
     var browser: FileBrowser
     var onFocus: () -> Void
-    var downloadToLocal: (([RemoteFile]) -> Void)?
 
     func makeNSView(context: Context) -> FileDragView { FileDragView() }
 
@@ -14,7 +13,6 @@ struct FileDrag: NSViewRepresentable {
         view.file = file
         view.browser = browser
         view.onFocus = onFocus
-        view.downloadToLocal = downloadToLocal
     }
 }
 
@@ -22,7 +20,6 @@ final class FileDragView: NSView, NSDraggingSource {
     var file: RemoteFile?
     weak var browser: FileBrowser?
     var onFocus: () -> Void = {}
-    var downloadToLocal: (([RemoteFile]) -> Void)?
     private var pressLocation: NSPoint?
     private var collapsesOnMouseUp = false
     private(set) var pressedFiles: [RemoteFile] = []
@@ -44,7 +41,7 @@ final class FileDragView: NSView, NSDraggingSource {
         onFocus()
         let modifiers = event.modifierFlags.intersection([.command, .shift])
         if modifiers.isEmpty, event.clickCount >= 2 {
-            if event.clickCount == 2 { browser.open(file, downloadToLocal: downloadToLocal) }
+            if event.clickCount == 2 { browser.open(file) }
             return
         }
         // A plain press on a selected row may start a drag of the whole group.

@@ -258,6 +258,27 @@ struct FileBrowserView: View {
                         if isRevealingSearchResult { ProgressView().controlSize(.small) }
                     }
             }
+            if let save = browser.pendingS3Save {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Replace the S3 object with your saved changes?")
+                        .font(SBFont.ui(12, .semibold))
+                    Text(save.uri)
+                        .font(SBFont.mono(11))
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(save.uri)
+                    HStack {
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([save.local]) }
+                        Spacer(minLength: 0)
+                        Button("Keep Local") { browser.resolveS3Save(save, replace: false) }
+                        Button("Replace", role: .destructive) { browser.resolveS3Save(save, replace: true) }
+                    }
+                    .controlSize(.small)
+                }
+                .padding(10)
+                .background(theme.chrome.color, in: RoundedRectangle(cornerRadius: 8))
+            }
             // Its own view, so a progress tick re-renders the strip and not
             // the file list above it.
             FileActivityStrip(browser: browser, theme: theme) { transferConflict = browser.transfers.conflict }
@@ -790,16 +811,13 @@ struct FileBrowserView: View {
                         .allowsHitTesting(false)
                 }
             }
-            .overlay(FileDrag(file: file, browser: browser, onFocus: focusList,
-                              downloadToLocal: transfer?.run))
+            .overlay(FileDrag(file: file, browser: browser, onFocus: focusList))
             .overlay(ContextClickDetector { browser.selectForContextMenu(file); focusList() })
             .overlay {
                 if file.kind == .directory { dropTarget(into: file.path) }
             }
             .contextMenu {
-                if file.kind == .directory || !browser.isS3 {
-                    Button(file.kind == .directory ? "Open" : "Open in Mac App") { browser.open(file) }
-                }
+                Button(file.kind == .directory ? "Open" : "Open in Mac App") { browser.open(file) }
                 if let transfer {
                     Button(transfer.title) { transfer.run(browser.selectedFiles) }
                         .disabled(!transfer.available || browser.atBucketList)

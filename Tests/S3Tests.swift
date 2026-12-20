@@ -167,51 +167,85 @@ struct S3Tests {
 
     @MainActor
     @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_LAB"] == "1"))
-    func doubleClickDownloadsToTheLocalPanelEvenWhenDownloadsHasACopy() async throws {
-        let remote = FileBrowser(connection: nil)
-        remote.clientOverride = try client(bucket: "termstead-lab")
-        let local = FileBrowser(localFiles: LocalFiles())
+    func doubleClickOpensACopyAndEachS3WriteNeedsApproval() async throws {
+        let storage = try client(bucket: "termstead-lab")
+        let browser = FileBrowser(connection: nil)
+        browser.clientOverride = storage
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let folder = root.appendingPathComponent("Local")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { remote.stop(); local.stop(); try? FileManager.default.removeItem(at: root) }
-        remote.downloadsDirectory = root
-        await local.load(folder.path)
-        await remote.load("/logs")
-        let file = try #require(remote.files.first { $0.name == "Архив 100% + test.txt" })
-        let prior = root.appendingPathComponent(file.name)
-        try Data("prior".utf8).write(to: prior)
+        browser.editDirectory = root.appendingPathComponent("Edits")
+        browser.downloadsDirectory = root.appendingPathComponent("Downloads")
+        defer { browser.stop(); try? FileManager.default.removeItem(at: root) }
+        let name = "edit-\(UUID().uuidString).txt"
+        let target = try storage.object("/" + name)
+        let headers = ["content-type": "text/plain; charset=utf-8", "x-amz-meta-note": "test"]
+        try await storage.send("PUT", target, headers: headers, body: Data("original".utf8))
+        await browser.load("/")
+        let file = try #require(browser.files.first { $0.name == name })
+        var opened: [URL] = []
+        browser.openDocument = { opened.append($0) }
         let row = FileDragView()
         row.file = file
-        row.browser = remote
-        row.downloadToLocal = { remote.download($0, into: local) }
-        func click(_ count: Int) throws {
-            let event = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [],
-                                                         timestamp: 0, windowNumber: 0, context: nil,
-                                                         eventNumber: count, clickCount: count, pressure: 1))
-            row.mouseDown(with: event)
-            row.mouseUp(with: event)
+        row.browser = browser
+        func wait(_ condition: () -> Bool) async throws {
+            for _ in 0..<300 {
+                if condition() { return }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            throw SFTPError.failed("Timed out waiting for an edit: \(browser.activities)")
         }
-        try click(1)
-        try click(2)
-        try click(3)
-        for _ in 0..<300 {
-            if !local.files.isEmpty || remote.transfers.conflict != nil { break }
-            try await Task.sleep(for: .milliseconds(20))
+        let event = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [],
+                                                     timestamp: 0, windowNumber: 0, context: nil,
+                                                     eventNumber: 2, clickCount: 2, pressure: 1))
+        row.mouseDown(with: event)
+        try await wait { !opened.isEmpty }
+        let copy = try #require(opened.first)
+        #expect(copy.lastPathComponent == name)
+        #expect(copy.deletingLastPathComponent().deletingLastPathComponent().path == browser.editDirectory.path)
+        #expect(try Data(contentsOf: copy) == Data("original".utf8))
+        #expect(!FileManager.default.fileExists(atPath: browser.downloadsDirectory.path))
+        browser.open(file)
+        try await wait { opened.count == 2 }
+        #expect(opened.last == copy)
+
+        func change(_ text: String) async throws -> FileBrowser.S3Save {
+            let previous = browser.pendingS3Save?.id
+            try Data(text.utf8).write(to: copy, options: .atomic)
+            try await wait { browser.pendingS3Save != nil && browser.pendingS3Save?.id != previous }
+            return try #require(browser.pendingS3Save)
         }
-        #expect(remote.activities.count == 1)
-        #expect(remote.transfers.conflict == nil)
-        #expect(local.files.map(\.name) == [file.name])
-        #expect(try Data(contentsOf: folder.appendingPathComponent(file.name)) == Data("termstead\n".utf8))
-        #expect(try Data(contentsOf: prior) == Data("prior".utf8))
-        try click(2)
-        for _ in 0..<300 {
-            if remote.transfers.conflict != nil { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        let conflict = try #require(remote.transfers.conflict)
-        #expect(conflict.folder == local.path)
-        remote.transfers.resolve(conflict.id, with: .skip, forBatch: false)
+        let cancelled = try await change("draft")
+        #expect(cancelled.uri == "s3://termstead-lab/" + name)
+        browser.resolveS3Save(cancelled, replace: false)
+        #expect(browser.pendingS3Save == nil)
+        #expect(try await storage.send("GET", target).0 == Data("original".utf8))
+
+        let earlier = try await change("another draft")
+        let newer = try await change("approved")
+        browser.resolveS3Save(earlier, replace: true)
+        #expect(browser.pendingS3Save?.id == newer.id)
+        #expect(try await storage.send("GET", target).0 == Data("original".utf8))
+        browser.resolveS3Save(newer, replace: true)
+        try await wait { browser.files.first(where: { $0.path == file.path })?.eTag != file.eTag }
+        let (body, response) = try await storage.send("GET", target)
+        #expect(body == Data("approved".utf8))
+        #expect(response.value(forHTTPHeaderField: "Content-Type") == headers["content-type"])
+        #expect(response.value(forHTTPHeaderField: "x-amz-meta-note") == "test")
+
+        let again = try await change("second edit")
+        browser.resolveS3Save(again, replace: true)
+        try await wait { browser.files.first(where: { $0.path == file.path })?.size == 11 }
+        #expect(try await storage.send("GET", target).0 == Data("second edit".utf8))
+        let stale = try await change("my changes")
+        try await storage.send("PUT", target, body: Data("external changes".utf8))
+        browser.resolveS3Save(stale, replace: true)
+        try await wait { browser.activities.contains { activity in
+            if case .failed = activity.state { return activity.localURL == copy }
+            return false
+        } }
+        #expect(try await storage.send("GET", target).0 == Data("external changes".utf8))
+        browser.stop()
+        #expect(try Data(contentsOf: copy) == Data("my changes".utf8))
+        try await storage.removeFile(file.path)
     }
 
     @MainActor

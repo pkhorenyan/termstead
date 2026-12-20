@@ -181,7 +181,9 @@ struct S3Client: FileSource {
         try await fetch(remote, recursive: recursive, to: directory, as: name, progress: nil)
     }
 
-    func fetch(_ remote: String, recursive: Bool, to directory: URL, as name: String, progress: Progress?) async throws {
+    /// The GET response identifies the exact bytes opened, even if the listing was stale.
+    @discardableResult
+    func fetch(_ remote: String, recursive: Bool, to directory: URL, as name: String, progress: Progress?) async throws -> String? {
         try Task.checkCancellation()
         let source = try object(remote)
         guard Self.validComponent(name) else { throw SFTPError.failed("Invalid download name.") }
@@ -191,7 +193,7 @@ struct S3Client: FileSource {
             for file in try await list(remote).files {
                 try await download(file.path, recursive: file.kind == .directory, to: destination, as: file.name)
             }
-            return
+            return nil
         }
         let request = try signer.request("GET", bucket: source.bucket, key: source.key,
                                          headers: ["accept-encoding": "identity"])
@@ -205,6 +207,7 @@ struct S3Client: FileSource {
         }
         try Task.checkCancellation()
         try FileManager.default.moveItem(at: temp, to: destination)
+        return http.value(forHTTPHeaderField: "ETag")
     }
 
     func makeDirectory(_ path: String) async throws {
@@ -227,7 +230,7 @@ struct S3Client: FileSource {
     }
 
     func replace(_ remote: String, with local: URL, matching expectedContents: SHA256Digest?) async throws {
-        throw SFTPError.failed("Upload the edited file to replace the object.")
+        throw SFTPError.failed("Replacing an S3 object requires confirmation and its original ETag.")
     }
 }
 

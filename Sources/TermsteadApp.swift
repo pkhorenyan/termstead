@@ -166,7 +166,7 @@ struct TermsteadApp: App {
             }
             .disabled(formIsOpen || appState.isImporting)
             Divider()
-            Button("Show Local SFTP Edits in Finder") {
+            Button("Show Local Edits in Finder") {
                 do {
                     try FileManager.default.createDirectory(at: FileBrowser.editsDirectory,
                         withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

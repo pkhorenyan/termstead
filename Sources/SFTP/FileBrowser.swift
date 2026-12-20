@@ -221,6 +221,15 @@ final class FileBrowser {
     /// as a password prompt went unanswered.
     @ObservationIgnored private var retryDelay: Duration = .seconds(1)
     @ObservationIgnored private var edits: [String: RemoteEdit] = [:]
+    struct S3Save: Identifiable {
+        let id: UUID
+        let remote: String
+        let uri: String
+        let local: URL
+        fileprivate let contents: SHA256Digest
+    }
+    private var s3Saves: [S3Save] = []
+    var pendingS3Save: S3Save? { s3Saves.first }
     @ObservationIgnored private var loadRequest = UUID()
     @ObservationIgnored private var stopped = false
     @ObservationIgnored private var copyRequest = UUID()
@@ -491,14 +500,8 @@ final class FileBrowser {
         }
     }
 
-    /// S3 objects use the panel's download action. Capture the destination
-    /// on the click, before a tab or local folder change can redirect it.
-    func open(_ file: RemoteFile, downloadToLocal: (([RemoteFile]) -> Void)? = nil) {
-        guard !stopped else { return }
-        if isS3, file.kind == .file {
-            downloadToLocal?([file])
-            return
-        }
+    /// Double-click opens a folder in the panel or a file in its Mac app.
+    func open(_ file: RemoteFile) {
         let revision = sourceRevision
         Task {
             guard !stopped, revision == sourceRevision else { return }
@@ -859,8 +862,7 @@ final class FileBrowser {
 
     // MARK: - Open and edit
 
-    /// Downloads to a private folder, opens it in the Mac app for its type,
-    /// and uploads it again each time that app saves it.
+    /// Open a private working copy. S3 writes require approval for each revision.
     private func edit(_ file: RemoteFile) async {
         guard let client else { return }
         let revision = sourceRevision
@@ -885,8 +887,15 @@ final class FileBrowser {
         }
         let local = folder.appendingPathComponent(file.name)
         var originalContents: SHA256Digest?
+        var s3File: RemoteFile?
         let succeeded = await perform("Open “\(file.name)”", expectedSize: file.size, growing: local) {
-            try await client.download(file.path, recursive: false, to: folder, as: file.name)
+            if let storage = client as? S3Client {
+                var opened = file
+                opened.eTag = try await storage.fetch(file.path, recursive: false, to: folder, as: file.name, progress: nil)
+                s3File = opened
+            } else {
+                try await client.download(file.path, recursive: false, to: folder, as: file.name)
+            }
             originalContents = try await SFTPClient.contentDigest(of: local)
         }
         guard succeeded, let originalContents, !stopped, revision == sourceRevision else {
@@ -902,22 +911,41 @@ final class FileBrowser {
             guard let self, self.sourceRevision == revision else { return }
             self.saveBack(file.name, local: local, remote: file.path)
         }
+        edit.s3File = s3File
         edits[file.path] = edit
         openDocument(local)
     }
 
     func sourceReady() {
         transfers.sourceReady()
-        for edit in edits.values where edit.needsUpload {
+        for edit in edits.values where edit.needsUpload && edit.s3File == nil {
             saveBack(edit.local.lastPathComponent, local: edit.local, remote: edit.remote)
         }
     }
 
     func saveBack(_ name: String, local: URL, remote: String) {
+        enqueueSave(name, local: local, remote: remote, approved: nil)
+    }
+
+    func resolveS3Save(_ save: S3Save, replace: Bool) {
+        guard let edit = edits[save.remote], edit.unsentSave == save.id,
+              s3Saves.first?.id == save.id else { return }
+        s3Saves.removeFirst()
+        if replace {
+            enqueueSave(save.local.lastPathComponent, local: save.local, remote: save.remote, approved: save.contents)
+        } else {
+            // Keep the dirty flag so closing the tab preserves the local document.
+            let id = addActivity("Kept “\(save.local.lastPathComponent)” on this Mac", state: .done)
+            completeActivity(id, state: .done, result: save.local)
+        }
+    }
+
+    private func enqueueSave(_ name: String, local: URL, remote: String, approved: SHA256Digest?) {
         guard !stopped else { return }
         let edit = edits[remote]
         let id = UUID()
         edit?.unsentSave = id
+        s3Saves.removeAll { $0.remote == remote }
         let title = "Save “\(name)” to the server"
         if edit != nil { activities.removeAll { $0.localURL == local && $0.title == title } }
         guard let client = transferClient else {
@@ -931,6 +959,22 @@ final class FileBrowser {
             await previous?.value
             guard let self, !Task.isCancelled, !stopped, revision == sourceRevision else { return }
             defer { if pendingSaves[remote]?.id == id { pendingSaves[remote] = nil } }
+            if let edit, let file = edit.s3File, approved == nil {
+                guard edit.unsentSave == id else { return }
+                do {
+                    let contents = try await SFTPClient.contentDigest(of: local)
+                    guard !Task.isCancelled, edit.unsentSave == id, let uri = s3URI(file) else { return }
+                    if contents == edit.serverContents {
+                        edit.unsentSave = nil
+                    } else {
+                        s3Saves.append(S3Save(id: id, remote: remote, uri: uri, local: local, contents: contents))
+                    }
+                } catch {
+                    guard !Task.isCancelled, edit.unsentSave == id else { return }
+                    activities.append(Activity(title: title, state: .failed(error.localizedDescription), localURL: local))
+                }
+                return
+            }
             let snapshot = local.deletingLastPathComponent().appendingPathComponent(".upload-\(id)")
             let saved = await perform(title, recovering: local) {
                 // Editors can replace the local file while sftp is reading it.
@@ -945,7 +989,18 @@ final class FileBrowser {
                     try Task.checkCancellation()
                     guard self.sourceRevision == revision, !self.stopped else { throw CancellationError() }
                     if contents == edit.serverContents { return }
-                    try await client.replace(remote, with: snapshot, matching: edit.serverContents)
+                    if var file = edit.s3File {
+                        guard let storage = client as? S3Client else { throw SFTPError.notReady }
+                        guard contents == approved else {
+                            throw SFTPError.failed("The local file changed again. The new changes need confirmation.")
+                        }
+                        file.eTag = try await storage.replaceEditedObject(file, with: snapshot)
+                        edit.s3File = file
+                        if self.path == RemotePath.parent(of: remote), !self.isLoading, !self.stopped,
+                           self.sourceRevision == revision { self.refresh() }
+                    } else {
+                        try await client.replace(remote, with: snapshot, matching: edit.serverContents)
+                    }
                     edit.serverContents = contents
                 } else {
                     try await client.replace(remote, with: snapshot)
@@ -972,6 +1027,7 @@ final class FileBrowser {
     }
 
     private func stopEditing() {
+        s3Saves.removeAll()
         for save in pendingSaves.values { save.task.cancel() }
         pendingSaves.removeAll()
         for edit in edits.values {
@@ -992,6 +1048,7 @@ final class RemoteEdit {
     let local: URL
     let remote: String
     var serverContents: SHA256Digest
+    var s3File: RemoteFile?
     private let onSave: () -> Void
     private var source: (any DispatchSourceFileSystemObject)?
     var unsentSave: UUID?

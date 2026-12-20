@@ -129,22 +129,24 @@
   Auto addressing uses virtual hosts for standard AWS endpoints where possible
   and paths for custom endpoints. Both modes can be selected explicitly.
   Drag files or folders between the panels, filter by name, search subfolders,
-  or copy an S3 URI. Double-click an object to download it to the folder
-  open in the Local panel. Choose **Download to Downloads** from the
-  context menu to save it directly to your Mac’s Downloads folder.
+  or copy an S3 URI. Double-click an object to open a working copy in its
+  Mac app. When you save, choose **Replace** in the S3 panel to upload the
+  changes or **Keep Local** to keep them on your Mac. Termstead checks the
+  object's ETag before replacing it. Use the arrow to download to the Local
+  panel or **Download to Downloads** to save directly to Downloads.
   Uploads over 16 MiB use multipart transfers. Retry starts a new transfer.
-  You can delete objects and empty folders. Bucket administration, moving
-  objects and editing in place are outside the current feature set.
+  You can delete objects and empty folders. Bucket administration and
+  moving objects are outside the current feature set.
 - **SFTP beside the terminal and VNC desktop.** The SFTP tab reuses an SSH
   terminal's connection. A VNC tab opens its configured SSH file connection in
   the background, with separate credentials. When enabled, the sidebar opens on
   files after SSH login. It can follow the terminal's current folder, including
   in a local shell. Drag files in to upload and out to download, or copy and
   paste files with Finder.
-- **Edit remote files in Mac apps.** Termstead uploads each save and retries
+- **Edit SFTP files in Mac apps.** Termstead uploads each save and retries
   offline edits when the same tab reconnects. If the server copy changed,
-  Termstead keeps both versions. Find unsent edits, even after closing the
-  tab, under **File → Show Local SFTP Edits in Finder**.
+  Termstead keeps both versions. Find unsent SFTP and S3 edits, even after
+  closing the tab, under **File → Show Local Edits in Finder**.
 - **Import from `~/.ssh/config`** — your existing hosts become sessions in one
   click.
 - **Find where you are** (⌘F or ⌥F). Search terminal output, or all participating
