@@ -192,6 +192,12 @@ enum SessionArchive {
                   let identity = session.persistentID, identities.insert(identity).inserted else {
                 throw Problem.invalid("Invalid or duplicate session settings.")
             }
+            if session.kind == .s3 {
+                guard let options = session.s3Options, options.valid, S3Options.endpoint(session.host) != nil,
+                      !session.user.isEmpty, session.jumps.isEmpty, session.forwards.isEmpty else {
+                    throw Problem.invalid("Invalid S3 settings.")
+                }
+            }
             for hop in session.jumps {
                 guard hops.insert(hop.id).inserted, hop.port == nil || (1...65535).contains(hop.port!) else {
                     throw Problem.invalid("Invalid or duplicate jump host settings.")
@@ -238,7 +244,8 @@ enum SessionArchive {
         let known = Dictionary(uniqueKeysWithValues: sessions.map { ($0.persistentID!, $0) })
         var accounts: [String: String] = [:]
         let credentials = try doc.credentials.filter { credential in
-            guard ["password", "keyPassphrase", "hopPassword", "hopKeyPassphrase", "vncFilePassword", "vncFileKeyPassphrase"].contains(credential.role) else { return false }
+            guard ["password", "keyPassphrase", "hopPassword", "hopKeyPassphrase", "vncFilePassword", "vncFileKeyPassphrase",
+                   "s3Secret", "s3Token"].contains(credential.role) else { return false }
             // Passwords belonging to an unsupported protocol are skipped too.
             guard let session = known[credential.sessionID] else {
                 if !unsupported.isEmpty { return false }
@@ -257,7 +264,11 @@ enum SessionArchive {
 
     static func credentialAccount(_ credential: Credential, session: Session) -> String? {
         switch credential.role {
-        case "password" where credential.hopID == nil:
+        case "s3Secret" where credential.hopID == nil && session.kind == .s3:
+            return session.persistentID.map(S3Options.secretAccount)
+        case "s3Token" where credential.hopID == nil && session.kind == .s3:
+            return session.persistentID.map(S3Options.tokenAccount)
+        case "password" where credential.hopID == nil && session.kind != .s3:
             return SSHLaunch.sessionPasswordAccount(session.id)
         case "vncFilePassword" where credential.hopID == nil && session.kind == .vnc &&
             session.vnc.fileAccess?.auth == .password:
@@ -266,7 +277,7 @@ enum SessionArchive {
             session.vnc.fileAccess?.auth == .key:
             guard let path = session.vnc.fileAccess?.keyPath, !path.isEmpty else { return nil }
             return SSHLaunch.passphraseAccount(forKey: path)
-        case "keyPassphrase" where credential.hopID == nil && !session.keyPath.isEmpty:
+        case "keyPassphrase" where credential.hopID == nil && session.kind.usesSSHAuthentication && !session.keyPath.isEmpty:
             return SSHLaunch.passphraseAccount(forKey: session.keyPath)
         case "hopPassword", "hopKeyPassphrase":
             guard let hop = session.jumps.first(where: { $0.id == credential.hopID }) else { return nil }

@@ -218,7 +218,7 @@ struct MainView: View {
                 }
             }
             if let connection = connectionStore.active, !connection.preservesSidebarOnLogin,
-               connection.kind == .sftp, connection.isLoggedIn {
+               connection.kind.isFileBrowser, connection.isLoggedIn {
                 appState.showLocalFiles()
             }
         }

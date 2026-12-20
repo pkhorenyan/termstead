@@ -447,6 +447,10 @@ final class ConnectionStore {
 
     private func start(_ connection: Connection, session: Session, in store: SessionStore) {
         // Before it starts, so the log has the login too.
+        if session.kind == .s3 {
+            connection.startS3(session)
+            return
+        }
         if session.logs { startLog(connection) }
         if session.kind == .telnet {
             do {
@@ -790,6 +794,7 @@ final class ConnectionStore {
     /// just another word ("termstead-lab" — a host? a user?), so it says "key".
     static func keyDescription(for session: Session) -> String {
         switch (session.kind, session.auth) {
+        case (.s3, _): "S3 · " + (session.s3Options?.region ?? "us-east-1")
         case (.rdp, _): "RDP"
         case (.vnc, _): "VNC"
         case (.telnet, _): "not encrypted"

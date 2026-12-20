@@ -29,11 +29,11 @@ struct FilesPanel: View {
                         }
                     }
                 }
-            } else if connection.kind == .sftp {
+            } else if connection.kind.isFileBrowser {
                 let remote = connection.fileBrowser
                 FileBrowserView(browser: appState.localFiles, title: "This Mac",
                                 transfer: .init(title: "Upload to Remote Folder", symbol: side.towardWorkspaceArrow,
-                                                available: connection.isLoggedIn && remote.path != nil) { files in
+                                                available: connection.isLoggedIn && remote.canUpload) { files in
                     remote.upload(files.map { URL(fileURLWithPath: $0.path) })
                 })
             } else if connection.kind == .rdp {
@@ -349,7 +349,9 @@ struct FileBrowserView: View {
             Button("Cancel", role: .cancel) { pendingDeletion = nil }
         } message: { files in
             let includesFolders = files.contains { $0.kind == .directory }
-            if browser.isLocal {
+            if browser.isS3 {
+                Text("Delete the selected objects from \(title)? Only empty folders can be deleted.")
+            } else if browser.isLocal {
                 Text(includesFolders
                      ? "The selected items, including the contents of any folders, will be moved to the Trash."
                      : "The selected files will be moved to the Trash.")
@@ -385,12 +387,12 @@ struct FileBrowserView: View {
                 newName = ""
                 creatingFolder = true
             }
-            .disabled(browser.path == nil)
+            .disabled(!browser.canUpload)
             tool("square.and.arrow.up", help: browser.isLocal ? "Copy files or folders here" : "Upload files or folders") { chooseUploads() }
-                .disabled(browser.path == nil)
+                .disabled(!browser.canUpload)
             if let transfer {
                 tool(transfer.symbol, help: transfer.title) { transfer.run(browser.selectedFiles) }
-                    .disabled(recursiveSearch != nil || !transfer.available || !browser.hasSelectedFiles)
+                    .disabled(recursiveSearch != nil || !transfer.available || !browser.hasSelectedFiles || browser.atBucketList)
             }
             tool(browser.showHidden ? "eye" : "eye.slash",
                  help: browser.showHidden ? "Hide hidden files" : "Show hidden files") {
@@ -520,7 +522,11 @@ struct FileBrowserView: View {
                 }
             }
             .pickerStyle(.inline)
-            if listStyle == .detailed {
+            if listStyle == .detailed && browser.isS3 {
+                Divider()
+                Button("Reset Column Widths") { browser.columnWidths.removeAll() }
+                    .disabled(browser.columnWidths.isEmpty)
+            } else if listStyle == .detailed {
                 Divider()
                 Menu("Columns") {
                     ForEach(FileBrowser.SortField.metadata) { field in
@@ -540,7 +546,7 @@ struct FileBrowserView: View {
             Toggle("Horizontal Scrolling", isOn: $browser.horizontalScrolling)
             Divider()
             Picker("Sort by", selection: $browser.sortField) {
-                ForEach(FileBrowser.SortField.allCases) { field in
+                ForEach(FileBrowser.SortField.allCases.filter { !browser.isS3 || !FileBrowser.SortField.metadata.contains($0) }) { field in
                     Text(field.rawValue).tag(field)
                 }
             }
@@ -592,7 +598,7 @@ struct FileBrowserView: View {
         GeometryReader { viewport in
             let scrollsHorizontally = listStyle == .detailed && browser.horizontalScrolling
             let columns = listStyle == .detailed
-                ? FileListColumns(width: viewport.size.width, requestedMetadata: browser.metadataColumns,
+                ? FileListColumns(width: viewport.size.width, requestedMetadata: browser.isS3 ? [] : browser.metadataColumns,
                                   preferredWidths: browser.columnWidths, scrollsHorizontally: scrollsHorizontally) : nil
             let visibleWidth = max(0, viewport.size.width - SlimScroller.lane)
             let contentWidth = max(visibleWidth, columns?.contentWidth ?? compactContentWidth)
@@ -790,25 +796,38 @@ struct FileBrowserView: View {
                 if file.kind == .directory { dropTarget(into: file.path) }
             }
             .contextMenu {
-                Button(file.kind == .directory ? "Open" : "Open in Mac App") { browser.open(file) }
+                if file.kind == .directory || !browser.isS3 {
+                    Button(file.kind == .directory ? "Open" : "Open in Mac App") { browser.open(file) }
+                }
                 if let transfer {
                     Button(transfer.title) { transfer.run(browser.selectedFiles) }
-                        .disabled(!transfer.available)
+                        .disabled(!transfer.available || browser.atBucketList)
                 }
                 Button(browser.isLocal ? "Copy to Downloads" : "Download to Downloads") {
                     browser.downloadToDownloads(browser.filesForAction(on: file))
                 }
+                .disabled(browser.atBucketList)
                 Button("Copy") { browser.copySelected() }
-                    .disabled(file.kind == .symlink)
+                    .disabled(file.kind == .symlink || browser.atBucketList)
                 if file.kind == .directory {
                     Button("Paste Into Folder") { browser.paste(into: file.path) }
                 }
                 Divider()
-                Button("Rename…") {
-                    newName = file.name
-                    renaming = file
+                if !browser.isS3 {
+                    Button("Rename…") {
+                        newName = file.name
+                        renaming = file
+                    }
                 }
-                Button("Delete…", role: .destructive) { pendingDeletion = browser.filesForAction(on: file) }
+                if !browser.atBucketList {
+                    Button("Delete…", role: .destructive) { pendingDeletion = browser.filesForAction(on: file) }
+                }
+                if let uri = browser.s3URI(file) {
+                    Button("Copy S3 URI") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(uri, forType: .string)
+                    }
+                }
                 Divider()
                 Button("Properties…") { properties = file }
                 Button("Copy Path") {
@@ -1138,7 +1157,7 @@ private struct FileRow: View {
     }
 
     private var details: String {
-        var parts = ["\(file.permissions)  \(file.owner):\(file.group)"]
+        var parts = file.permissions.isEmpty ? [] : ["\(file.permissions)  \(file.owner):\(file.group)"]
         if let modified = file.modified {
             parts.append(modified.formatted(date: .abbreviated, time: .shortened))
         }
@@ -1290,9 +1309,12 @@ private struct FilePropertiesSheet: View {
             LabeledContent("Kind", value: file.kind == .directory ? "Folder" : file.kind == .symlink ? "Symbolic link" : "File")
             if file.kind == .file { LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file)) }
             if let date = file.modified { LabeledContent("Modified", value: date.formatted(date: .abbreviated, time: .shortened)) }
-            LabeledContent("Owner", value: file.owner)
-            LabeledContent("Group", value: file.group)
-            LabeledContent("Permissions", value: file.permissions)
+            if !file.permissions.isEmpty {
+                LabeledContent("Owner", value: file.owner)
+                LabeledContent("Group", value: file.group)
+                LabeledContent("Permissions", value: file.permissions)
+            }
+            if let tag = file.eTag { LabeledContent("ETag", value: tag).textSelection(.enabled) }
             if editable { TextField("Octal permissions, e.g. 644", text: $mode).font(SBFont.mono(13)) }
             HStack {
                 Spacer()

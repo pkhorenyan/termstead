@@ -47,6 +47,12 @@ struct SessionSheet: View {
     /// Edited in their own form (`PortForwardingSheet`); carried through a
     /// save here untouched.
     @State private var forwards: [PortForward] = []
+    @State private var s3 = S3Options()
+    @State private var endpoint = ""
+    @State private var accessKey = ""
+    @State private var s3Secret = ""
+    @State private var sessionToken = ""
+    @State private var keychainFailure = false
     @State private var rdp = RDPOptions()
     @State private var telnetLineEnding = TelnetLineEnding.crlf
     @State private var vnc = VNCOptions()
@@ -114,12 +120,12 @@ struct SessionSheet: View {
         VStack(spacing: 0) {
             SheetHeader(
                 title: isEditing ? "Session settings" : "New session",
-                subtitle: "Saved to the sidebar. Passwords are stored in the macOS Keychain.",
+                subtitle: kind == .s3 ? "S3-compatible storage. Secrets are saved in Keychain." : "Saved to the sidebar. Passwords are stored in the macOS Keychain.",
                 horizontalPadding: 28
             ) {
                 SegmentedPicker(options: SessionKind.allCases, selection: kindSelection,
                                 label: \.label, title: "Session type")
-                    .frame(width: 296)
+                    .frame(width: 330)
             }
 
             HStack(alignment: .top, spacing: 28) {
@@ -154,6 +160,9 @@ struct SessionSheet: View {
         .frame(width: 820, height: 648)
         .background(theme.chrome.color)
         .onAppear(perform: load)
+        .alert("Could not save S3 credentials in Keychain.", isPresented: $keychainFailure) {
+            Button("OK") {}
+        }
         .alert("Reconnect open tabs?", isPresented: $confirmsReconnect) {
             Button("Cancel", role: .cancel) {}
             Button("Save & Reconnect") { save(thenConnect: true) }
@@ -171,6 +180,29 @@ struct SessionSheet: View {
                             font: SBFont.ui(14))
             }
 
+            if kind == .s3 {
+                FormField(label: "Endpoint") {
+                    SBTextField(text: $endpoint, placeholder: "https://storage.example.com", font: SBFont.mono(13))
+                }
+                FormField(label: "Bucket") {
+                    SBTextField(text: $s3.bucket, placeholder: "Leave blank to list buckets", font: SBFont.mono(13))
+                }
+            } else {
+                hostAndUser
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                FormLabel("Group")
+                groupPicker
+            }
+            iconPicker
+            colorAndPin
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var hostAndUser: some View {
+        Group {
             HStack(alignment: .bottom, spacing: 12) {
                 FormField(label: "Host") {
                     SBTextField(text: $host, placeholder: "10.0.1.14", font: SBFont.mono(13))
@@ -187,16 +219,6 @@ struct SessionSheet: View {
                     SBTextField(text: $user, placeholder: kind == .vnc ? "optional" : "deploy", font: SBFont.mono(13))
                 }
             }
-
-            VStack(alignment: .leading, spacing: 6) {
-                FormLabel("Group")
-                groupPicker
-            }
-
-            iconPicker
-            colorAndPin
-
-            Spacer(minLength: 0)
         }
     }
 
@@ -389,7 +411,9 @@ struct SessionSheet: View {
 
     @ViewBuilder
     private var authenticationColumn: some View {
-        if kind == .vnc {
+        if kind == .s3 {
+            s3Fields
+        } else if kind == .vnc {
             VStack(alignment: .leading, spacing: 16) {
                 passwordFields
                 InsetNote(text: "Use the server's VNC password, or a user and password for Apple Remote Desktop or TLS username login. Classic VNC passwords use only the first 8 bytes.")
@@ -449,6 +473,33 @@ struct SessionSheet: View {
 
                 jumpHostsSection
             }
+        }
+    }
+
+    private var s3Identity: UUID? {
+        guard let id = editingSessionID, let saved = sessionStore.session(id), saved.kind == .s3,
+              saved.host == endpoint.trimmingCharacters(in: .whitespaces),
+              saved.user == accessKey.trimmingCharacters(in: .whitespaces) else { return nil }
+        return saved.persistentID
+    }
+
+    private var s3Fields: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            FormField(label: "Access Key ID") {
+                SBTextField(text: $accessKey, placeholder: "Access key", font: SBFont.mono(13))
+            }
+            secretField(label: "Secret Access Key", text: $s3Secret, placeholder: "Required",
+                        account: s3Identity.map(S3Options.secretAccount))
+            secretField(label: "Session Token", text: $sessionToken, placeholder: "Optional, for temporary credentials",
+                        account: s3Identity.map(S3Options.tokenAccount))
+            FormField(label: "Region") {
+                SBTextField(text: $s3.region, placeholder: "us-east-1", font: SBFont.mono(13))
+            }
+            FormField(label: "Bucket addressing") {
+                SegmentedPicker(options: S3Options.Addressing.allCases, selection: $s3.addressing,
+                                label: \.rawValue, title: "Bucket addressing")
+            }
+            InsetNote(text: "Use an HTTPS endpoint without a bucket or path. HTTP is allowed on localhost for testing. If you cannot list buckets, enter the bucket name.")
         }
     }
 
@@ -946,8 +997,15 @@ struct SessionSheet: View {
     }
 
     private var isValid: Bool {
-        !name.trimmingCharacters(in: .whitespaces).isEmpty
-            && !host.trimmingCharacters(in: .whitespaces).isEmpty
+        let trimmedName = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmedName.isEmpty, trimmedName == editingSessionID || sessionStore.session(trimmedName) == nil else { return false }
+        if kind == .s3 {
+            let saved = s3Identity.map(S3Options.secretAccount).map(storedAccounts.contains) ?? false
+            return S3Options.endpoint(endpoint.trimmingCharacters(in: .whitespaces)) != nil &&
+                !accessKey.trimmingCharacters(in: .whitespaces).isEmpty &&
+                (saved || !s3Secret.isEmpty) && s3.valid
+        }
+        return !host.trimmingCharacters(in: .whitespaces).isEmpty
             && (!vncFileAccessEnabled || kind != .vnc ||
                 ((1...65535).contains(Int(vncFilePort) ?? 0)
                  && !vncFileAccess.user.trimmingCharacters(in: .whitespaces).isEmpty))
@@ -990,6 +1048,13 @@ struct SessionSheet: View {
             jumps = session.jumps
             forwards = session.forwards
             kind = session.kind
+            if session.kind == .s3 {
+                s3 = session.s3Options ?? S3Options()
+                endpoint = session.host
+                accessKey = session.user
+                host = ""
+                user = NSUserName()
+            }
             rdp = session.rdp
             telnetLineEnding = session.telnetLineEnding
             vnc = session.vnc
@@ -1014,6 +1079,9 @@ struct SessionSheet: View {
         if let vncFilePasswordAccount { accounts.append(vncFilePasswordAccount) }
         if kind == .vnc, vncFileAccessEnabled, vncFileAccess.auth == .key,
            let vncFilePassphraseAccount { accounts.append(vncFilePassphraseAccount) }
+        if let id = s3Identity {
+            accounts += [S3Options.secretAccount(id), S3Options.tokenAccount(id)]
+        }
         storedAccounts = Set(accounts.filter(KeychainStore.shared.contains))
     }
 
@@ -1091,10 +1159,38 @@ struct SessionSheet: View {
             session.telnetLineEnding = telnetLineEnding
         case .sftp:
             break
+        case .s3:
+            session.host = endpoint.trimmingCharacters(in: .whitespaces)
+            session.user = accessKey.trimmingCharacters(in: .whitespaces)
+            session.port = S3Options.endpoint(session.host)?.port ?? (session.host.hasPrefix("http://") ? 80 : 443)
+            session.s3Options = s3
+            session.jumps = []
+            session.keyPath = ""
         }
 
         var savedID: String?
-        storeSecrets(for: trimmedName, identity: session.persistentID!)
+        guard let identity = session.persistentID else { return }
+        if kind == .s3 {
+            let keychain = KeychainStore.shared
+            if !s3Secret.isEmpty && !keychain.set(s3Secret, for: S3Options.secretAccount(identity)) {
+                keychainFailure = true
+                return
+            }
+            if !sessionToken.isEmpty {
+                guard keychain.set(sessionToken, for: S3Options.tokenAccount(identity)) else {
+                    keychainFailure = true
+                    return
+                }
+            } else if s3Identity == nil {
+                keychain.delete(S3Options.tokenAccount(identity))
+            }
+        } else {
+            if let editingSessionID, sessionStore.session(editingSessionID)?.kind == .s3 {
+                KeychainStore.shared.delete(S3Options.secretAccount(identity))
+                KeychainStore.shared.delete(S3Options.tokenAccount(identity))
+            }
+            storeSecrets(for: trimmedName, identity: identity)
+        }
         if let editingSessionID {
             sessionStore.applySessionEdits(originalID: editingSessionID,
                                            updated: session, parentID: parentID)

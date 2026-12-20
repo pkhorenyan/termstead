@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  A native macOS SSH, SFTP, RDP, VNC and Telnet client for people who keep a lot of servers
+  A native macOS SSH, SFTP, S3, RDP, VNC and Telnet client for people who keep a lot of servers
   in their head — sessions in a tree, jump hosts, SFTP next to the terminal,
   remote desktops in tabs, your Mac's own shell beside them, and passwords in
   the macOS Keychain. Built for anyone coming
@@ -122,6 +122,17 @@
   Before resuming an upload, Termstead checks that the partial file matches
   the start of the local file. If the server cannot calculate a checksum,
   Termstead downloads the partial file to temporary storage for this check.
+- **S3-compatible storage.** Choose **S3** in New Session and enter the HTTPS
+  endpoint, signing region, access key ID and secret. Temporary credentials
+  also need a session token. Secrets and tokens are stored in Keychain.
+  Enter a bucket to open it directly, or leave it blank to list buckets.
+  Auto addressing uses virtual hosts for standard AWS endpoints where possible
+  and paths for custom endpoints. Both modes can be selected explicitly.
+  Drag files or folders between the panels, filter by name, search subfolders,
+  or copy an S3 URI. Double-click an object to download it to Downloads.
+  Uploads over 16 MiB use multipart transfers. Retry starts a new transfer.
+  You can delete objects and empty folders. Bucket administration, moving
+  objects and editing in place are outside the current feature set.
 - **SFTP beside the terminal and VNC desktop.** The SFTP tab reuses an SSH
   terminal's connection. A VNC tab opens its configured SSH file connection in
   the background, with separate credentials. When enabled, the sidebar opens on

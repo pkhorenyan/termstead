@@ -366,12 +366,54 @@ final class Connection: Identifiable {
     /// What the Files panel browses: the server over SFTP, or this Mac for
     /// a local terminal.
     var files: (any FileSource)? {
+        if kind == .s3 { return s3Client }
         if kind == .vnc { return fileAccess?.sftp }
         if isLocalShell {
             guard state.isRunning else { return nil }
             return LocalFiles(shellPID: terminalView.process.shellPid, terminalFD: terminalView.process.childfd)
         }
         return sftp
+    }
+
+    @ObservationIgnored private var s3Client: S3Client?
+    @ObservationIgnored private var s3Login: Task<Void, Never>?
+    @ObservationIgnored private var s3Session: Session?
+
+    func startS3(_ session: Session) {
+        guard !didClose else { return }
+        guard let identity = session.persistentID else {
+            state = .failed("Save the S3 session before connecting.")
+            return
+        }
+        s3Session = session
+        state = .running
+        isLoggedIn = false
+        let browser = fileBrowser
+        s3Login = Task { [weak self, keychain] in
+            do {
+                let client = try await BlockingWork.run {
+                    let signer = try S3Signer(endpoint: session.host, options: session.s3Options ?? S3Options(),
+                                              accessKey: session.user,
+                                              secret: keychain.secret(for: S3Options.secretAccount(identity)) ?? "",
+                                              token: keychain.secret(for: S3Options.tokenAccount(identity)) ?? "")
+                    return S3Client(signer: signer)
+                }
+                guard !Task.isCancelled else { return }
+                self?.s3Client = client
+                let ready = await browser.loadAfterLogin()
+                guard let self, !Task.isCancelled else { return }
+                guard ready else {
+                    state = .failed(browser.problem ?? "Unable to open the S3 bucket.")
+                    return
+                }
+                isLoggedIn = true
+                didLogIn = true
+                browser.sourceReady()
+                onLogin?()
+            } catch {
+                if !Task.isCancelled { self?.state = .failed((error as? SFTPError)?.description ?? error.localizedDescription) }
+            }
+        }
     }
 
     func configureFileAccess(_ plan: SSHLaunchPlan?, title: String? = nil, problem: String? = nil) {
@@ -502,6 +544,7 @@ final class Connection: Identifiable {
     func restart(automatically: Bool = false) {
         reconnect?.cancel()
         reconnect = nil
+        if let s3Session, !state.isRunning { startS3(s3Session); return }
         if let vncLaunch, !state.isRunning {
             if !automatically { reconnectAttempts = 0 }
             terminalView.feed(text: "\r\n")
@@ -553,6 +596,8 @@ final class Connection: Identifiable {
     /// Ends the process and cleans up; the tab is going away.
     func close() {
         didClose = true
+        s3Login?.cancel()
+        s3Client = nil
         reconnect?.cancel()
         stopLog()
         stopLoadWatch()

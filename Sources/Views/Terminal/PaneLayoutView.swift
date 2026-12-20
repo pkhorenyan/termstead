@@ -234,8 +234,26 @@ struct PaneView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay { VNCQuestionView(desktop: desktop) }
             } else if let connection = connectionStore.active(in: pane),
-                      connection.kind == .sftp, connection.isLoggedIn {
+                      connection.kind.isFileBrowser, connection.isLoggedIn {
                 sftpContent(connection)
+            } else if let connection = connectionStore.active(in: pane), connection.kind == .s3 {
+                VStack(spacing: 12) {
+                    if case .failed(let reason) = connection.state {
+                        Text(reason).multilineTextAlignment(.center)
+                        HStack {
+                            Button("Retry") { connection.restart() }
+                            if let id = connection.sessionID {
+                                Button("Session Settings…") { appState.route = .sessionSettings(id: id) }
+                            }
+                        }
+                    } else {
+                        ProgressView("Connecting to S3…")
+                    }
+                }
+                .foregroundStyle(theme.text.color)
+                .padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(theme.sidebar.color)
             } else if let connection = connectionStore.active(in: pane) {
                 TerminalPane(connection: connection, theme: theme,
                              font: themeStore.terminalFont(size: connection.fontSize),
@@ -268,7 +286,7 @@ struct PaneView: View {
                         }
                     }
                     .safeAreaInset(edge: .bottom, spacing: 0) {
-                        if connection.kind == .sftp {
+                        if connection.kind.isFileBrowser {
                             sftpTransferFooter(connection.fileBrowser)
                         }
                     }

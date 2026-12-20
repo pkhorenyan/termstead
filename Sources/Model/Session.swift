@@ -122,13 +122,14 @@ struct PortForward: Identifiable, Hashable, Codable, Sendable {
 
 /// What a session opens: a terminal, a file browser, or a remote desktop.
 enum SessionKind: String, CaseIterable, Identifiable, Hashable, Codable, Sendable {
-    case ssh, sftp, rdp, telnet, vnc
+    case ssh, sftp, rdp, telnet, vnc, s3
 
     var id: String { rawValue }
     var label: String {
         switch self {
         case .ssh: "SSH"
         case .sftp: "SFTP"
+        case .s3: "S3"
         case .rdp: "RDP"
         case .telnet: "Telnet"
         case .vnc: "VNC"
@@ -137,6 +138,7 @@ enum SessionKind: String, CaseIterable, Identifiable, Hashable, Codable, Sendabl
     var defaultPort: Int {
         switch self {
         case .ssh, .sftp: 22
+        case .s3: 443
         case .rdp: 3389
         case .telnet: 23
         case .vnc: 5900
@@ -147,6 +149,7 @@ enum SessionKind: String, CaseIterable, Identifiable, Hashable, Codable, Sendabl
         switch self {
         case .ssh: .server
         case .sftp: .drive
+        case .s3: .cloud
         case .rdp, .vnc: .monitor
         case .telnet: .router
         }
@@ -154,6 +157,7 @@ enum SessionKind: String, CaseIterable, Identifiable, Hashable, Codable, Sendabl
     /// A terminal tab: typing, Find, broadcast input and snippets apply.
     var hasTerminal: Bool { self == .ssh || self == .telnet }
 
+    var isFileBrowser: Bool { self == .sftp || self == .s3 }
     var usesSSHAuthentication: Bool { self == .ssh || self == .sftp }
 }
 
@@ -306,6 +310,7 @@ struct Session: Identifiable, Hashable, Codable, Sendable {
     var sessionKind: SessionKind? = nil
     /// Read through `rdp`; `nil` until an RDP session is saved.
     var rdpOptions: RDPOptions? = nil
+    var s3Options: S3Options? = nil
     var vncOptions: VNCOptions? = nil
     var telnetLineEndingOverride: TelnetLineEnding? = nil
     /// Read through `logs`; `nil` (off) in every file from before logs.
@@ -348,6 +353,10 @@ struct Session: Identifiable, Hashable, Codable, Sendable {
     }
 
     var address: String {
+        if kind == .s3 {
+            let bucket = s3Options?.bucket ?? ""
+            return bucket.isEmpty ? host : "s3://" + bucket
+        }
         if kind == .vnc, user.isEmpty { return "\(host):\(port)" }
         return port == 22 ? "\(user)@\(host)" : "\(user)@\(host):\(port)"
     }
@@ -368,6 +377,7 @@ struct Session: Identifiable, Hashable, Codable, Sendable {
 
     /// Status bar form, which always shows the port and the key type.
     var statusAddress: String {
+        if kind == .s3 { return address }
         // Telnet has no user of its own: the server asks for one on screen.
         if kind == .telnet || kind == .vnc {
             let base = "\(kind.rawValue) \(host):\(port)"

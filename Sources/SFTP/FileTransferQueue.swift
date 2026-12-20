@@ -327,10 +327,21 @@ final class FileTransferQueue {
         }
         let finalPath = RemotePath.join(destination.path, finalName)
         let browser = self.browser
+        let s3Progress = client is S3Client ? Progress(totalUnitCount: size ?? 0) : nil
         let transfer: (String, Int64, Int64?) async throws -> Void = { stage, offset, sourceSize in
             let stagedFile = RemotePath.join(stage, name)
             try await self.withProgress(id, size: sourceSize ?? (kind == .file ? size : nil),
-                                        target: target, stage: stage, name: name, resumedAt: offset) {
+                                        target: target, stage: stage, name: name, resumedAt: offset, network: s3Progress) {
+                if let storage = client as? S3Client {
+                    switch operation {
+                    case .upload(let url, _):
+                        try await storage.put(url, at: finalPath, replacing: replacing ? existing : nil, progress: s3Progress)
+                    case .download(let file, _, _):
+                        try await storage.fetch(file.path, recursive: file.kind == .directory,
+                                                to: URL(fileURLWithPath: stage), as: name, progress: s3Progress)
+                    }
+                    return
+                }
                 if sourceSize != nil, let sftp = client as? SFTPClient {
                     switch operation {
                     case .upload(let url, _):
@@ -366,7 +377,9 @@ final class FileTransferQueue {
                 try await target.finishTransfer(RemotePath.join(stage, name), at: finalPath, replacing: shouldReplace)
             }.value
         }
-        if let sftp = client as? SFTPClient, kind == .file {
+        if target is S3Client {
+            try await transfer(destination.path, 0, nil)
+        } else if let sftp = client as? SFTPClient, kind == .file {
             try await runResumable(id, operation: operation, client: sftp, target: target,
                                    folder: destination.path, revision: revision, transfer: transfer, publish: publish)
         } else {
@@ -493,7 +506,7 @@ final class FileTransferQueue {
     }
 
     private func withProgress(_ id: UUID, size: Int64?, target: any FileSource, stage: String, name: String,
-                              resumedAt offset: Int64, work: () async throws -> Void) async throws {
+                              resumedAt offset: Int64, network: Progress? = nil, work: () async throws -> Void) async throws {
         guard let size, size > 0 else { try await work(); return }
         let browser = self.browser
         let monitor = Task {
@@ -502,7 +515,9 @@ final class FileTransferQueue {
             var rate: Double?
             while !Task.isCancelled {
                 let bytes: Int64
-                if target.isLocal {
+                if let network {
+                    bytes = network.completedUnitCount
+                } else if target.isLocal {
                     let file = RemotePath.join(stage, name)
                     bytes = (try? FileManager.default.attributesOfItem(atPath: file)[.size] as? Int64) ?? 0
                 } else {

@@ -250,7 +250,14 @@ final class FileBrowser {
         }
         return client
     }
-    var canFollowTerminal: Bool { localSource == nil && connection?.kind != .sftp }
+    var isS3: Bool { connection?.kind == .s3 || clientOverride is S3Client }
+    var atBucketList: Bool { path == "/" && (client as? S3Client)?.showsBuckets == true }
+    var canUpload: Bool { path != nil && !atBucketList }
+    func s3URI(_ file: RemoteFile) -> String? {
+        guard let storage = client as? S3Client, let target = try? storage.resolve(file.path) else { return nil }
+        return "s3://" + target.bucket + "/" + target.key + (file.kind == .directory && !target.key.isEmpty ? "/" : "")
+    }
+    var canFollowTerminal: Bool { localSource == nil && !isS3 && connection?.kind != .sftp }
     /// This Mac's files, for a local terminal.
     var isLocal: Bool { client?.isLocal ?? connection?.isLocalShell ?? false }
 
@@ -502,7 +509,7 @@ final class FileBrowser {
                     await edit(file)
                 }
             case .file:
-                await edit(file)
+                if isS3 { download(file) } else { await edit(file) }
             }
         }
     }
@@ -511,6 +518,12 @@ final class FileBrowser {
 
     func makeDirectory(named name: String) {
         guard let path, let client, let name = Self.validName(name) else { return }
+        // S3 allows both a key and a prefix of the same name. The browser
+        // cannot distinguish those two entries by path.
+        if isS3 && files.contains(where: { $0.name == name }) {
+            _ = addActivity("New folder “\(name)”", state: .failed("An item with that name already exists."))
+            return
+        }
         let currentListing = loadRequest
         let revision = sourceRevision
         Task {
@@ -540,7 +553,7 @@ final class FileBrowser {
     }
 
     func canMove(_ files: [RemoteFile], into folder: String) -> Bool {
-        !stopped && transferClient != nil && !files.isEmpty && files.allSatisfy { file in
+        !isS3 && !stopped && transferClient != nil && !files.isEmpty && files.allSatisfy { file in
             RemotePath.parent(of: file.path) != folder &&
                 file.path != folder && !folder.hasPrefix(file.path + "/")
         }
@@ -566,7 +579,7 @@ final class FileBrowser {
     }
 
     func delete(_ files: [RemoteFile]) {
-        guard let client, !files.isEmpty else { return }
+        guard !atBucketList, let client, !files.isEmpty else { return }
         let directory = path
         Task {
             for file in files {
@@ -635,7 +648,7 @@ final class FileBrowser {
 
     func copySelected() {
         let files = selectedFiles
-        guard !files.isEmpty else { return }
+        guard !atBucketList, !files.isEmpty else { return }
         Task { await copyToClipboard(files) }
     }
 
@@ -738,7 +751,7 @@ final class FileBrowser {
 
     /// Files and folders dropped from Finder or picked with Upload.
     func upload(_ urls: [URL], into directory: String? = nil) {
-        guard let destination = directory ?? path else { return }
+        guard let destination = directory ?? path, !atBucketList || destination != "/" else { return }
         transfers.upload(urls, to: destination)
     }
 
@@ -797,7 +810,7 @@ final class FileBrowser {
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(result == nil ? 3 : 8))
                 // Keep recent results visible in the SFTP queue during reconnect.
-                guard let self, connection?.kind != .sftp || connection?.isLoggedIn == true else { return }
+                guard let self, connection?.kind.isFileBrowser != true || connection?.isLoggedIn == true else { return }
                 dismiss(id)
             }
         }

@@ -110,7 +110,10 @@ enum SessionTransfer {
         for session in snapshot.sessions {
             guard let identity = session.persistentID else { continue }
             var wanted: [SessionArchive.Credential] = []
-            if session.kind != .telnet {
+            if session.kind == .s3 {
+                wanted.append(.init(sessionID: identity, role: "s3Secret", value: ""))
+                wanted.append(.init(sessionID: identity, role: "s3Token", value: ""))
+            } else if session.kind != .telnet {
                 wanted.append(.init(sessionID: identity, role: "password", value: ""))
             }
             if session.kind.usesSSHAuthentication && session.auth == .key && !session.keyPath.isEmpty {

@@ -20,6 +20,7 @@ struct RemoteFile: Identifiable, Hashable, Sendable {
     var owner: String
     var group: String
     var hasHiddenFlag = false
+    var eTag: String? = nil
 
     var id: String { path }
     var isHidden: Bool { hasHiddenFlag || name.hasPrefix(".") }

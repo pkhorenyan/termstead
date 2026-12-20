@@ -173,14 +173,14 @@ final class AppState {
     func searchBrowser(in store: ConnectionStore) -> FileBrowser? {
         guard let tab = store.active else { return nil }
         if !isSidebarHidden, sidebarTab == .files, let browser = focusedFileBrowser,
-           browser.connectionID == tab.id || (browser === localFiles && tab.kind == .sftp) {
+           browser.connectionID == tab.id || (browser === localFiles && tab.kind.isFileBrowser) {
             return browser
         }
         if let browser = focusedFileBrowser, browser.connectionID == tab.id,
-           tab.kind == .sftp {
+           tab.kind.isFileBrowser {
             return browser
         }
-        return tab.kind == .sftp ? tab.fileBrowser : nil
+        return tab.kind.isFileBrowser ? tab.fileBrowser : nil
     }
 
     @discardableResult
@@ -206,7 +206,7 @@ final class AppState {
     func showFiles(afterLoginOf connection: Connection, in store: ConnectionStore,
                    opensFilesAfterLogin: Bool = true) async {
         guard store.active === connection, !connection.preservesSidebarOnLogin else { return }
-        if connection.kind == .sftp {
+        if connection.kind.isFileBrowser {
             guard connection.isLoggedIn else { return }
             showLocalFiles()
             return

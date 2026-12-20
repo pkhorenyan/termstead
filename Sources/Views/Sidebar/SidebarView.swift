@@ -24,7 +24,7 @@ struct SidebarView: View {
     var body: some View {
         @Bindable var appState = appState
         let rail = SidebarTabRail(selection: $appState.sidebarTab, side: side,
-                                  showsLocalFiles: connectionStore.active?.kind == .sftp)
+                                  showsLocalFiles: connectionStore.active?.kind.isFileBrowser == true)
 
         HStack(spacing: 0) {
             if side == .left {
@@ -156,6 +156,10 @@ struct SidebarView: View {
         pendingDeletion = nil
         for session in sessionStore.delete(items) {
             KeychainStore.shared.delete(SSHLaunch.sessionPasswordAccount(session.id))
+            if session.kind == .s3, let identity = session.persistentID {
+                KeychainStore.shared.delete(S3Options.secretAccount(identity))
+                KeychainStore.shared.delete(S3Options.tokenAccount(identity))
+            }
             if session.kind == .vnc, let identity = session.persistentID {
                 KeychainStore.shared.delete(SSHLaunch.vncFilePasswordAccount(identity))
             }
