@@ -15,6 +15,9 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   temporary credentials and multipart uploads. Double-click an object to
   edit a working copy in a Mac app. Termstead asks before replacing the
   object and checks whether it has changed since you opened it.
+- Connect to private S3 endpoints through one or more SSH jump hosts.
+- Copy, move and rename objects and folders on the server. Retry interrupted
+  large file transfers in the same tab from the last completed part.
 
 ### Changed
 
@@ -22,6 +25,12 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   full path, S3 URI or ETag directly from the properties window.
 - Session settings have a simpler header. The S3 form explains Keychain
   storage alongside the secret key and session token.
+
+### Fixed
+
+- S3 now shows objects and folders with the same name separately, protects
+  nonempty objects ending in a slash from empty-folder deletion and downloads
+  gzip-encoded objects byte for byte.
 
 ## [0.17.0] - 2026-12-18
 

@@ -67,9 +67,13 @@ struct S3Signer: Sendable {
         text.addingPercentEncoding(withAllowedCharacters: unreserved)!
     }
 
+    static func copySource(bucket: String, key: String) -> String {
+        "/" + encode(bucket) + "/" + key.components(separatedBy: "/").map(encode).joined(separator: "/")
+    }
+
     // S3 signs the exact percent-encoded key, including literal '+' and '%' bytes.
     func request(_ method: String, bucket: String, key: String, query: [String: String] = [:],
-                 headers: [String: String] = [:], body: Data = Data(), date: Date = Date()) throws -> URLRequest {
+                 headers: [String: String] = [:], body: Data = Data(), payloadDigest: String? = nil, date: Date = Date()) throws -> URLRequest {
         var url = endpoint
         guard let host = endpoint.host, bucket.isEmpty || S3Options.validBucket(bucket) else {
             throw SFTPError.failed("Invalid S3 address.")
@@ -89,7 +93,7 @@ struct S3Signer: Sendable {
         let stamp = date.ISO8601Format(.iso8601.dateSeparator(.omitted).timeSeparator(.omitted))
         let day = String(stamp.prefix(8))
         let scope = "\(day)/\(options.region)/s3/aws4_request"
-        let digest = SHA256.hash(data: body).s3Hex
+        let digest = payloadDigest ?? SHA256.hash(data: body).s3Hex
         var fields = headers
         fields["host"] = hostname + (target.port.map { ":\($0)" } ?? "")
         fields["x-amz-date"] = stamp
@@ -116,6 +120,6 @@ struct S3Signer: Sendable {
     }
 }
 
-private extension Sequence where Element == UInt8 {
+extension Sequence where Element == UInt8 {
     var s3Hex: String { map { String(format: "%02x", $0) }.joined() }
 }

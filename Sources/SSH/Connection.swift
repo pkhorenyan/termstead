@@ -379,13 +379,74 @@ final class Connection: Identifiable {
     @ObservationIgnored private var s3Login: Task<Void, Never>?
     @ObservationIgnored private var s3Session: Session?
 
-    func startS3(_ session: Session) {
+    private(set) var waitingForS3Jump = false
+    @ObservationIgnored private var s3Tunnel: SSHLaunchPlan?
+    @ObservationIgnored private var s3Forwards: [String: Task<String, any Error>] = [:]
+    @ObservationIgnored private var s3Failure: String?
+
+    func startS3(_ session: Session, tunnel: SSHLaunchPlan? = nil) {
+        guard !didClose else { return }
+        guard session.jumps.isEmpty || tunnel != nil else { return fail("Missing SSH route for S3.") }
+        s3Session = session
+        s3Tunnel = tunnel
+        s3Failure = nil
+        s3Login?.cancel()
+        s3Client = nil
+        if let tunnel {
+            waitingForS3Jump = true
+            terminalView.feed(text: "Opening an SSH tunnel to S3…\r\n")
+            start(tunnel)
+            if !state.isRunning { waitingForS3Jump = false }
+        } else {
+            connectS3(session)
+        }
+    }
+
+    /// One private Unix socket per S3 authority. Concurrent listings and file
+    /// transfers share the same pending forward, never an exposed TCP port.
+    private func s3Socket(host: String, port: Int, directory: URL) async throws -> String {
+        guard !didClose, state.isRunning, workDirectory == directory else { throw SFTPError.notReady }
+        let key = "\(host):\(port)"
+        if let pending = s3Forwards[key] { return try await pending.value }
+        let socket = directory.appendingPathComponent("s3-" + String(s3Forwards.count) + "-" + UUID().uuidString.prefix(6)).path
+        let args = try SSHLaunch.socketForwardArguments(socket: socket, host: host, port: port)
+        let task = Task { [weak self] in
+            guard let self, workDirectory == directory else { throw SFTPError.notReady }
+            if let error = await forward(args) { throw SFTPError.failed(ConnectionStore.lastLine(error)) }
+            guard workDirectory == directory, !didClose else { throw SFTPError.notReady }
+            return socket
+        }
+        s3Forwards[key] = task
+        do { return try await task.value }
+        catch {
+            if workDirectory == directory { s3Forwards[key] = nil }
+            throw error
+        }
+    }
+
+    private func s3Failed(_ message: String) {
+        if s3Tunnel != nil, terminalView.process.running {
+            s3Failure = message
+            terminalView.terminate()
+        } else {
+            state = .failed(message)
+        }
+    }
+
+    private func connectS3(_ session: Session) {
         guard !didClose else { return }
         guard let identity = session.persistentID else {
-            state = .failed("Save the S3 session before connecting.")
+            s3Failed("Save the S3 session before connecting.")
             return
         }
-        s3Session = session
+        let route: S3Transport.Route?
+        if s3Tunnel != nil {
+            guard let directory = workDirectory else { return s3Failed("Missing SSH tunnel.") }
+            route = { [weak self] host, port in
+                guard let self else { throw SFTPError.notReady }
+                return try await self.s3Socket(host: host, port: port, directory: directory)
+            }
+        } else { route = nil }
         state = .running
         isLoggedIn = false
         let browser = fileBrowser
@@ -396,14 +457,14 @@ final class Connection: Identifiable {
                                               accessKey: session.user,
                                               secret: keychain.secret(for: S3Options.secretAccount(identity)) ?? "",
                                               token: keychain.secret(for: S3Options.tokenAccount(identity)) ?? "")
-                    return S3Client(signer: signer)
+                    return S3Client(signer: signer, route: route)
                 }
                 guard !Task.isCancelled else { return }
                 self?.s3Client = client
                 let ready = await browser.loadAfterLogin()
                 guard let self, !Task.isCancelled else { return }
                 guard ready else {
-                    state = .failed(browser.problem ?? "Unable to open the S3 bucket.")
+                    s3Failed(browser.problem ?? "Unable to open the S3 bucket.")
                     return
                 }
                 isLoggedIn = true
@@ -411,7 +472,7 @@ final class Connection: Identifiable {
                 browser.sourceReady()
                 onLogin?()
             } catch {
-                if !Task.isCancelled { self?.state = .failed((error as? SFTPError)?.description ?? error.localizedDescription) }
+                if !Task.isCancelled { self?.s3Failed((error as? SFTPError)?.description ?? error.localizedDescription) }
             }
         }
     }
@@ -544,7 +605,7 @@ final class Connection: Identifiable {
     func restart(automatically: Bool = false) {
         reconnect?.cancel()
         reconnect = nil
-        if let s3Session, !state.isRunning { startS3(s3Session); return }
+        if let s3Session, !state.isRunning { startS3(s3Session, tunnel: s3Tunnel); return }
         if let vncLaunch, !state.isRunning {
             if !automatically { reconnectAttempts = 0 }
             terminalView.feed(text: "\r\n")
@@ -579,6 +640,7 @@ final class Connection: Identifiable {
 
     func renameSessionAccount(from oldID: String, to newID: String) {
         plan?.renameSessionAccount(from: oldID, to: newID)
+        s3Tunnel?.renameSessionAccount(from: oldID, to: newID)
         desktopTunnel?.renameSessionAccount(from: oldID, to: newID)
         let oldAccount = SSHLaunch.sessionPasswordAccount(oldID)
         let newAccount = SSHLaunch.sessionPasswordAccount(newID)
@@ -597,11 +659,11 @@ final class Connection: Identifiable {
     func close() {
         didClose = true
         s3Login?.cancel()
-        s3Client = nil
         reconnect?.cancel()
         stopLog()
         stopLoadWatch()
         stopFileBrowser()
+        s3Client = nil
         stopFileAccess()
         // SwiftTerm stops watching the process the moment `terminate` signals
         // it, and the tab's own watch goes here: without this nobody called
@@ -668,6 +730,11 @@ final class Connection: Identifiable {
         guard loginWatch != nil else { return }
         loginWatch?.cancel()
         loginWatch = nil
+        if kind == .s3, let s3Session {
+            waitingForS3Jump = false
+            connectS3(s3Session)
+            return
+        }
         isLoggedIn = true
         didLogIn = true
         if kind != .vnc { reconnectAttempts = 0 }
@@ -778,6 +845,13 @@ final class Connection: Identifiable {
         isLoggedIn = false
         browser?.transfers.sourceDisconnected()
         if kind == .sftp { browser?.resetForNewSource() }
+        if kind == .s3 {
+            waitingForS3Jump = false
+            s3Login?.cancel()
+            s3Client = nil
+            s3Forwards.removeAll()
+            state = .failed(s3Failure ?? "The SSH tunnel to S3 closed. Check the jump hosts and retry.")
+        }
         onEnded?()
         stopLoadWatch()
         serverLoad = nil

@@ -108,17 +108,25 @@ struct S3Tests {
         session.kind = .s3
         session.persistentID = id
         session.s3Options = S3Options()
+        var hop = JumpHost(host: "jump.example.com")
+        hop.auth = .password
+        session.jumps = [hop]
         let group = SessionGroup(id: "group", name: "Test", children: [.session(session.id)])
         let snapshot = SessionSnapshot(tree: [group], sessions: [session], pinnedIDs: [], collapsedGroupIDs: [])
         let document = try SessionArchive.document(snapshot, credentials: [
             .init(sessionID: id, role: "s3Secret", value: "private-key"),
-            .init(sessionID: id, role: "s3Token", value: "temporary-token")
+            .init(sessionID: id, role: "s3Token", value: "temporary-token"),
+            .init(sessionID: id, hopID: hop.id, role: "hopPassword", value: "jump-password")
         ])
         #expect(throws: (any Error).self) { try SessionArchive.encode(document) }
         let encrypted = try SessionArchive.encode(document, password: "example")
         let contents = try SessionArchive.decode(encrypted, password: "example")
         let result = try SessionTransfer.plan(contents, into: .empty, conflict: .skip)
-        #expect(Set(result.secrets.map(\.account)) == [S3Options.secretAccount(id), S3Options.tokenAccount(id)])
+        let imported = try #require(result.added.first?.jumps.first)
+        #expect(imported.host == hop.host)
+        #expect(Set(result.secrets.map(\.account)) == [
+            S3Options.secretAccount(id), S3Options.tokenAccount(id), SSHLaunch.hopPasswordAccount(imported.id)
+        ])
     }
 
     @MainActor
@@ -277,5 +285,171 @@ struct S3Tests {
         #expect(tab.fileBrowser.transferClient is S3Client)
         let file = try #require(tab.fileBrowser.files.first { $0.name == "access.log" })
         #expect(tab.fileBrowser.s3URI(file) == "s3://termstead-lab/logs/access.log")
+    }
+
+    @MainActor
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_JUMP"] != nil))
+    func jumpReachesPrivateEndpoint() async throws {
+        let knownHosts = try #require(ProcessInfo.processInfo.environment["TERMSTEAD_S3_JUMP"])
+        let id = UUID()
+        let keychain = KeychainStore(service: "com.pavelkhorenyan.termstead.tests.\(id)")
+        let account = S3Options.secretAccount(id)
+        try #require(keychain.set("example-secret", for: account))
+        defer { keychain.delete(account) }
+        var session = Session(id: "jump-s3", user: "example", host: "http://127.0.0.1:19992",
+                              port: 19992, icon: .cloud, auth: .password)
+        session.kind = .s3
+        session.persistentID = id
+        session.s3Options = S3Options(bucket: "termstead-lab")
+        session.jumps = [JumpHost(host: "lab@127.0.0.1:19991")]
+        var plan = try SSHLaunch.plan(tunnelFor: session, sessions: [:])
+        plan.config = "Host *\n  BatchMode yes\n  StrictHostKeyChecking yes\n  UserKnownHostsFile \"\(knownHosts)\"\n" + plan.config
+        let tab = Connection(sessionID: session.id, title: session.id, address: session.address,
+                             keyDescription: "S3", keychain: keychain, kind: .s3, sessionIdentity: id)
+        defer { tab.close() }
+        tab.startS3(session, tunnel: plan)
+        for _ in 0..<400 {
+            if tab.isLoggedIn || !tab.state.isRunning { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try #require(tab.isLoggedIn, "\(String(describing: tab.state))")
+        #expect(tab.fileBrowser.files.contains { $0.name == "logs" })
+        let storage = try #require(tab.fileBrowser.transferClient as? S3Client)
+        #expect(try await !storage.list("/logs").files.isEmpty)
+        tab.close()
+        await #expect(throws: (any Error).self) { try await storage.list("/") }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_LAB"] == "1"))
+    func rawBytesAndOverlappingKeys() async throws {
+        let storage = try client(bucket: "termstead-lab")
+        let folder = "/edge-" + UUID().uuidString
+        let data = Data([31,139,8,0,0,0,0,0,0,3,203,72,205,201,201,7,0,134,166,16,54,5,0,0,0])
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let name = folder + "/item"
+        try await storage.send("PUT", storage.object(name), headers: ["content-encoding": "gzip"], body: data)
+        try await storage.send("PUT", storage.object(name + "/"), body: Data("payload".utf8))
+        let items = try await storage.list(folder).files
+        #expect(Set(items.map(\.path)) == Set([name, name + "/"]))
+        try await storage.download(name, recursive: false, to: temp, as: "data.gz")
+        #expect(try Data(contentsOf: temp.appendingPathComponent("data.gz")) == data)
+        await #expect(throws: SFTPError.self) { try await storage.removeDirectory(name + "/") }
+        let payload = try #require(try await storage.list(name).files.first)
+        #expect(payload.size == 7)
+        try await storage.download(payload.path, recursive: false, to: temp, as: "payload")
+        #expect(try String(contentsOf: temp.appendingPathComponent("payload"), encoding: .utf8) == "payload")
+        try await storage.removeFile(payload.path)
+        try await storage.removeFile(name)
+    }
+
+    @Test func adaptiveSizes() throws {
+        let mib: Int64 = 1 << 20
+        #expect(try S3Client.partSize(mib) == 16 * mib)
+        for size in [160_001 * mib, 1_048_576 * mib, 51_200_000 * mib] {
+            let part = try S3Client.partSize(size)
+            #expect(part <= 5120 * mib)
+            #expect((size + part - 1) / part <= 10_000)
+        }
+        #expect(throws: SFTPError.self) { try S3Client.partSize(51_200_000 * mib + 1) }
+        #expect(S3Signer.copySource(bucket: "sample", key: "t/+/a b%.txt") == "/sample/t/%2B/a%20b%25.txt")
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_LAB"] == "1"))
+    func serverSideOperations() async throws {
+        let storage = try client(bucket: "termstead-lab")
+        let folder = "/copy-" + UUID().uuidString
+        let child = folder + "/original"
+        let key = child + "/имя + %.txt"
+        let payload = Data("a small object".utf8)
+        try await storage.makeDirectory(child)
+        try await storage.send("PUT", storage.object(key), body: payload)
+        let file = try #require(try await storage.list(child).files.first)
+        let copy = folder + "/duplicate"
+        try await storage.copy(file, to: copy, move: false)
+        #expect(try await storage.send("GET", storage.object(copy)).0 == payload)
+        await #expect(throws: SFTPError.self) { try await storage.copy(file, to: copy, move: true) }
+        #expect(try await storage.send("GET", storage.object(key)).0 == payload)
+        let dir = try #require(try await storage.list(folder).files.first { $0.kind == .directory })
+        await #expect(throws: SFTPError.self) { try await storage.copy(dir, to: child + "/nested", move: true) }
+        try await storage.rename(child, to: folder + "/new")
+        #expect(try await storage.list(child).files.isEmpty)
+        let moved = try #require(try await storage.list(folder + "/new").files.first)
+        #expect(try await storage.send("GET", storage.object(moved.path)).0 == payload)
+        try await storage.removeFile(moved.path)
+        try await storage.removeDirectory(folder + "/new")
+        try await storage.removeFile(copy)
+    }
+
+    @MainActor
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_FAULTS"] == "1"))
+    func retryContinuesBothDirections() async throws {
+        // The loopback relay rejects a repeat of part 1 in either direction.
+        let storage = S3Client(signer: try S3Signer(endpoint: "http://127.0.0.1:19093",
+            options: S3Options(bucket: "termstead-lab"), accessKey: "example", secret: "example-secret"))
+        let browser = FileBrowser(connection: nil)
+        browser.clientOverride = storage
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { browser.stop(); try? FileManager.default.removeItem(at: temp) }
+        let folder = "/resume-" + UUID().uuidString
+        let name = "large.bin"
+        let url = temp.appendingPathComponent(name)
+        let data = Data(repeating: 65, count: 16 * 1024 * 1024) + Data(repeating: 42, count: 34567)
+        try data.write(to: url)
+        try await storage.makeDirectory(folder)
+        await browser.load(folder)
+
+        func retryAfterFailure() async throws {
+            let item = try #require(browser.activities.last)
+            var retried = false
+            for _ in 0..<900 {
+                try await Task.sleep(for: .milliseconds(20))
+                guard let activity = browser.activities.first(where: { $0.id == item.id }) else { break }
+                switch activity.state {
+                case .failed(let reason):
+                    try #require(!retried && reason.contains("503"), "\(reason)")
+                    retried = true
+                    browser.transfers.retry([item.id])
+                case .done:
+                    #expect(retried)
+                    return
+                default: break
+                }
+            }
+            throw SFTPError.failed("Timed out waiting for retry.")
+        }
+
+        browser.upload([url])
+        try await retryAfterFailure()
+        let file = try #require(try await storage.list(folder).files.first)
+        try FileManager.default.removeItem(at: url)
+        browser.downloadsDirectory = temp
+        browser.download(file)
+        try await retryAfterFailure()
+        let identical = try Data(contentsOf: url) == data
+        #expect(identical)
+        try await storage.removeFile(file.path)
+        try await storage.removeDirectory(folder)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_LAB"] == "1"))
+    func changedObjectCannotBeSplicedIntoPartialFile() async throws {
+        let storage = try client(bucket: "termstead-lab")
+        let path = "/version-" + UUID().uuidString
+        let object = try storage.object(path)
+        let (_, first) = try await storage.send("PUT", object, body: Data("first".utf8))
+        let tag = try #require(first.value(forHTTPHeaderField: "ETag"))
+        let partial = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let saved = Data("fi".utf8)
+        try saved.write(to: partial)
+        defer { try? FileManager.default.removeItem(at: partial) }
+        try await storage.send("PUT", object, body: Data("other".utf8))
+        await #expect(throws: SFTPError.self) {
+            try await storage.downloadParts(object, size: 5, tag: tag, to: partial, offset: 2, progress: nil)
+        }
+        #expect(try Data(contentsOf: partial) == saved)
+        try await storage.removeFile(path)
     }
 }

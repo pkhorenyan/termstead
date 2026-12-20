@@ -377,7 +377,7 @@ struct Session: Identifiable, Hashable, Codable, Sendable {
 
     /// Status bar form, which always shows the port and the key type.
     var statusAddress: String {
-        if kind == .s3 { return address }
+        if kind == .s3 { return subtitle }
         // Telnet has no user of its own: the server asks for one on screen.
         if kind == .telnet || kind == .vnc {
             let base = "\(kind.rawValue) \(host):\(port)"

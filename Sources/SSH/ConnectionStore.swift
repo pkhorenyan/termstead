@@ -448,7 +448,12 @@ final class ConnectionStore {
     private func start(_ connection: Connection, session: Session, in store: SessionStore) {
         // Before it starts, so the log has the login too.
         if session.kind == .s3 {
-            connection.startS3(session)
+            do {
+                let tunnel = session.jumps.isEmpty ? nil : try Self.tunnelPlan(for: session, in: store)
+                connection.startS3(session, tunnel: tunnel)
+            } catch {
+                connection.fail(String(describing: error))
+            }
             return
         }
         if session.logs { startLog(connection) }

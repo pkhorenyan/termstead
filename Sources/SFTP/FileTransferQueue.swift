@@ -44,6 +44,8 @@ final class FileTransferQueue {
         var confirmedDestination: RemoteFile?
         var needsNewChoice = false
         var partial: PartialTransfer?
+        var multipart: S3UploadCheckpoint?
+        var downloaded: LocalFileVersion?
     }
 
     private struct PartialTransfer {
@@ -158,6 +160,9 @@ final class FileTransferQueue {
 
     func forget(_ id: UUID) {
         guard let job = jobs.removeValue(forKey: id) else { return }
+        if let upload = job.multipart, let storage = browser?.client as? S3Client {
+            Task { await upload.discard(using: storage) }
+        }
         if let partial = job.partial {
             let target = cleanupTarget(for: job.operation, journal: partial.journal)
             Task { await partial.stage.discard(using: target) }
@@ -328,15 +333,26 @@ final class FileTransferQueue {
         let finalPath = RemotePath.join(destination.path, finalName)
         let browser = self.browser
         let s3Progress = client is S3Client ? Progress(totalUnitCount: size ?? 0) : nil
+        if target is S3Client, kind == .file, jobs[id]?.multipart == nil {
+            jobs[id]?.multipart = S3UploadCheckpoint()
+        }
+        let checkpoint = jobs[id]?.multipart
         let transfer: (String, Int64, Int64?) async throws -> Void = { stage, offset, sourceSize in
             let stagedFile = RemotePath.join(stage, name)
+            let initial = await checkpoint?.completedBytes ?? offset
+            s3Progress?.completedUnitCount = initial
             try await self.withProgress(id, size: sourceSize ?? (kind == .file ? size : nil),
-                                        target: target, stage: stage, name: name, resumedAt: offset, network: s3Progress) {
+                                        target: target, stage: stage, name: name, resumedAt: initial, network: s3Progress) {
                 if let storage = client as? S3Client {
                     switch operation {
                     case .upload(let url, _):
-                        try await storage.put(url, at: finalPath, replacing: replacing ? existing : nil, progress: s3Progress)
+                        try await storage.put(url, at: finalPath, replacing: replacing ? existing : nil, progress: s3Progress, checkpoint: checkpoint)
                     case .download(let file, _, _):
+                        if let sourceSize {
+                            try await storage.downloadParts(storage.object(file.path), size: sourceSize, tag: file.eTag,
+                                to: URL(fileURLWithPath: stagedFile), offset: offset, progress: s3Progress)
+                            return
+                        }
                         try await storage.fetch(file.path, recursive: file.kind == .directory,
                                                 to: URL(fileURLWithPath: stage), as: name, progress: s3Progress)
                     }
@@ -379,6 +395,10 @@ final class FileTransferQueue {
         }
         if target is S3Client {
             try await transfer(destination.path, 0, nil)
+        } else if client is S3Client, case .download(let file, _, _) = operation,
+                  file.kind == .file, file.eTag != nil {
+            try await downloadS3(id, file: file, folder: destination.path, revision: revision,
+                                 transfer: transfer, publish: publish)
         } else if let sftp = client as? SFTPClient, kind == .file {
             try await runResumable(id, operation: operation, client: sftp, target: target,
                                    folder: destination.path, revision: revision, transfer: transfer, publish: publish)
@@ -413,6 +433,51 @@ final class FileTransferQueue {
                 throw SFTPError.failed("The source is no longer a regular file.")
             }
             return .remote(current)
+        }
+    }
+
+    /// Reuse a private staging file only when its identity, timestamps and
+    /// size still match the last failed attempt. Each range also pins the ETag.
+    private func downloadS3(_ id: UUID, file: RemoteFile, folder: String, revision: UUID,
+                            transfer: (String, Int64, Int64?) async throws -> Void,
+                            publish: (String) async throws -> Void) async throws {
+        let local = LocalFiles()
+        var partial = jobs[id]?.partial
+        jobs[id]?.partial = nil
+        var offset: Int64 = 0
+        if let previous = partial {
+            let url = URL(fileURLWithPath: RemotePath.join(previous.stage.path, file.name))
+            if previous.folder == folder, previous.source == .remote(file),
+               let version = jobs[id]?.downloaded, version.size > 0, version.size < file.size,
+               LocalFileVersion(url) == version {
+                offset = version.size
+            } else {
+                await previous.stage.discard(using: local)
+                partial = nil
+            }
+        }
+        let stage: TransferStage
+        if let partial { stage = partial.stage }
+        else { stage = try await TransferStage.create(in: folder, on: local) }
+        let url = URL(fileURLWithPath: RemotePath.join(stage.path, file.name))
+        do {
+            try Task.checkCancellation()
+            try await transfer(stage.path, offset, file.size)
+            guard LocalFileVersion(url)?.size == file.size else {
+                throw SFTPError.failed("The downloaded object size does not match the listing.")
+            }
+            try await publish(stage.path)
+            await stage.discard(using: local)
+        } catch {
+            if !Task.isCancelled, !stopped, revision == sourceRevision, jobs[id] != nil,
+               let version = LocalFileVersion(url), version.size > 0, version.size < file.size,
+               version.size.isMultiple(of: S3Client.downloadBlockSize) {
+                jobs[id]?.partial = PartialTransfer(stage: stage, folder: folder, source: .remote(file), journal: nil)
+                jobs[id]?.downloaded = version
+            } else {
+                await stage.discard(using: local)
+            }
+            throw error
         }
     }
 

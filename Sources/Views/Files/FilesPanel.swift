@@ -210,6 +210,9 @@ struct FileBrowserView: View {
 
     @State private var pathText = ""
     @State private var renaming: RemoteFile?
+    @State private var serverItems: [RemoteFile] = []
+    @State private var serverDestination = ""
+    @State private var movingOnServer = false
     @State private var newName = ""
     @State private var creatingFolder = false
     @State private var properties: RemoteFile?
@@ -354,6 +357,20 @@ struct FileBrowserView: View {
                 renaming = nil
             }
             Button("Cancel", role: .cancel) { renaming = nil }
+        }
+        .alert(movingOnServer ? "Move on S3" : "Copy on S3", isPresented: Binding(
+            get: { !serverItems.isEmpty }, set: { if !$0 { serverItems = [] } }
+        )) {
+            TextField("Destination path", text: $serverDestination)
+            Button(movingOnServer ? "Move" : "Copy") {
+                browser.copyOnServer(serverItems, to: serverDestination, move: movingOnServer)
+                serverItems = []
+            }
+            .disabled(!serverDestination.hasPrefix("/"))
+            Button("Cancel", role: .cancel) { serverItems = [] }
+        } message: {
+            Text(serverItems.count == 1 ? "Enter a path including the new name, or end with / to keep the name. Existing items are kept."
+                                        : "Enter a destination folder for these items. Existing items are kept.")
         }
         .alert("New Folder", isPresented: $creatingFolder) {
             TextField("Name", text: $newName)
@@ -828,19 +845,21 @@ struct FileBrowserView: View {
                     browser.downloadToDownloads(browser.filesForAction(on: file), refresh: appState.localFiles)
                 }
                 .disabled(browser.atBucketList)
-                Button("Copy") { browser.copySelected() }
+                Button(browser.isS3 ? "Copy for Finder" : "Copy") { browser.copySelected() }
                     .disabled(file.kind == .symlink || browser.atBucketList)
                 if file.kind == .directory {
                     Button("Paste Into Folder") { browser.paste(into: file.path) }
                 }
                 Divider()
-                if !browser.isS3 {
+                if browser.isS3 && !browser.atBucketList {
+                    Button("Copy on S3…") { chooseServerDestination(file, move: false) }
+                    Button("Move on S3…") { chooseServerDestination(file, move: true) }
+                }
+                if !browser.atBucketList {
                     Button("Rename…") {
                         newName = file.name
                         renaming = file
                     }
-                }
-                if !browser.atBucketList {
                     Button("Delete…", role: .destructive) { pendingDeletion = browser.filesForAction(on: file) }
                 }
                 if let uri = browser.s3URI(file) {
@@ -856,6 +875,14 @@ struct FileBrowserView: View {
                     NSPasteboard.general.setString(file.path, forType: .string)
                 }
             }
+    }
+
+    private func chooseServerDestination(_ file: RemoteFile, move: Bool) {
+        let items = browser.filesForAction(on: file)
+        movingOnServer = move
+        let folder = browser.path ?? "/"
+        serverDestination = items.count == 1 ? RemotePath.join(folder, file.name) : folder
+        serverItems = items
     }
 
     private var deleteTitle: String {

@@ -134,9 +134,23 @@
   changes or **Keep Local** to keep them on your Mac. Termstead checks the
   object's ETag before replacing it. Use the arrow to download to the Local
   panel or **Download to Downloads** to save directly to Downloads.
-  Uploads over 16 MiB use multipart transfers. Retry starts a new transfer.
-  You can delete objects and empty folders. Bucket administration and
-  moving objects are outside the current feature set.
+  For private endpoints, add **Jump hosts** in the S3 session. Use the
+  endpoint name as seen from the last SSH host. Termstead keeps the
+  original host name for HTTPS and request signing.
+
+  **Copy on S3**, **Move on S3** and **Rename** work on objects and folders
+  without downloading them to your Mac. Enter a full path or end the path
+  with `/` to keep the name. Paths start inside the configured bucket, or
+  with `/bucket/` if the session lists buckets. Moves copy, verify and then
+  delete the originals. If interrupted, check both locations before retrying.
+  **Copy for Finder** still downloads a local copy.
+
+  After a failed large file transfer, use **Retry** in the same tab to
+  continue from the last completed part. Downloads use ranges and check
+  the object ETag. Uploads over 16 MiB use multipart transfers with part
+  sizes that grow for large files. Closing the tab discards retry state.
+  You can delete objects and empty folders. Bucket administration is
+  outside the current feature set.
 - **SFTP beside the terminal and VNC desktop.** The SFTP tab reuses an SSH
   terminal's connection. A VNC tab opens its configured SSH file connection in
   the background, with separate credentials. When enabled, the sidebar opens on

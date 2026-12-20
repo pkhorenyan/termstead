@@ -236,7 +236,7 @@ struct PaneView: View {
             } else if let connection = connectionStore.active(in: pane),
                       connection.kind.isFileBrowser, connection.isLoggedIn {
                 sftpContent(connection)
-            } else if let connection = connectionStore.active(in: pane), connection.kind == .s3 {
+            } else if let connection = connectionStore.active(in: pane), connection.kind == .s3, !connection.waitingForS3Jump {
                 VStack(spacing: 12) {
                     if case .failed(let reason) = connection.state {
                         Text(reason).multilineTextAlignment(.center)

@@ -488,10 +488,9 @@ struct FileBrowserOrderingTests {
         try await wait {
             browser.activities.contains { ($0.transferRate ?? 0) > 0 && ($0.transferETA ?? 0) > 0 }
         }
-        try await wait {
-            files.allSatisfy { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0.name).path) }
-        }
-        #expect(browser.activities.count(where: { $0.state == .done }) == 2)
+        // The atomic rename precedes stage cleanup and the queue's completion notification.
+        try await wait { browser.activities.count(where: { $0.state == .done }) == 2 }
+        #expect(files.allSatisfy { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0.name).path) })
     }
 
     @Test func copyToDownloadsRejectsItselfAndAncestorsButContinuesTheBatch() async throws {

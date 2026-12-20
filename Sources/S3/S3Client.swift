@@ -1,49 +1,18 @@
 import Foundation
 import CryptoKit
 
-/// Never forward a signed request (in particular its session token) to a redirect.
-final class S3TaskDelegate: NSObject, URLSessionDownloadDelegate {
-    let progress: Progress?
-    let offset: Int64
-
-    init(_ progress: Progress? = nil, offset: Int64 = 0) {
-        self.progress = progress
-        self.offset = offset
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
-                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
-        progress?.completedUnitCount = offset + totalBytesSent
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
-                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        progress?.completedUnitCount = totalBytesWritten
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
-}
-
 struct S3Client: FileSource {
     let signer: S3Signer
     let isLocal = false
     var showsBuckets: Bool { signer.options.bucket.isEmpty }
 
-    private static let transport: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.urlCredentialStorage = nil
-        config.urlCache = nil
-        config.timeoutIntervalForResource = 86400
-        return URLSession(configuration: config)
-    }()
+    let transport: S3Transport
+    init(signer: S3Signer, route: S3Transport.Route? = nil) {
+        self.signer = signer
+        transport = S3Transport(route: route)
+    }
 
-    struct Object: Sendable {
+    struct Object: Sendable, Equatable {
         var bucket: String
         var key: String
     }
@@ -65,10 +34,11 @@ struct S3Client: FileSource {
     }
 
     func object(_ path: String) throws -> Object {
-        let value = try resolve(path)
+        var value = try resolve(path)
         guard !value.bucket.isEmpty, !value.key.isEmpty else {
             throw SFTPError.failed("Open a bucket first. Bucket operations are not supported.")
         }
+        if path.hasSuffix("/") { value.key += "/" }
         return value
     }
 
@@ -84,7 +54,7 @@ struct S3Client: FileSource {
             switch http.statusCode {
             case 301, 307: hint = "Check your endpoint and region."
             case 401, 403: hint = "Check the keys, region and permissions. If listing buckets is denied, specify a bucket."
-            case 409, 412: hint = "The destination changed. Refresh and retry."
+            case 409, 412: hint = "The object changed. Refresh and retry."
             default: hint = ""
             }
             throw SFTPError.failed("S3 \(http.statusCode) \(code.prefix(80)) \(hint)")
@@ -94,11 +64,12 @@ struct S3Client: FileSource {
 
     @discardableResult
     func send(_ method: String, _ target: Object, query: [String: String] = [:], headers: [String: String] = [:],
-              body: Data = Data(), delegate: S3TaskDelegate = S3TaskDelegate()) async throws -> (Data, HTTPURLResponse) {
+              body: Data = Data(), progress: Progress? = nil, offset: Int64 = 0,
+              slice: S3Transport.Slice? = nil) async throws -> (Data, HTTPURLResponse) {
         try Task.checkCancellation()
         let request = try signer.request(method, bucket: target.bucket, key: target.key,
-                                         query: query, headers: headers, body: body)
-        let (data, response) = try await Self.transport.data(for: request, delegate: delegate)
+                                         query: query, headers: headers, body: body, payloadDigest: slice?.digest)
+        let (data, response) = try await transport.perform(request, slice: slice, progress: progress, offset: offset)
         return (data, try Self.check(response, data))
     }
 
@@ -117,19 +88,35 @@ struct S3Client: FileSource {
         var files: [RemoteFile] = []
         var query = folder.bucket.isEmpty ? [:] : ["list-type": "2", "prefix": prefix, "delimiter": "/", "encoding-type": "url"]
         var tokens = Set<String>()
-        var names = Set<String>()
+        var names: [String: Int] = [:]
+        var payload: RemoteFile?
         while true {
             let (body, _) = try await send("GET", Object(bucket: folder.bucket, key: ""), query: query)
             let page = try Self.page(body, directory: directory, prefix: prefix, buckets: folder.bucket.isEmpty)
             for entry in page.files {
-                guard names.insert(entry.name).inserted else {
-                    throw SFTPError.failed("Several S3 keys map to “\(entry.name)”. This folder cannot be represented safely.")
+                if entry.kind == .file && entry.path.hasSuffix("/") { payload = entry; continue }
+                var item = entry
+                // A prefix and an object may share the same visible name. Keep
+                // the slash on the folder so selection and actions stay distinct.
+                if let index = names[entry.name] {
+                    guard files[index].kind != entry.kind,
+                          files[index].name.utf8.elementsEqual(entry.name.utf8) else {
+                        throw SFTPError.failed("Several keys map to the same file name.")
+                    }
+                    if item.kind == .directory { item.path += "/" }
+                    else { files[index].path += "/" }
                 }
-                files.append(entry)
+                names[item.name] = files.count
+                files.append(item)
             }
             guard let next = page.next else { break }
             guard !next.isEmpty, tokens.insert(next).inserted else { throw SFTPError.failed("Invalid S3 pagination.") }
             query["continuation-token"] = next
+        }
+        if var payload {
+            var n = 1
+            while names[payload.name] != nil { n += 1; payload.name = "Folder object (\(n))" }
+            files.insert(payload, at: 0)
         }
         return (directory, files)
     }
@@ -150,7 +137,16 @@ struct S3Client: FileSource {
                 guard let decoded = key.removingPercentEncoding else { throw malformed }
                 key = decoded
             }
-            if !buckets && !folder && key == prefix { return } // folder marker
+            if !buckets && !folder && key == prefix {
+                // A trailing slash does not imply a disposable folder marker.
+                guard let size = Int64(node.childValue("Size") ?? ""), size >= 0 else { throw malformed }
+                if size > 0 {
+                    files.append(RemoteFile(name: "Folder object", path: directory + "/", kind: .file,
+                                            size: size, modified: precise.date(from: node.childValue("LastModified") ?? ""),
+                                            permissions: "", owner: "", group: "", eTag: node.childValue("ETag")))
+                }
+                return
+            }
             guard key.utf8.starts(with: prefix.utf8) else { throw malformed }
             var name = String(decoding: key.utf8.dropFirst(prefix.utf8.count), as: UTF8.self)
             if folder && !buckets && name.hasSuffix("/") { name.removeLast() }
@@ -185,7 +181,7 @@ struct S3Client: FileSource {
     @discardableResult
     func fetch(_ remote: String, recursive: Bool, to directory: URL, as name: String, progress: Progress?) async throws -> String? {
         try Task.checkCancellation()
-        let source = try object(remote)
+        let source = try object(recursive && remote.hasSuffix("/") ? String(remote.dropLast()) : remote)
         guard Self.validComponent(name) else { throw SFTPError.failed("Invalid download name.") }
         let destination = directory.appendingPathComponent(name, isDirectory: recursive)
         if recursive {
@@ -195,19 +191,55 @@ struct S3Client: FileSource {
             }
             return nil
         }
-        let request = try signer.request("GET", bucket: source.bucket, key: source.key,
-                                         headers: ["accept-encoding": "identity"])
-        let (temp, response) = try await Self.transport.download(for: request, delegate: S3TaskDelegate(progress))
-        defer { try? FileManager.default.removeItem(at: temp) }
-        let http = try Self.check(response, Data())
-        let length = try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize
-        if let expected = http.value(forHTTPHeaderField: "Content-Length").flatMap(Int.init),
-           length != expected {
-            throw SFTPError.failed("The downloaded object size does not match the server response.")
+        let (_, http) = try await send("HEAD", source)
+        guard let size = http.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init), size >= 0 else {
+            throw SFTPError.failed("Missing S3 object size.")
         }
-        try Task.checkCancellation()
-        try FileManager.default.moveItem(at: temp, to: destination)
-        return http.value(forHTTPHeaderField: "ETag")
+        let tag = http.value(forHTTPHeaderField: "ETag")
+        let temporary = directory.appendingPathComponent(".termstead-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let actual = try await downloadParts(source, size: size, tag: tag, to: temporary, offset: 0, progress: progress)
+        try FileManager.default.moveItem(at: temporary, to: destination)
+        return actual
+    }
+
+    static let downloadBlockSize: Int64 = 16 * 1024 * 1024
+
+    /// Append only complete, validated ranges. Never splice two versions together.
+    @discardableResult
+    func downloadParts(_ source: Object, size: Int64, tag: String?, to url: URL, offset: Int64,
+                       progress: Progress?) async throws -> String? {
+        let chunk = Self.downloadBlockSize
+        guard size >= 0, offset >= 0, offset <= size,
+              (size <= chunk && offset == 0) || tag?.isEmpty == false else {
+            throw SFTPError.failed("Missing ETag for a ranged download.")
+        }
+        let fd = open(url.path, O_WRONLY | O_NOFOLLOW | (offset == 0 ? O_CREAT | O_EXCL : O_APPEND), 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let output = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? output.close() }
+        guard try output.seekToEnd() == offset else { throw SFTPError.failed("The partial file changed.") }
+        var position = offset
+        var actual: String?
+        repeat {
+            let count = min(chunk, size - position)
+            var headers = ["accept-encoding": "identity"]
+            if let tag { headers["if-match"] = tag }
+            let range = "\(position)-\(position + count - 1)"
+            if count != size { headers["range"] = "bytes=" + range }
+            let (bytes, response) = try await send("GET", source, headers: headers, progress: progress, offset: position)
+            actual = response.value(forHTTPHeaderField: "ETag")
+            guard bytes.count == count, tag == nil || actual == tag,
+                  count == size || (response.statusCode == 206 &&
+                      response.value(forHTTPHeaderField: "Content-Range") == "bytes \(range)/\(size)") else {
+                throw SFTPError.failed("The S3 object changed or the server returned an invalid range.")
+            }
+            try Task.checkCancellation()
+            try output.write(contentsOf: bytes)
+            position += count
+        } while position < size
+        try output.close()
+        return actual
     }
 
     func makeDirectory(_ path: String) async throws {
@@ -217,16 +249,25 @@ struct S3Client: FileSource {
     }
 
     func removeDirectory(_ path: String) async throws {
-        var target = try object(path)
+        var target = try object(path.hasSuffix("/") ? String(path.dropLast()) : path)
         guard try await list(path).files.isEmpty else { throw SFTPError.failed("Only empty folders can be deleted.") }
         target.key += "/"
-        try await send("DELETE", target)
+        let (_, marker) = try await send("HEAD", target)
+        guard marker.value(forHTTPHeaderField: "Content-Length") == "0",
+              let tag = marker.value(forHTTPHeaderField: "ETag"), !tag.isEmpty else {
+            throw SFTPError.failed("The folder object contains data or cannot be verified.")
+        }
+        try await send("DELETE", target, headers: ["if-match": tag])
     }
 
     func removeFile(_ path: String) async throws { try await send("DELETE", object(path)) }
 
     func rename(_ path: String, to newPath: String) async throws {
-        throw SFTPError.failed("S3 objects cannot be moved in Termstead yet.")
+        let items = try await list(RemotePath.parent(of: path)).files
+        guard let file = items.first(where: { $0.path == path }) else {
+            throw SFTPError.failed("The source changed. Refresh and retry.")
+        }
+        try await copy(file, to: newPath, move: true)
     }
 
     func replace(_ remote: String, with local: URL, matching expectedContents: SHA256Digest?) async throws {

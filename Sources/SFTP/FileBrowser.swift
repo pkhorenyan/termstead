@@ -264,7 +264,7 @@ final class FileBrowser {
     var canUpload: Bool { path != nil && !atBucketList }
     func s3URI(_ file: RemoteFile) -> String? {
         guard let storage = client as? S3Client, let target = try? storage.resolve(file.path) else { return nil }
-        return "s3://" + target.bucket + "/" + target.key + (file.kind == .directory && !target.key.isEmpty ? "/" : "")
+        return "s3://" + target.bucket + "/" + target.key + ((file.kind == .directory || file.path.hasSuffix("/")) && !target.key.isEmpty ? "/" : "")
     }
     var canFollowTerminal: Bool { localSource == nil && !isS3 && connection?.kind != .sftp }
     /// This Mac's files, for a local terminal.
@@ -549,27 +549,54 @@ final class FileBrowser {
 
     func rename(_ file: RemoteFile, to name: String) {
         guard let client, let name = Self.validName(name), name != file.name else { return }
-        let target = RemotePath.join(RemotePath.parent(of: file.path), name)
+        let parent = isS3 && file.kind == .file && file.path.hasSuffix("/") ? String(file.path.dropLast()) : RemotePath.parent(of: file.path)
+        let target = RemotePath.join(parent, name)
         let listing = loadRequest
         Task {
-            await perform("Rename to “\(name)”") { try await client.rename(file.path, to: target) }
+            let renamed = await perform("Rename to “\(name)”") {
+                if let storage = client as? S3Client { try await storage.copy(file, to: target, move: true) }
+                else { try await client.rename(file.path, to: target) }
+            }
             guard isCurrent(listing) else { return }
             let refresh = beginLoad()
             await load(path, request: refresh)
-            if isCurrent(refresh) { selection = target }
+            if renamed && isCurrent(refresh) { selection = target }
+        }
+    }
+
+    func copyOnServer(_ files: [RemoteFile], to destination: String, move: Bool) {
+        guard let storage = transferClient as? S3Client, !atBucketList, !files.isEmpty else { return }
+        let directory = path
+        let revision = sourceRevision
+        Task {
+            for file in files {
+                guard !stopped, revision == sourceRevision else { return }
+                let verb = move ? "Move" : "Copy"
+                await perform("\(verb) “\(file.name)”") {
+                    let target = files.count == 1 && !destination.hasSuffix("/")
+                        ? destination : RemotePath.join(destination, file.name)
+                    try await storage.copy(file, to: target, move: move)
+                }
+            }
+            if revision == sourceRevision, path == directory, !isLoading { await load(directory) }
         }
     }
 
     func canMove(_ files: [RemoteFile], into folder: String) -> Bool {
-        !isS3 && !stopped && transferClient != nil && !files.isEmpty && files.allSatisfy { file in
-            RemotePath.parent(of: file.path) != folder &&
-                file.path != folder && !folder.hasPrefix(file.path + "/")
+        !atBucketList && !stopped && transferClient != nil && !files.isEmpty && files.allSatisfy { file in
+            let source = file.path.hasSuffix("/") ? String(file.path.dropLast()) : file.path
+            return RemotePath.parent(of: source) != folder &&
+                source != folder && !folder.hasPrefix(source + "/")
         }
     }
 
     @discardableResult
     func move(_ files: [RemoteFile], into folder: String) -> Bool {
         guard canMove(files, into: folder), let client = transferClient else { return false }
+        if isS3 {
+            copyOnServer(files, to: folder.hasSuffix("/") ? folder : folder + "/", move: true)
+            return true
+        }
         let directory = path
         let revision = sourceRevision
         Task {

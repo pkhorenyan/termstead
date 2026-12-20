@@ -504,6 +504,7 @@ struct SessionSheet: View {
                                 label: \.rawValue, title: "Bucket addressing")
             }
             InsetNote(text: "Use an HTTPS endpoint without a bucket or path. HTTP is allowed on localhost for testing. If you cannot list buckets, enter the bucket name.")
+            jumpHostsSection
         }
     }
 
@@ -947,7 +948,8 @@ struct SessionSheet: View {
                     chip(jump.hostPart, background: theme.elevated, foreground: theme.text)
                 }
                 Text("→").foregroundStyle(theme.textMuted.color).font(SBFont.mono(12))
-                chip(host.isEmpty ? "…" : host,
+                let destination = kind == .s3 ? S3Options.endpoint(endpoint)?.host ?? endpoint : host
+                chip(destination.isEmpty ? "…" : destination,
                      background: theme.accent, foreground: theme.accent, tinted: true)
             }
         }
@@ -1103,7 +1105,7 @@ struct SessionSheet: View {
         }
         guard saveToKeychain else { return }
 
-        if authMode == .password || (!kind.hasTerminal && !kind.usesSSHAuthentication), !password.isEmpty {
+        if kind != .s3, authMode == .password || (!kind.hasTerminal && !kind.usesSSHAuthentication), !password.isEmpty {
             keychain.set(password, for: SSHLaunch.sessionPasswordAccount(sessionID))
         }
         if kind.usesSSHAuthentication, authMode == .key, !passphrase.isEmpty, let passphraseAccount {
@@ -1168,7 +1170,6 @@ struct SessionSheet: View {
             session.user = accessKey.trimmingCharacters(in: .whitespaces)
             session.port = S3Options.endpoint(session.host)?.port ?? (session.host.hasPrefix("http://") ? 80 : 443)
             session.s3Options = s3
-            session.jumps = []
             session.keyPath = ""
         }
 
@@ -1193,8 +1194,8 @@ struct SessionSheet: View {
                 KeychainStore.shared.delete(S3Options.secretAccount(identity))
                 KeychainStore.shared.delete(S3Options.tokenAccount(identity))
             }
-            storeSecrets(for: trimmedName, identity: identity)
         }
+        storeSecrets(for: trimmedName, identity: identity)
         if let editingSessionID {
             sessionStore.applySessionEdits(originalID: editingSessionID,
                                            updated: session, parentID: parentID)
