@@ -86,11 +86,11 @@ struct InsetNote: View {
     }
 }
 
-/// Title, subtitle and a rule — shared by every sheet.
+/// Title, optional subtitle and a rule — shared by every sheet.
 struct SheetHeader<Trailing: View>: View {
     @Environment(\.theme) private var theme
     var title: String
-    var subtitle: String
+    var subtitle: String? = nil
     var horizontalPadding: CGFloat
     /// Beside the title, at the trailing edge: the session form's SSH / RDP.
     @ViewBuilder var trailing: Trailing
@@ -101,10 +101,12 @@ struct SheetHeader<Trailing: View>: View {
                 Text(title)
                     .font(SBFont.ui(18, .semibold))
                     .foregroundStyle(theme.text.color)
-                Text(subtitle)
-                    .font(SBFont.ui(13))
-                    .foregroundStyle(theme.textFaint.color)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(SBFont.ui(13))
+                        .foregroundStyle(theme.textFaint.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             trailing

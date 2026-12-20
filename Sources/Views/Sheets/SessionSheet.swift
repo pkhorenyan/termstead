@@ -120,7 +120,6 @@ struct SessionSheet: View {
         VStack(spacing: 0) {
             SheetHeader(
                 title: isEditing ? "Session settings" : "New session",
-                subtitle: kind == .s3 ? "S3-compatible storage. Secrets are saved in Keychain." : "Saved to the sidebar. Passwords are stored in the macOS Keychain.",
                 horizontalPadding: 28
             ) {
                 SegmentedPicker(options: SessionKind.allCases, selection: kindSelection,
@@ -490,8 +489,13 @@ struct SessionSheet: View {
             }
             secretField(label: "Secret Access Key", text: $s3Secret, placeholder: "Required",
                         account: s3Identity.map(S3Options.secretAccount))
-            secretField(label: "Session Token", text: $sessionToken, placeholder: "Optional, for temporary credentials",
-                        account: s3Identity.map(S3Options.tokenAccount))
+            VStack(alignment: .leading, spacing: 6) {
+                secretField(label: "Session Token", text: $sessionToken, placeholder: "Optional, for temporary credentials",
+                            account: s3Identity.map(S3Options.tokenAccount))
+                Text("Termstead saves the secret key and token in Keychain.")
+                    .font(SBFont.ui(12))
+                    .foregroundStyle(theme.textSecondary.color)
+            }
             FormField(label: "Region") {
                 SBTextField(text: $s3.region, placeholder: "us-east-1", font: SBFont.mono(13))
             }

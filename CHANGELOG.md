@@ -20,6 +20,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - File properties now group details under the file name and path. Copy the
   full path, S3 URI or ETag directly from the properties window.
+- Session settings have a simpler header. The S3 form explains Keychain
+  storage alongside the secret key and session token.
 
 ## [0.17.0] - 2026-12-18
 

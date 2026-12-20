@@ -1406,7 +1406,7 @@ struct FilePropertiesSheet: View {
             Divider1(theme.border)
             HStack(spacing: 8) {
                 Spacer()
-                Button(editable ? "Cancel" : "Done") { dismiss() }
+                Button(editable ? "Cancel" : "OK") { dismiss() }
                     .buttonStyle(SecondaryButtonStyle(theme: theme, height: 30, horizontalPadding: 16, filled: true))
                     .keyboardShortcut(.cancelAction)
                 if editable {
