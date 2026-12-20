@@ -12,7 +12,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Open S3-compatible storage in a two-pane file browser. Connect to a
   specific bucket or list buckets, search folders, copy S3 URIs and transfer
   files and folders with the existing queue. Supports custom endpoints,
-  temporary credentials and multipart uploads.
+  temporary credentials and multipart uploads. Double-click an object to
+  download it to the folder open in the Local panel.
 
 ## [0.17.0] - 2026-12-18
 

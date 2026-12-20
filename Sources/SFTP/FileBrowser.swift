@@ -491,9 +491,14 @@ final class FileBrowser {
         }
     }
 
-    /// Double-click: a folder opens in the panel, a file in its Mac app.
-    /// A symlink is whichever it turns out to point at.
-    func open(_ file: RemoteFile) {
+    /// S3 objects use the panel's download action. Capture the destination
+    /// on the click, before a tab or local folder change can redirect it.
+    func open(_ file: RemoteFile, downloadToLocal: (([RemoteFile]) -> Void)? = nil) {
+        guard !stopped else { return }
+        if isS3, file.kind == .file {
+            downloadToLocal?([file])
+            return
+        }
         let revision = sourceRevision
         Task {
             guard !stopped, revision == sourceRevision else { return }
@@ -509,7 +514,7 @@ final class FileBrowser {
                     await edit(file)
                 }
             case .file:
-                if isS3 { download(file) } else { await edit(file) }
+                await edit(file)
             }
         }
     }
@@ -740,12 +745,17 @@ final class FileBrowser {
         downloadToDownloads([file])
     }
 
-    func downloadToDownloads(_ files: [RemoteFile]) {
-        transfers.download(files, to: downloadsDirectory)
+    func downloadToDownloads(_ files: [RemoteFile], refresh local: FileBrowser? = nil) {
+        transfers.download(files, to: downloadsDirectory, refresh: local === self ? nil : local)
     }
 
     func download(_ files: [RemoteFile], into local: FileBrowser, directory: String? = nil) {
-        guard local.acceptsDownloads, let path = directory ?? local.path else { return }
+        guard local.acceptsDownloads, let path = directory ?? local.path else {
+            if isS3 {
+                _ = addActivity("Download", state: .failed("Open a local folder before downloading."))
+            }
+            return
+        }
         transfers.download(files, to: URL(fileURLWithPath: path, isDirectory: true), refresh: local)
     }
 

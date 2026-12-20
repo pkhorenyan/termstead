@@ -129,7 +129,9 @@
   Auto addressing uses virtual hosts for standard AWS endpoints where possible
   and paths for custom endpoints. Both modes can be selected explicitly.
   Drag files or folders between the panels, filter by name, search subfolders,
-  or copy an S3 URI. Double-click an object to download it to Downloads.
+  or copy an S3 URI. Double-click an object to download it to the folder
+  open in the Local panel. Choose **Download to Downloads** from the
+  context menu to save it directly to your Mac’s Downloads folder.
   Uploads over 16 MiB use multipart transfers. Retry starts a new transfer.
   You can delete objects and empty folders. Bucket administration, moving
   objects and editing in place are outside the current feature set.

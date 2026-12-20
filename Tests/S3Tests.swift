@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 @testable import Termstead
 
@@ -163,6 +163,55 @@ struct S3Tests {
         #expect(try Data(contentsOf: local) == Data("file".utf8))
         for file in browser.files { try await storage.removeFile(file.path) }
         try await storage.removeDirectory(folder)
+    }
+
+    @MainActor
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_LAB"] == "1"))
+    func doubleClickDownloadsToTheLocalPanelEvenWhenDownloadsHasACopy() async throws {
+        let remote = FileBrowser(connection: nil)
+        remote.clientOverride = try client(bucket: "termstead-lab")
+        let local = FileBrowser(localFiles: LocalFiles())
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = root.appendingPathComponent("Local")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { remote.stop(); local.stop(); try? FileManager.default.removeItem(at: root) }
+        remote.downloadsDirectory = root
+        await local.load(folder.path)
+        await remote.load("/logs")
+        let file = try #require(remote.files.first { $0.name == "Архив 100% + test.txt" })
+        let prior = root.appendingPathComponent(file.name)
+        try Data("prior".utf8).write(to: prior)
+        let row = FileDragView()
+        row.file = file
+        row.browser = remote
+        row.downloadToLocal = { remote.download($0, into: local) }
+        func click(_ count: Int) throws {
+            let event = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [],
+                                                         timestamp: 0, windowNumber: 0, context: nil,
+                                                         eventNumber: count, clickCount: count, pressure: 1))
+            row.mouseDown(with: event)
+            row.mouseUp(with: event)
+        }
+        try click(1)
+        try click(2)
+        try click(3)
+        for _ in 0..<300 {
+            if !local.files.isEmpty || remote.transfers.conflict != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(remote.activities.count == 1)
+        #expect(remote.transfers.conflict == nil)
+        #expect(local.files.map(\.name) == [file.name])
+        #expect(try Data(contentsOf: folder.appendingPathComponent(file.name)) == Data("termstead\n".utf8))
+        #expect(try Data(contentsOf: prior) == Data("prior".utf8))
+        try click(2)
+        for _ in 0..<300 {
+            if remote.transfers.conflict != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let conflict = try #require(remote.transfers.conflict)
+        #expect(conflict.folder == local.path)
+        remote.transfers.resolve(conflict.id, with: .skip, forBatch: false)
     }
 
     @MainActor

@@ -10,6 +10,7 @@ struct RemoteFileSearchView: View {
     }
 
     @Environment(\.theme) private var theme
+    @Environment(AppState.self) private var appState
     let browser: FileBrowser
     let request: Request
     let onBack: () -> Void
@@ -112,7 +113,9 @@ struct RemoteFileSearchView: View {
         .help(file.path)
         .contextMenu {
             Button(file.kind == .directory ? "Open Folder" : "Go to Enclosing Folder") { onReveal(file) }
-            Button(browser.isLocal ? "Copy to Downloads" : "Download to Downloads") { browser.download(file) }
+            Button(browser.isLocal ? "Copy to Downloads" : "Download to Downloads") {
+                browser.downloadToDownloads([file], refresh: appState.localFiles)
+            }
                 .disabled(browser.transferClient == nil)
             Button("Copy Path") {
                 NSPasteboard.general.clearContents()

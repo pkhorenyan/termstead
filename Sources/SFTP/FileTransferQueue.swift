@@ -392,7 +392,9 @@ final class FileTransferQueue {
         finish(id, state: .done, result: target.isLocal ? URL(fileURLWithPath: finalPath) : nil)
         switch operation {
         case .upload: if browser?.path == folder, browser?.isLoading == false { await browser?.load(folder) }
-        case .download(_, _, let local): if local?.path == folder, local?.isLoading == false { await local?.load(folder) }
+        case .download(_, _, let local):
+            let panel = local ?? (browser?.isLocal == true ? browser : nil)
+            if panel?.path == destination.path, panel?.isLoading == false { await panel?.load(destination.path) }
         }
     }
 

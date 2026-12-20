@@ -790,7 +790,8 @@ struct FileBrowserView: View {
                         .allowsHitTesting(false)
                 }
             }
-            .overlay(FileDrag(file: file, browser: browser, onFocus: focusList))
+            .overlay(FileDrag(file: file, browser: browser, onFocus: focusList,
+                              downloadToLocal: transfer?.run))
             .overlay(ContextClickDetector { browser.selectForContextMenu(file); focusList() })
             .overlay {
                 if file.kind == .directory { dropTarget(into: file.path) }
@@ -804,7 +805,7 @@ struct FileBrowserView: View {
                         .disabled(!transfer.available || browser.atBucketList)
                 }
                 Button(browser.isLocal ? "Copy to Downloads" : "Download to Downloads") {
-                    browser.downloadToDownloads(browser.filesForAction(on: file))
+                    browser.downloadToDownloads(browser.filesForAction(on: file), refresh: appState.localFiles)
                 }
                 .disabled(browser.atBucketList)
                 Button("Copy") { browser.copySelected() }
