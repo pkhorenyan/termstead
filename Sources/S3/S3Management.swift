@@ -135,12 +135,14 @@ extension S3Client {
     }
 
     /// Never substitute the newest ETag for the one the user selected.
-    func verifiedHeaders(_ item: StoredObject) async throws -> HTTPURLResponse {
+    func verifiedHeaders(_ item: StoredObject, versionID: String? = nil) async throws -> HTTPURLResponse {
         guard !item.target.bucket.isEmpty, !item.target.key.isEmpty, !item.tag.isEmpty, item.tag != "*" else {
             throw SFTPError.failed("Cannot verify the object.")
         }
-        let (_, head) = try await send("HEAD", item.target, headers: ["if-match": item.tag])
-        guard head.value(forHTTPHeaderField: "ETag") == item.tag,
+        let query = versionID.map { ["versionId": $0] } ?? [:]
+        let (_, head) = try await send("HEAD", item.target, query: query, headers: ["if-match": item.tag])
+        guard versionID == nil || head.value(forHTTPHeaderField: "x-amz-version-id") == versionID,
+              head.value(forHTTPHeaderField: "ETag") == item.tag,
               head.value(forHTTPHeaderField: "Content-Length") == String(item.size) else {
             throw SFTPError.failed("An object changed. Refresh and retry.")
         }

@@ -154,9 +154,10 @@ final class FormWindowHost: NSObject, NSWindowDelegate {
         let window = FormWindow(contentViewController: controller)
         // Properties starts with a selectable file name and a copy button.
         // Give it a dedicated draggable titlebar above those controls.
-        if case .fileProperties = route {
+        switch route {
+        case .fileProperties, .s3Versions:
             window.styleMask = [.titled, .closable]
-        } else {
+        default:
             window.styleMask = [.titled, .closable, .fullSizeContentView]
             window.titleVisibility = .hidden
         }
@@ -293,6 +294,11 @@ private struct FormRoot: View {
             SnippetSheet(snippetID: id)
         case .sessionTransfer(let mode):
             SessionTransferSheet(mode: mode)
+        case .s3Versions(let path, let deleted, let browser, let revision):
+            S3VersionsWindow(path: path, deletedOnly: deleted, browser: browser, theme: themeStore.current)
+                .onChange(of: browser.sourceRevision, initial: true) {
+                    if browser.sourceRevision != revision { close() }
+                }
         case .fileProperties(let file, let browser, let revision):
             FilePropertiesSheet(file: file, location: browser.s3URI(file) ?? file.path,
                                 isBucket: browser.atBucketList, canEdit: browser.transferClient != nil,
@@ -319,6 +325,7 @@ extension AppState.Route {
         case .quickConnect: "Quick connect"
         case .snippet(let id): id == nil ? "New snippet" : "Edit snippet"
         case .sessionTransfer(let mode): mode.title
+        case .s3Versions(_, let deleted, _, _): deleted ? "Deleted Objects" : "Version History"
         case .fileProperties: "Properties"
         }
     }

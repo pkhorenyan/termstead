@@ -156,6 +156,15 @@
   provider, you can see its content type, storage class, server-side
   encryption, version ID and custom metadata.
 
+  Right-click a file and choose **Version History** to copy a version ID,
+  download an earlier version to Downloads or restore it as the current
+  version. To find deleted files, choose **Show Deleted Objects** in the
+  file panel’s view menu. This includes subfolders. Open an entry to see
+  its history. Restore creates a new version and keeps the existing ones.
+  It requires active bucket versioning and permission to check its status.
+  History requires permission to list versions. Some S3-compatible services
+  do not support versioning.
+
   Select S3 files or folders, right-click and choose **Copy Presigned URL**
   or **Copy Presigned URLs**. Choose 15 minutes, 1 hour, 24 hours or 7 days.
   Termstead signs one download link per object locally and copies the links
@@ -185,15 +194,17 @@
   earlier deletions stay in effect. Termstead does not delete buckets
   or purge older versions.
 - **Copy between file panels.** In S3 and SFTP, ⌘C remembers the selection
-  while the source tab is open. ⌘V starts the copy. In the same connection,
-  S3 copies objects on the server and SFTP uses the server’s `copy-data`
-  extension when available. To move items within one connection, use
+  while the source tab is open. ⌘V starts the copy. S3 copies objects
+  on the server, including between tabs and buckets with the same endpoint,
+  region, addressing mode, credentials and connection route. SFTP uses the
+  server’s `copy-data` extension within one connection when available.
+  To move items within one connection, use
   **Cut** (⌘X) and **Paste** (⌘V), or press ⌥⌘V after copying. Cut leaves
   the originals in place until you paste. Press Escape in the source file
   list to cancel a cut. With the remote list focused, ⌘⌫ or Delete asks
-  for confirmation before permanently deleting the selected items.
-  If SFTP lacks the extension or you paste into a different remote tab,
-  Termstead asks before streaming the data through your Mac in chunks.
+  for confirmation before deleting the selected items.
+  When a direct copy is unavailable, Termstead asks before streaming
+  the data through your Mac in chunks.
   You can skip a conflicting name or keep both copies. Remote copies
   restart on retry. Completed S3 objects may remain after a folder transfer
   stops. To paste into Finder, hold Option in the menu and choose

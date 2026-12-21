@@ -458,7 +458,7 @@ final class Connection: Identifiable {
                                               accessKey: session.user,
                                               secret: labSecret ?? keychain.secret(for: S3Options.secretAccount(identity)) ?? "",
                                               token: labSecret == nil ? keychain.secret(for: S3Options.tokenAccount(identity)) ?? "" : "")
-                    return S3Client(signer: signer, route: route)
+                    return S3Client(signer: signer, route: route, jumps: session.jumps)
                 }
                 guard !Task.isCancelled else { return }
                 self?.s3Client = client

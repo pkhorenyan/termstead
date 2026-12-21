@@ -36,6 +36,12 @@ class InterruptSecondPart(BaseHTTPRequestHandler):
     def relay(self):
         target = urlsplit(self.path)
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if "/reject-copy-" in target.path and self.headers.get("x-amz-copy-source"):
+            self.send_error(501, "CopyObject unsupported")
+            return
+        if "/direct-only-" in target.path and self.command == "GET":
+            self.send_error(400, "The client must not download this object")
+            return
         part = parse_qs(target.query).get("partNumber", [None])[0]
         if self.command == "GET" and "Range" in self.headers:
             part = "1" if self.headers["Range"].startswith("bytes=0-") else "2"

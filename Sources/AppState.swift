@@ -33,6 +33,7 @@ final class AppState {
         /// `nil` for a new snippet.
         case snippet(id: UUID?)
         case sessionTransfer(SessionTransferSheet.Mode)
+        case s3Versions(path: String, deletedOnly: Bool, browser: FileBrowser, revision: UUID)
         case fileProperties(file: RemoteFile, browser: FileBrowser, revision: UUID)
 
         var id: String {
@@ -45,6 +46,7 @@ final class AppState {
             case .quickConnect: "quickConnect"
             case .snippet(let id): "snippet:\(id?.uuidString ?? "-")"
             case .sessionTransfer(let mode): "sessionTransfer:\(mode.id)"
+            case .s3Versions(let path, let deleted, _, let revision): "s3Versions:\(revision):\(deleted):\(path)"
             case .fileProperties(let file, _, let revision): "fileProperties:\(revision):\(file.id)"
             }
         }

@@ -630,6 +630,13 @@ struct FileBrowserView: View {
                 }
             }
             Toggle("Horizontal Scrolling", isOn: $browser.horizontalScrolling)
+            if browser.isS3, !browser.atBucketList, let path = browser.path {
+                Divider()
+                Button("Show Deleted Objects…") {
+                    appState.route = .s3Versions(path: path, deletedOnly: true, browser: browser, revision: browser.sourceRevision)
+                }
+                .disabled(browser.transferClient == nil)
+            }
             Divider()
             Picker("Sort by", selection: $browser.sortField) {
                 ForEach(FileBrowser.SortField.allCases.filter { !browser.isS3 || !FileBrowser.SortField.metadata.contains($0) }) { field in
@@ -952,6 +959,12 @@ struct FileBrowserView: View {
                         }
                     }
                     .disabled(browser.transferClient == nil)
+                    if files.count == 1, file.kind == .file {
+                        Button("Version History…") {
+                            appState.route = .s3Versions(path: file.path, deletedOnly: false, browser: browser, revision: browser.sourceRevision)
+                        }
+                        .disabled(browser.transferClient == nil)
+                    }
                 }
                 Button("Properties…") {
                     appState.route = .fileProperties(file: file, browser: browser, revision: browser.sourceRevision)
@@ -1068,23 +1081,37 @@ private struct TransferConflictSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("“\(conflict.name)” already exists")
-                .font(.headline)
-            Text(conflict.folder)
-                .font(.system(.body, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-            Toggle("Apply to the remaining conflicts in this group", isOn: $applyToBatch)
-            HStack {
-                Button("Cancel Transfer", role: .cancel) { queue.cancel(conflict.id) }
-                Spacer()
-                action("Skip", .skip)
-                if conflict.canReplace { action("Replace", .replace) }
-                action("Keep Both", .keepBoth).keyboardShortcut(.defaultAction)
+            if conflict.offerRelay {
+                Text("Transfer through this Mac?").font(.headline)
+                Text("The server rejected the direct copy of “\(conflict.name)”. Data will pass through this Mac without saving a local copy.")
+                HStack {
+                    Button("Cancel", role: .cancel) { queue.cancel(conflict.id) }
+                    Spacer()
+                    Button("Copy") { queue.acceptRelay(conflict.id) }.keyboardShortcut(.defaultAction)
+                }
+            } else {
+                nameConflict
             }
         }
         .padding(22)
         .frame(width: 480)
+    }
+
+    @ViewBuilder private var nameConflict: some View {
+        Text("“\(conflict.name)” already exists")
+            .font(.headline)
+        Text(conflict.folder)
+            .font(.system(.body, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .textSelection(.enabled)
+        Toggle("Apply to the remaining conflicts in this group", isOn: $applyToBatch)
+        HStack {
+            Button("Cancel Transfer", role: .cancel) { queue.cancel(conflict.id) }
+            Spacer()
+            action("Skip", .skip)
+            if conflict.canReplace { action("Replace", .replace) }
+            action("Keep Both", .keepBoth).keyboardShortcut(.defaultAction)
+        }
     }
 
     private func action(_ title: String, _ choice: FileTransferQueue.Choice) -> some View {

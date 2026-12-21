@@ -7,9 +7,23 @@ struct S3Client: FileSource {
     var showsBuckets: Bool { signer.options.bucket.isEmpty }
 
     let transport: S3Transport
-    init(signer: S3Signer, route: S3Transport.Route? = nil) {
+    private let routeIdentity: [JumpHost]?
+    init(signer: S3Signer, route: S3Transport.Route? = nil, jumps: [JumpHost] = []) {
         self.signer = signer
+        routeIdentity = route == nil ? [] : (jumps.isEmpty ? nil : jumps)
         transport = S3Transport(route: route)
+    }
+
+    /// Bucket scope may differ. Never assume that identical private DNS
+    /// names behind different SSH routes point to the same storage.
+    func canCopyDirectly(from source: S3Client) -> Bool {
+        if transport === source.transport { return true }
+        let other = source.signer
+        return routeIdentity != nil && routeIdentity == source.routeIdentity &&
+            signer.endpoint == other.endpoint && signer.options.region == other.options.region &&
+            signer.options.addressing == other.options.addressing &&
+            signer.accessKey == other.accessKey && signer.token == other.token &&
+            signer.secret.utf8.elementsEqual(other.secret.utf8)
     }
 
     struct Object: Sendable, Equatable {
@@ -85,6 +99,9 @@ struct S3Client: FileSource {
                 let (data, response) = try await transport.perform(request, slice: slice, progress: progress, offset: offset)
                 guard retry.allows(status: response.statusCode),
                       let wait = S3Retry.delay(retries, retryAfter: response.value(forHTTPHeaderField: "Retry-After")) else {
+                    if headers["x-amz-copy-source"] != nil, [403, 405, 501].contains(response.statusCode) {
+                        throw CopyRejected(status: response.statusCode)
+                    }
                     return (data, try Self.check(response, data))
                 }
                 delay = wait
@@ -249,7 +266,7 @@ struct S3Client: FileSource {
     /// Append only complete, validated ranges. Never splice two versions together.
     @discardableResult
     func downloadParts(_ source: Object, size: Int64, tag: String?, to url: URL, offset: Int64,
-                       progress: Progress?) async throws -> String? {
+                       progress: Progress?, versionID: String? = nil) async throws -> String? {
         let chunk = Self.downloadBlockSize
         guard size >= 0, offset >= 0, offset <= size,
               (size <= chunk && offset == 0) || tag?.isEmpty == false else {
@@ -265,7 +282,7 @@ struct S3Client: FileSource {
         repeat {
             let count = min(chunk, size - position)
             let (bytes, received) = try await readBlock(source, size: size, tag: tag, position: position,
-                                                        count: count, progress: progress)
+                                                        count: count, progress: progress, versionID: versionID)
             actual = received
             try Task.checkCancellation()
             try output.write(contentsOf: bytes)
@@ -276,14 +293,16 @@ struct S3Client: FileSource {
     }
 
     func readBlock(_ source: Object, size: Int64, tag: String?, position: Int64,
-                   count: Int64, progress: Progress? = nil) async throws -> (Data, String?) {
+                   count: Int64, progress: Progress? = nil, versionID: String? = nil) async throws -> (Data, String?) {
         var headers = ["accept-encoding": "identity"]
         if let tag { headers["if-match"] = tag }
         let range = "\(position)-\(position + count - 1)"
         if count != size { headers["range"] = "bytes=" + range }
-        let (bytes, response) = try await send("GET", source, headers: headers, progress: progress, offset: position)
+        let query = versionID.map { ["versionId": $0] } ?? [:]
+        let (bytes, response) = try await send("GET", source, query: query, headers: headers, progress: progress, offset: position)
         let actual = response.value(forHTTPHeaderField: "ETag")
-        guard bytes.count == count, tag == nil || actual == tag,
+        guard versionID == nil || response.value(forHTTPHeaderField: "x-amz-version-id") == versionID,
+              bytes.count == count, tag == nil || actual == tag,
               count == size || (response.statusCode == 206 &&
                   response.value(forHTTPHeaderField: "Content-Range") == "bytes \(range)/\(size)") else {
             throw SFTPError.failed("The S3 object changed or the server returned an invalid range.")

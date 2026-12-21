@@ -9,6 +9,12 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Copy directly between compatible S3 tabs and buckets with ⌘C and ⌘V.
+  Termstead asks before transferring data through your Mac if the server
+  rejects a direct copy.
+- View S3 file history, copy version IDs and download individual versions.
+  Find deleted objects in the view menu and restore an earlier version
+  without deleting the versions already in the bucket.
 - Automatically retry temporary S3 failures up to twice for reads and
   individual upload parts. Respect server-requested delays up to 30 seconds.
 - Open S3-compatible storage in a two-pane file browser. Connect to a

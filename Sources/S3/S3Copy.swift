@@ -1,20 +1,31 @@
 import Foundation
 
 extension S3Client {
-    private struct CopyItem {
+    struct CopyRejected: LocalizedError {
+        let status: Int
+        var errorDescription: String? { "The server rejected the S3 copy (HTTP \(status))." }
+    }
+
+    struct CopyItem {
         let source: Object
         let destination: Object
         let tag: String
         let size: Int64
+        var versionID: String? = nil
     }
 
     /// S3 has no atomic rename. Capture exact keys, including empty markers,
     /// copy and verify the whole selection before conditionally deleting any.
-    func copy(_ file: RemoteFile, to path: String, move: Bool, progress: Progress? = nil) async throws {
+    func copy(_ file: RemoteFile, to path: String, move: Bool, progress: Progress? = nil,
+              from origin: S3Client? = nil) async throws {
+        let reader = origin ?? self
+        guard canCopyDirectly(from: reader), !move || transport === reader.transport else {
+            throw SFTPError.failed("Copy the selection again using the original connection.")
+        }
         let destination = try object(path)
-        let source = try object(file.path)
+        let source = try reader.object(file.path)
         let directory = file.kind == .directory
-        let root = directory ? try resolve(file.path) : source
+        let root = directory ? try reader.resolve(file.path) : source
         guard !path.hasSuffix("/"), root != destination,
               !(directory && root.bucket == destination.bucket && destination.key.hasPrefix(root.key + "/")) else {
             throw SFTPError.failed("Choose a different destination outside the source folder.")
@@ -28,7 +39,7 @@ extension S3Client {
         var items: [CopyItem] = []
         if directory {
             let prefixLength = root.key.utf8.count + 1
-            for entry in try await contents(of: root) {
+            for entry in try await reader.contents(of: root) {
                 let suffix = String(decoding: entry.target.key.utf8.dropFirst(prefixLength), as: UTF8.self)
                 items.append(CopyItem(source: entry.target,
                                       destination: Object(bucket: destination.bucket, key: destination.key + "/" + suffix),
@@ -70,15 +81,17 @@ extension S3Client {
         (error as? SFTPError)?.description ?? error.localizedDescription
     }
 
-    private func copyObject(_ item: CopyItem, progress: Progress?) async throws -> String {
-        let head = try await verifiedHeaders(StoredObject(target: item.source, tag: item.tag, size: item.size))
-        var headers = ["x-amz-copy-source": S3Signer.copySource(bucket: item.source.bucket, key: item.source.key),
+    func copyObject(_ item: CopyItem, progress: Progress?, condition: [String: String] = ["if-none-match": "*"]) async throws -> String {
+        let head = try await verifiedHeaders(StoredObject(target: item.source, tag: item.tag, size: item.size),
+                                             versionID: item.versionID)
+        var headers = ["x-amz-copy-source": S3Signer.copySource(bucket: item.source.bucket, key: item.source.key,
+                                                               versionID: item.versionID),
                        "x-amz-copy-source-if-match": item.tag]
         let failure = SFTPError.failed("The server did not confirm the copy.")
         if item.size <= 5_000_000_000 {
             // CopyObject copies user metadata by default, but resets the storage class.
             headers["x-amz-storage-class"] = head.value(forHTTPHeaderField: "x-amz-storage-class")
-            headers["if-none-match"] = "*"
+            headers.merge(condition) { _, value in value }
             let (body, _) = try await send("PUT", item.destination, headers: headers)
             let result = try Self.xml(body)
             guard result.name == "CopyObjectResult", let tag = result.childValue("ETag"), !tag.isEmpty else { throw failure }
@@ -100,7 +113,7 @@ extension S3Client {
                 tags.append(tag)
                 progress?.completedUnitCount = end + 1
             }
-            return try await complete(item.destination, id: id, tags: tags, condition: ["if-none-match": "*"])
+            return try await complete(item.destination, id: id, tags: tags, condition: condition)
         } catch {
             await abort(item.destination, id: id)
             throw error

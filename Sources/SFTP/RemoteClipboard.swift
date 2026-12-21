@@ -50,6 +50,13 @@ struct RemotePaste {
     let revision: UUID
     let move: Bool
 
+    @MainActor func canCopyDirectly(to browser: FileBrowser) -> Bool {
+        if selection.origin === browser { return true }
+        guard !move, let source = selection.client as? S3Client,
+              let target = browser.transferClient as? S3Client else { return false }
+        return target.canCopyDirectly(from: source)
+    }
+
     @MainActor func message(for browser: FileBrowser) -> String {
         let files = selection.files
         let reason = selection.origin === browser ? "This server doesn’t support direct copies." :

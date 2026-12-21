@@ -15,6 +15,7 @@ final class FileTransferQueue {
         let folder: String
         let canReplace: Bool
         fileprivate let existing: RemoteFile
+        var offerRelay = false
     }
 
     private enum Operation {
@@ -51,7 +52,7 @@ final class FileTransferQueue {
     }
 
     private struct Job {
-        let operation: Operation
+        var operation: Operation
         let batch: UUID
         var notificationBatch: UUID
         var choice: Choice?
@@ -106,7 +107,7 @@ final class FileTransferQueue {
 
     func paste(_ request: RemotePaste, relay: Bool) {
         guard let browser, request.revision == browser.sourceRevision, browser.transferClient != nil,
-              request.selection.client != nil, relay ? !request.move : request.selection.origin === browser else {
+              request.selection.client != nil, relay ? !request.move : request.canCopyDirectly(to: browser) else {
             _ = browser?.addActivity("Paste", state: .failed("Reconnect and copy the selection again."))
             return
         }
@@ -157,8 +158,18 @@ final class FileTransferQueue {
         startNext()
     }
 
+    func acceptRelay(_ id: UUID) {
+        guard let conflict, conflict.id == id, conflict.offerRelay,
+              case .remote(let file, let request, false) = jobs[id]?.operation, !request.move else { return }
+        jobs[id]?.operation = .remote(file, request, relay: true)
+        self.conflict = nil
+        browser?.updateActivity(id) { $0.state = .queued }
+        pending.insert(id, at: 0)
+        startNext()
+    }
+
     func resolve(_ id: UUID, with choice: Choice, forBatch: Bool) {
-        guard let conflict, conflict.id == id, let job = jobs[id] else { return }
+        guard let conflict, conflict.id == id, !conflict.offerRelay, let job = jobs[id] else { return }
         guard choice != .replace || conflict.canReplace else { return }
         if forBatch { choices[job.batch] = choice }
         jobs[id]?.choice = choice
@@ -377,9 +388,19 @@ final class FileTransferQueue {
             }
             let progress = Progress(totalUnitCount: file.size)
             let transfer = RemoteTransfer(source: source, target: client, relay: relay, move: request.move, progress: progress)
-            try await withProgress(id, size: kind == .file ? size : nil, target: target, stage: folder,
-                                   name: name, resumedAt: 0, network: progress) {
-                try await transfer.run(file, to: finalPath)
+            do {
+                try await withProgress(id, size: kind == .file ? size : nil, target: target, stage: folder,
+                                       name: name, resumedAt: 0, network: progress) {
+                    try await transfer.run(file, to: finalPath)
+                }
+            } catch is S3Client.CopyRejected where !relay && !request.move && request.selection.origin !== browser {
+                // A partial folder copy or an ambiguous network error must never
+                // trigger a second transfer. Only an explicit refusal gets here.
+                try Task.checkCancellation()
+                guard revision == sourceRevision, !stopped else { return }
+                conflict = Conflict(id: id, name: name, folder: folder, canReplace: false, existing: file, offerRelay: true)
+                browser?.updateActivity(id) { $0.state = .waitingForChoice }
+                return
             }
             guard revision == sourceRevision else { return }
             finish(id, state: .done)
@@ -407,7 +428,7 @@ final class FileTransferQueue {
                     case .download(let file, _, _):
                         if let sourceSize {
                             try await storage.downloadParts(storage.object(file.path), size: sourceSize, tag: file.eTag,
-                                to: URL(fileURLWithPath: stagedFile), offset: offset, progress: s3Progress)
+                                to: URL(fileURLWithPath: stagedFile), offset: offset, progress: s3Progress, versionID: file.s3VersionID)
                             return
                         }
                         try await storage.fetch(file.path, recursive: file.kind == .directory,

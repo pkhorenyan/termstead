@@ -67,8 +67,9 @@ struct S3Signer: Sendable {
         text.addingPercentEncoding(withAllowedCharacters: unreserved)!
     }
 
-    static func copySource(bucket: String, key: String) -> String {
-        "/" + encode(bucket) + "/" + key.components(separatedBy: "/").map(encode).joined(separator: "/")
+    static func copySource(bucket: String, key: String, versionID: String? = nil) -> String {
+        let path = "/" + encode(bucket) + "/" + key.components(separatedBy: "/").map(encode).joined(separator: "/")
+        return path + (versionID.map { "?versionId=" + encode($0) } ?? "")
     }
 
     // S3 signs the exact percent-encoded key, including literal '+' and '%' bytes.

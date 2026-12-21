@@ -13,7 +13,8 @@ struct RemoteTransfer: Sendable {
         try await validate(file)
         if !relay {
             if let storage = target as? S3Client {
-                try await storage.copy(file, to: path, move: move, progress: progress)
+                guard let reader = source as? S3Client else { throw SFTPError.notReady }
+                try await storage.copy(file, to: path, move: move, progress: progress, from: reader)
                 return
             }
             guard path != file.path, !path.hasPrefix(file.path + "/") else {

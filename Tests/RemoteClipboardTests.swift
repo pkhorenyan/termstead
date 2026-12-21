@@ -337,3 +337,48 @@ struct RemoteClipboardTests {
         try await sftp.removeDirectory(root)
     }
 }
+
+extension RemoteClipboardTests {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_FAULTS"] == "1"),
+          arguments: [false, true])
+    func serverCopyBetweenScopedAndUnscopedTabs(refused: Bool) async throws {
+        func routed(_ bucket: String) throws -> S3Client {
+            S3Client(signer: try S3Signer(endpoint: "http://127.0.0.1:19093",
+                options: S3Options(bucket: bucket), accessKey: "example", secret: "example-secret"))
+        }
+        let source = FileBrowser(connection: nil)
+        let target = FileBrowser(connection: nil)
+        let pasteboard = board()
+        defer { source.stop(); target.stop(); pasteboard.releaseGlobally() }
+        let reader = try routed("termstead-lab")
+        let writer = try routed("")
+        source.clientOverride = reader
+        target.clientOverride = writer
+        source.pasteboard = pasteboard
+        target.pasteboard = pasteboard
+        let root = (refused ? "/reject-copy-" : "/direct-only-") + UUID().uuidString
+        let destination = "/termstead-lab" + root + "/to"
+        let data = Data("a test".utf8)
+        try await reader.send("PUT", reader.object(root + "/from/a b.txt"), body: data)
+        try await writer.makeDirectory(destination)
+        await source.load(root + "/from")
+        await target.load(destination)
+        source.select(try #require(source.files.first))
+        source.copySelected()
+        target.paste()
+        #expect(target.pendingRelay == nil)
+        if refused {
+            try await wait(target) { target.transfers.conflict != nil }
+            let conflict = try #require(target.transfers.conflict)
+            #expect(conflict.offerRelay)
+            #expect(try await writer.list(destination).files.isEmpty)
+            target.transfers.acceptRelay(conflict.id)
+        }
+        try await wait(target) { target.activities.last?.state == .done }
+        let direct = try storage()
+        let (bytes, _) = try await direct.send("GET", direct.object(root + "/to/a b.txt"))
+        #expect(bytes == data)
+        for folder in ["from", "to"] { try await direct.removeFile(root + "/" + folder + "/a b.txt") }
+        try await direct.removeDirectory(root + "/to")
+    }
+}

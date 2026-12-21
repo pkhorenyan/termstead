@@ -21,6 +21,7 @@ struct RemoteFile: Identifiable, Hashable, Sendable {
     var group: String
     var hasHiddenFlag = false
     var eTag: String? = nil
+    var s3VersionID: String? = nil
 
     var id: String { path }
     var isHidden: Bool { hasHiddenFlag || name.hasPrefix(".") }

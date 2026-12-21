@@ -790,3 +790,106 @@ extension S3Tests {
         try await storage.removeDirectory(selected.path)
     }
 }
+
+extension S3Tests {
+    @Test func directCopyRequiresSameStorageAndIdentity() throws {
+        let scoped = try client(bucket: "first")
+        let second = try client(bucket: "second")
+        #expect(scoped.canCopyDirectly(from: second))
+        let different = S3Client(signer: try S3Signer(endpoint: "http://127.0.0.1:19091",
+            options: S3Options(), accessKey: "other", secret: "other"))
+        #expect(!scoped.canCopyDirectly(from: different))
+        let tunnel = S3Client(signer: scoped.signer, route: { _, _ in "test" })
+        #expect(!scoped.canCopyDirectly(from: tunnel))
+        #expect(tunnel.canCopyDirectly(from: tunnel))
+        #expect(S3Signer.copySource(bucket: "first", key: "a b+%", versionID: "a+/=") == "/first/a%20b%2B%25?versionId=a%2B%2F%3D")
+    }
+
+    @Test func versionPagesRespectExactKeysAndMarkers() throws {
+        let xml = Data("""
+        <ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>true</IsTruncated>
+        <NextKeyMarker>dir%2Fa%2Bb</NextKeyMarker><NextVersionIdMarker>x+y</NextVersionIdMarker>
+        <DeleteMarker><Key>dir%2Fa%2Bb</Key><VersionId>d</VersionId><IsLatest>true</IsLatest>
+        <LastModified>2026-01-02T03:04:05Z</LastModified></DeleteMarker>
+        <Version><Key>dir%2Fa%2Bb</Key><VersionId>x+y</VersionId><IsLatest>false</IsLatest>
+        <LastModified>2026-01-01T03:04:05.000Z</LastModified><ETag>"v"</ETag><Size>1</Size></Version>
+        <DeleteMarker><Key>dir%2Fa%2Bb.bak</Key><VersionId>z</VersionId><IsLatest>false</IsLatest>
+        <LastModified>2026-01-01T03:04:05Z</LastModified></DeleteMarker></ListVersionsResult>
+        """.utf8)
+        let file = try S3Client.versionPage(xml, prefix: "dir/a+b", deletedOnly: false)
+        #expect(file.entries.map(\.versionID) == ["d", "x+y"])
+        #expect(file.next == S3Client.VersionCursor(key: "dir/a+b", version: "x+y"))
+        let deleted = try S3Client.versionPage(xml, prefix: "dir/", deletedOnly: true)
+        #expect(deleted.entries.map(\.versionID) == ["d"])
+        #expect(throws: SFTPError.self) { try S3Client.versionPage(xml, prefix: "other/", deletedOnly: true) }
+    }
+
+    @MainActor
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_LAB"] == "1"))
+    func versionDownloadRestoreAndDeletedObjects() async throws {
+        let bucket = "history-" + UUID().uuidString.lowercased()
+        let all = try client()
+        try await all.createBucket(named: bucket, region: "us-east-1")
+        let root = S3Client.Object(bucket: bucket, key: "")
+        let storage = try client(bucket: bucket)
+        let path = "/config + %.json"
+        let target = try storage.object(path)
+        // Cross-bucket folder copy with different tab roots and an empty marker.
+        let origin = try client(bucket: "termstead-lab")
+        let folder = "/" + bucket
+        try await origin.makeDirectory(folder + "/empty")
+        try await origin.send("PUT", origin.object(folder + "/test"), body: Data("sample".utf8))
+        let directory = try #require(try await origin.list("/").files.first { $0.path == folder })
+        let copy = RemoteTransfer(source: origin, target: all, relay: false, move: false, progress: Progress(totalUnitCount: 0))
+        try await copy.run(directory, to: folder + "/copy")
+        #expect(try await storage.list("/copy").files.map(\.name).sorted() == ["empty", "test"])
+        let unversioned = try #require(try await storage.versions(at: "/copy/test").entries.first)
+        #expect(try storage.versionFile(unversioned, in: "/copy/test").s3VersionID == nil)
+        try await storage.removeFile("/copy/test")
+        try await storage.removeDirectory("/copy/empty")
+        try await origin.removeFile(folder + "/test")
+        try await origin.removeDirectory(folder + "/empty")
+        let enabled = Data("<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>".utf8)
+        try await storage.send("PUT", root, query: ["versioning": ""], body: enabled)
+        let old = Data(repeating: 42, count: Int(S3Client.downloadBlockSize) + 1)
+        try await storage.send("PUT", target, body: old)
+        try await storage.send("PUT", target, body: Data("new".utf8))
+        let history = try await storage.versions(at: path).entries
+        let first = try #require(history.first { !$0.latest })
+        let latest = try #require(history.first { $0.latest })
+        let browser = FileBrowser(connection: nil)
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { browser.stop(); try? FileManager.default.removeItem(at: temp) }
+        browser.clientOverride = storage
+        browser.downloadsDirectory = temp
+        let file = try storage.versionFile(first, in: path)
+        browser.download(file)
+        for _ in 0..<500 {
+            if browser.activities.last?.state == .done { break }
+            if case .failed(let reason) = browser.activities.last?.state { throw SFTPError.failed(reason) }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(try Data(contentsOf: temp.appendingPathComponent(file.name)) == old)
+        try await storage.restore(first, at: path, current: latest)
+        let restored = try await storage.versions(at: path).entries
+        #expect(restored.count == 3)
+        #expect(restored.first(where: \.latest)?.tag == first.tag)
+        await #expect(throws: SFTPError.self) { try await storage.restore(first, at: path, current: latest) }
+        try await storage.removeFile(path)
+        let deleted = try await all.versions(at: "/" + bucket, deletedOnly: true)
+        let marker = try #require(deleted.entries.first)
+        #expect(marker.deleted)
+        #expect(throws: SFTPError.self) { try storage.versionFile(marker, in: path) }
+        let prior = try await all.versions(at: "/" + bucket + path).entries
+        let saved = try #require(prior.first { $0.id == latest.id })
+        try await all.restore(saved, at: "/" + bucket + path, current: marker)
+        let (data, _) = try await storage.send("GET", target)
+        #expect(data == Data("new".utf8))
+        #expect(try await storage.versions(at: "/", deletedOnly: true).entries.isEmpty)
+        let final = try await storage.versions(at: path).entries
+        #expect(final.count == 5)
+        for item in final { try await storage.send("DELETE", target, query: ["versionId": item.versionID]) }
+        try await storage.send("DELETE", root)
+    }
+}

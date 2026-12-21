@@ -856,7 +856,7 @@ final class FileBrowser {
             }
             let request = RemotePaste(selection: selection, folder: folder, revision: sourceRevision, move: move)
             checkingPaste?.cancel()
-            if source !== self {
+            if !request.canCopyDirectly(to: self) {
                 pendingRelay = request
             } else if !move, let sftp = transferClient as? SFTPClient {
                 checkingPaste = Task { [weak self] in
