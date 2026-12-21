@@ -45,6 +45,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Highlight copy buttons on hover in file properties.
 - Align the bottom edges of the New Bucket and Upload icons in the S3
   toolbar. Keep the copy buttons in one column when scrolling through
   object metadata.

@@ -1590,7 +1590,7 @@ struct PropertyCopyButton: View {
                 .foregroundStyle((copied ? theme.accent : theme.textSecondary).color)
         }
         .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 24, height: 24)))
-        .help(copied ? "Copied" : label)
+        .modifier(FileControlHover(help: copied ? "Copied" : label))
         .accessibilityLabel(label)
         .task(id: copied) {
             guard copied else { return }
