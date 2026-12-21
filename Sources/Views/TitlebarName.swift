@@ -32,6 +32,27 @@ struct SidebarToggle {
     var toggle: () -> Void
 }
 
+/// Keep hover feedback inside the existing hit area and preserve the
+/// selected layout and broadcast colors under the pointer.
+private struct TitlebarHover: ViewModifier {
+    let theme: Theme
+    var width: CGFloat = 24
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { hovered = $0 }
+            .overlay {
+                if hovered {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(theme.text.color.opacity(0.1))
+                        .frame(width: width, height: 20)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
 /// Hides and shows the sidebar, from beside the window's name.
 struct TitlebarSidebarButton: View {
     var theme: Theme
@@ -48,6 +69,7 @@ struct TitlebarSidebarButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .modifier(TitlebarHover(theme: theme))
         .help(toggle.isHidden ? "Show the sidebar (⌘B)" : "Hide the sidebar (⌘B)")
         .accessibilityLabel(toggle.isHidden ? "Show Sidebar" : "Hide Sidebar")
     }
@@ -106,6 +128,7 @@ struct TitlebarActions: View {
         }
         .buttonStyle(.plain)
         .disabled(!canBroadcast)
+        .modifier(TitlebarHover(theme: theme))
         .help(canBroadcast ? (broadcasting ? "Stop broadcasting input (⌥⌘I)"
                                            : "Broadcast input to every visible pane (⌥⌘I)")
                            : "Split the window to broadcast input to several panes")
@@ -127,6 +150,7 @@ struct TitlebarActions: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .modifier(TitlebarHover(theme: theme))
         .help(candidate.help)
         .accessibilityLabel(candidate.title)
         .accessibilityAddTraits(isOn ? .isSelected : [])
@@ -141,6 +165,7 @@ struct TitlebarActions: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .modifier(TitlebarHover(theme: theme))
         .padding(.trailing, 8)
         .accessibilityLabel("Appearance")
     }
@@ -203,6 +228,7 @@ struct TitlebarWorkspaceAccessory: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
+            .modifier(TitlebarHover(theme: menu.theme, width: menu.width))
             .padding(.leading, leadingInset)
             .offset(y: verticalOffset)
     }
