@@ -23,6 +23,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Drag the Properties window by its title bar in local, SFTP and S3 panels.
 - S3 uses the same context menu as SFTP. Select items to copy or move
   them on the server from the File menu. Copy the S3 URI from Properties.
 - File properties now group details under the file name and path. Copy the

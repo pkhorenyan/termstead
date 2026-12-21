@@ -83,6 +83,32 @@ struct FormModalityTests {
         }
     }
 
+    @Test func filePropertiesCanMoveAndCloseWhenTheSourceChanges() async throws {
+        let parent = testWindow(NSRect(x: 200, y: 200, width: 900, height: 600), [.titled])
+        parent.orderFront(nil)
+        defer { parent.close() }
+        let browser = FileBrowser(connection: nil)
+        let file = RemoteFile(name: "report", path: "/report", kind: .file, size: 12, modified: nil,
+                              permissions: "", owner: "", group: "")
+        let host = FormWindowHost()
+        host.parent = parent
+        defer { host.dismiss() }
+        var closed = false
+        host.onClose = { closed = true }
+        host.present(route: .fileProperties(file: file, browser: browser, revision: browser.sourceRevision),
+                     theme: .graphite, themeStore: ThemeStore(), sessionStore: .sample(), connectionStore: ConnectionStore())
+        try await settle { NSApp.modalWindow?.title == "Properties" }
+        let window = try #require(NSApp.modalWindow)
+        #expect(window.parent === parent)
+        #expect(!window.isSheet && window.isMovable)
+        #expect(window.styleMask.contains(.titled) && !window.styleMask.contains(.fullSizeContentView))
+        #expect(!window.isMovableByWindowBackground)
+        #expect(window.contentLayoutRect.height < window.frame.height)
+        browser.sourceChanged()
+        try await settle { closed && NSApp.modalWindow == nil && parent.isMovable }
+        #expect(closed && NSApp.modalWindow == nil && parent.isMovable)
+    }
+
     @Test func formIsModalAndTheMainQueueKeepsRunning() async throws {
         let parent = testWindow(NSRect(x: 200, y: 200, width: 900, height: 600), [.titled])
         parent.orderFront(nil)

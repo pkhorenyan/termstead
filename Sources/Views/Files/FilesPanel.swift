@@ -241,7 +241,6 @@ struct FileBrowserView: View {
     @State private var movingOnServer = false
     @State private var newName = ""
     @State private var creatingFolder = false
-    @State private var properties: RemoteFile?
     @State private var pendingDeletion: [RemoteFile]?
     @State private var dropTargeted = false
     @State private var targetedFolder: String?
@@ -348,7 +347,6 @@ struct FileBrowserView: View {
             serverItems = []
             creatingFolder = false
             pendingDeletion = nil
-            properties = nil
         }
         .onChange(of: listFocused || searchFocused) { _, focused in
             if focused {
@@ -363,14 +361,6 @@ struct FileBrowserView: View {
         .onChange(of: browser.showHidden) { recursiveSearch = nil }
         .onChange(of: browser.transfers.conflict?.id, initial: true) {
             transferConflict = browser.transfers.conflict
-        }
-        .sheet(item: $properties) { file in
-            FilePropertiesSheet(file: file, location: browser.s3URI(file) ?? file.path,
-                                isBucket: browser.atBucketList, canEdit: browser.transferClient != nil,
-                                storage: browser.transferClient as? S3Client,
-                                theme: theme) { mode in
-                browser.changePermissions(of: file, to: mode)
-            }
         }
         .sheet(item: $transferConflict) { conflict in
             TransferConflictSheet(conflict: conflict, queue: browser.transfers)
@@ -890,7 +880,9 @@ struct FileBrowserView: View {
                     Button("Delete…", role: .destructive) { pendingDeletion = browser.filesForAction(on: file) }
                 }
                 Divider()
-                Button("Properties…") { properties = file }
+                Button("Properties…") {
+                    appState.route = .fileProperties(file: file, browser: browser, revision: browser.sourceRevision)
+                }
                 Button("Copy Path") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(file.path, forType: .string)
@@ -1363,7 +1355,7 @@ struct FilePropertiesSheet: View {
     var storage: S3Client?
     var theme: Theme
     var apply: (UInt16) -> Void
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeForm) private var dismiss
     @State private var mode = ""
 
     private var originalMode: UInt16? { file.permissionMode }

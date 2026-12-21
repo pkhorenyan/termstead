@@ -152,13 +152,15 @@ final class FormWindowHost: NSObject, NSWindowDelegate {
         )
         let controller = NSHostingController(rootView: content)
         let window = FormWindow(contentViewController: controller)
-        // The content runs up under the transparent titlebar, so the form's own
-        // header starts just below the close button instead of below an empty
-        // titlebar strip plus the header's padding — the two had stacked into
-        // some 55pt of blank space above the title.
-        window.styleMask = [.titled, .closable, .fullSizeContentView]
+        // Properties starts with a selectable file name and a copy button.
+        // Give it a dedicated draggable titlebar above those controls.
+        if case .fileProperties = route {
+            window.styleMask = [.titled, .closable]
+        } else {
+            window.styleMask = [.titled, .closable, .fullSizeContentView]
+            window.titleVisibility = .hidden
+        }
         window.title = route.formTitle
-        window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         // The form is full of text fields; dragging inside one selects text and
         // must not walk the window across the screen.
@@ -291,13 +293,22 @@ private struct FormRoot: View {
             SnippetSheet(snippetID: id)
         case .sessionTransfer(let mode):
             SessionTransferSheet(mode: mode)
+        case .fileProperties(let file, let browser, let revision):
+            FilePropertiesSheet(file: file, location: browser.s3URI(file) ?? file.path,
+                                isBucket: browser.atBucketList, canEdit: browser.transferClient != nil,
+                                storage: browser.transferClient as? S3Client, theme: themeStore.current) { mode in
+                guard browser.sourceRevision == revision else { return }
+                browser.changePermissions(of: file, to: mode)
+            }
+            .onChange(of: browser.sourceRevision, initial: true) {
+                if browser.sourceRevision != revision { close() }
+            }
         }
     }
 }
 
 extension AppState.Route {
-    /// Names the window in the Window menu. The form repeats it in its own header,
-    /// which is why the titlebar keeps the title hidden.
+    /// Names the window in the Window menu and in any visible titlebar.
     var formTitle: String {
         switch self {
         case .newSession: "New session"
@@ -308,6 +319,7 @@ extension AppState.Route {
         case .quickConnect: "Quick connect"
         case .snippet(let id): id == nil ? "New snippet" : "Edit snippet"
         case .sessionTransfer(let mode): mode.title
+        case .fileProperties: "Properties"
         }
     }
 }

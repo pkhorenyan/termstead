@@ -33,6 +33,7 @@ final class AppState {
         /// `nil` for a new snippet.
         case snippet(id: UUID?)
         case sessionTransfer(SessionTransferSheet.Mode)
+        case fileProperties(file: RemoteFile, browser: FileBrowser, revision: UUID)
 
         var id: String {
             switch self {
@@ -44,6 +45,7 @@ final class AppState {
             case .quickConnect: "quickConnect"
             case .snippet(let id): "snippet:\(id?.uuidString ?? "-")"
             case .sessionTransfer(let mode): "sessionTransfer:\(mode.id)"
+            case .fileProperties(let file, _, let revision): "fileProperties:\(revision):\(file.id)"
             }
         }
     }
