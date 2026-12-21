@@ -254,10 +254,12 @@ struct PaneTests {
         store.setLayout(.grid)
         store.add(tab("shell"))
         store.toggleBroadcast()
+        #expect(!store.canBroadcast)
+        #expect(!store.isBroadcasting)
         #expect(store.supportsBroadcastInput(in: 0))
         #expect(!store.supportsBroadcastInput(in: 1))
 
-        for (index, kind) in [SessionKind.sftp, .rdp, .vnc].enumerated() {
+        for (index, kind) in [SessionKind.sftp, .rdp, .s3].enumerated() {
             let pane = index + 1
             store.focus(pane: pane)
             let tab = Connection(sessionID: nil, title: "Non-terminal tab", address: "", keyDescription: "", kind: kind)
@@ -272,6 +274,10 @@ struct PaneTests {
     @Test func oneLayoutOrAnotherEndsOrResetsBroadcast() {
         let store = ConnectionStore()
         store.setLayout(.sideBySide)
+        store.focus(pane: 0)
+        store.add(tab("first"))
+        store.focus(pane: 1)
+        store.add(tab("second"))
         store.toggleBroadcast()
         store.toggleBroadcast(pane: 1)
         store.setLayout(.grid)

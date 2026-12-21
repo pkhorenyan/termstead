@@ -237,7 +237,7 @@ struct MainView: View {
                                },
                                paneLayout: connectionStore.layout,
                                onPaneLayout: { connectionStore.setLayout($0) },
-                               broadcasting: connectionStore.isBroadcasting,
+                               broadcasting: connectionStore.isBroadcasting && connectionStore.canBroadcast,
                                canBroadcast: connectionStore.canBroadcast,
                                onBroadcast: { connectionStore.toggleBroadcast() })
         )

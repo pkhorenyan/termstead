@@ -29,7 +29,7 @@ struct S3VersionsWindow: View {
                 if opened != nil {
                     Button { opened = nil; refresh() } label: { Image(systemName: "chevron.left") }
                         .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 26, height: 26)))
-                        .help("Back to Deleted Objects")
+                        .modifier(FileControlHover(help: "Back to Deleted Objects"))
                         .disabled(busy)
                 }
                 Image(systemName: listingDeleted ? "trash" : "clock.arrow.circlepath")
@@ -44,7 +44,7 @@ struct S3VersionsWindow: View {
                 if busy { ProgressView().controlSize(.small) }
                 Button { refresh() } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 26, height: 26)))
-                    .help("Refresh").disabled(busy)
+                    .modifier(FileControlHover(help: "Refresh")).disabled(busy)
             }
             .padding(.vertical, 14)
             Divider1(theme.border)
@@ -174,11 +174,11 @@ struct S3VersionsWindow: View {
                     } catch { failure = String(describing: error) }
                 } label: { Image(systemName: "arrow.down.to.line") }
                 .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 26, height: 26)))
-                .help("Download to Downloads").accessibilityLabel("Download to Downloads")
+                .modifier(FileControlHover(help: "Download to Downloads")).accessibilityLabel("Download to Downloads")
                 .disabled(busy)
                 Button("Restore…") { confirming = entry }
                     .buttonStyle(SecondaryButtonStyle(theme: theme, height: 26, horizontalPadding: 10))
-                    .disabled(busy || entry.latest || latest == nil)
+                    .disabled(browser.isReadOnly || busy || entry.latest || latest == nil)
                     .opacity(entry.latest || latest == nil ? 0 : 1)
                     .accessibilityHidden(entry.latest || latest == nil)
             }

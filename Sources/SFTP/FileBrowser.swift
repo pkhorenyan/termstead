@@ -265,7 +265,8 @@ final class FileBrowser {
     }
     var isS3: Bool { connection?.kind == .s3 || clientOverride is S3Client }
     var atBucketList: Bool { path == "/" && (client as? S3Client)?.showsBuckets == true }
-    var canUpload: Bool { path != nil && !atBucketList }
+    var isReadOnly: Bool { (client as? S3Client)?.signer.options.isAnonymous == true }
+    var canUpload: Bool { path != nil && !atBucketList && !isReadOnly }
     func s3URI(_ file: RemoteFile) -> String? {
         guard let storage = client as? S3Client, let target = try? storage.resolve(file.path) else { return nil }
         return "s3://" + target.bucket + "/" + target.key + ((file.kind == .directory || file.path.hasSuffix("/")) && !target.key.isEmpty ? "/" : "")
@@ -529,7 +530,7 @@ final class FileBrowser {
     // MARK: - Changes
 
     func makeDirectory(named name: String) {
-        guard !atBucketList, let path, let client, let name = Self.validName(name) else { return }
+        guard !isReadOnly, !atBucketList, let path, let client, let name = Self.validName(name) else { return }
         // S3 allows both a key and a prefix of the same name. The browser
         // cannot distinguish those two entries by path.
         if isS3 && files.contains(where: { $0.name == name }) {
@@ -552,7 +553,7 @@ final class FileBrowser {
     }
 
     func rename(_ file: RemoteFile, to name: String) {
-        guard let client, let name = Self.validName(name), name != file.name else { return }
+        guard !isReadOnly, let client, let name = Self.validName(name), name != file.name else { return }
         let parent = isS3 && file.kind == .file && file.path.hasSuffix("/") ? String(file.path.dropLast()) : RemotePath.parent(of: file.path)
         let target = RemotePath.join(parent, name)
         let listing = loadRequest
@@ -569,7 +570,7 @@ final class FileBrowser {
     }
 
     func copyOnServer(_ files: [RemoteFile], to destination: String, move: Bool) {
-        guard let storage = transferClient as? S3Client, !atBucketList, !files.isEmpty else { return }
+        guard !isReadOnly, let storage = transferClient as? S3Client, !atBucketList, !files.isEmpty else { return }
         let directory = path
         let revision = sourceRevision
         Task {
@@ -587,7 +588,7 @@ final class FileBrowser {
     }
 
     func canMove(_ files: [RemoteFile], into folder: String) -> Bool {
-        !atBucketList && !stopped && transferClient != nil && !files.isEmpty && files.allSatisfy { file in
+        !isReadOnly && !atBucketList && !stopped && transferClient != nil && !files.isEmpty && files.allSatisfy { file in
             let source = file.path.hasSuffix("/") ? String(file.path.dropLast()) : file.path
             return RemotePath.parent(of: source) != folder &&
                 source != folder && !folder.hasPrefix(source + "/")
@@ -618,7 +619,7 @@ final class FileBrowser {
     }
 
     func delete(_ files: [RemoteFile]) {
-        guard !atBucketList, let client, !files.isEmpty else { return }
+        guard !isReadOnly, !atBucketList, let client, !files.isEmpty else { return }
         let directory = path
         Task {
             for file in files {
@@ -759,7 +760,7 @@ final class FileBrowser {
     }
 
     func cutSelected() {
-        guard !isLocal, !stopped, !atBucketList else { return }
+        guard !isReadOnly, !isLocal, !stopped, !atBucketList else { return }
         rememberSelection(selectedFiles, cut: true)
     }
 
@@ -827,7 +828,7 @@ final class FileBrowser {
     }
 
     func paste(into directory: String? = nil, move: Bool = false) {
-        guard !stopped else { return }
+        guard !isReadOnly, !stopped else { return }
         if pasteboard.types?.contains(RemoteSelection.type) == true {
             guard let folder = directory ?? path, !atBucketList || folder != "/" else { return }
             guard let selection = RemoteSelection.read(pasteboard), let source = selection.origin,
@@ -940,7 +941,7 @@ final class FileBrowser {
 
     /// Files and folders dropped from Finder or picked with Upload.
     func upload(_ urls: [URL], into directory: String? = nil) {
-        guard let destination = directory ?? path, !atBucketList || destination != "/" else { return }
+        guard !isReadOnly, let destination = directory ?? path, !atBucketList || destination != "/" else { return }
         transfers.upload(urls, to: destination)
     }
 
@@ -1100,6 +1101,7 @@ final class FileBrowser {
     }
 
     func saveBack(_ name: String, local: URL, remote: String) {
+        guard !isReadOnly else { return }
         enqueueSave(name, local: local, remote: remote, approved: nil)
     }
 

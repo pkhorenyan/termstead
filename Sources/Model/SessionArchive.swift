@@ -194,7 +194,7 @@ enum SessionArchive {
             }
             if session.kind == .s3 {
                 guard let options = session.s3Options, options.valid, S3Options.endpoint(session.host) != nil,
-                      !session.user.isEmpty, session.forwards.isEmpty else {
+                      (options.isAnonymous || !session.user.isEmpty), session.forwards.isEmpty else {
                     throw Problem.invalid("Invalid S3 settings.")
                 }
             }

@@ -131,7 +131,7 @@ struct TitlebarActions: View {
         .modifier(TitlebarHover(theme: theme))
         .help(canBroadcast ? (broadcasting ? "Stop broadcasting input (⌥⌘I)"
                                            : "Broadcast input to every visible pane (⌥⌘I)")
-                           : "Split the window to broadcast input to several panes")
+                           : "Open at least two terminal panes to broadcast input")
         .accessibilityLabel("Broadcast input")
         .accessibilityAddTraits(broadcasting ? .isSelected : [])
     }

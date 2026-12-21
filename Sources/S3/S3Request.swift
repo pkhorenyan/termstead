@@ -10,6 +10,8 @@ struct S3Options: Codable, Hashable, Sendable {
     var bucket = ""
     var region = "us-east-1"
     var addressing: Addressing = .auto
+    var anonymous: Bool? = nil
+    var isAnonymous: Bool { anonymous == true }
 
     static func secretAccount(_ id: UUID) -> String { "s3:\(id.uuidString):secret" }
     static func tokenAccount(_ id: UUID) -> String { "s3:\(id.uuidString):token" }
@@ -36,7 +38,7 @@ struct S3Options: Codable, Hashable, Sendable {
     private static let letters = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-".utf8)
     var valid: Bool {
         !region.isEmpty && region.utf8.allSatisfy(Self.letters.contains) &&
-        (bucket.isEmpty || Self.validBucket(bucket))
+        (bucket.isEmpty || Self.validBucket(bucket)) && (!isAnonymous || !bucket.isEmpty)
     }
 }
 
@@ -51,15 +53,15 @@ struct S3Signer: Sendable {
         guard let address = S3Options.endpoint(endpoint), options.valid else {
             throw SFTPError.failed("Check the S3 endpoint, region and bucket in Session Settings.")
         }
-        guard !accessKey.isEmpty, !secret.isEmpty,
-              (accessKey + token).utf8.allSatisfy({ (33...126).contains($0) }) else {
+        guard options.isAnonymous || (!accessKey.isEmpty && !secret.isEmpty &&
+              (accessKey + token).utf8.allSatisfy({ (33...126).contains($0) })) else {
             throw SFTPError.failed("Enter your S3 access key and secret in Session Settings.")
         }
         self.endpoint = address
         self.options = options
-        self.accessKey = accessKey
-        self.secret = secret
-        self.token = token
+        self.accessKey = options.isAnonymous ? "" : accessKey
+        self.secret = options.isAnonymous ? "" : secret
+        self.token = options.isAnonymous ? "" : token
     }
 
     private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
@@ -102,6 +104,7 @@ struct S3Signer: Sendable {
     // The recipient makes a plain GET. Only the original endpoint's Host
     // header is signed, even when our own connection uses an SSH tunnel.
     func presignedDownloadURL(bucket: String, key: String, expiresIn: Int, date: Date = Date()) throws -> URL {
+        guard !options.isAnonymous else { throw SFTPError.failed("Signed links require credentials.") }
         guard !bucket.isEmpty, !key.isEmpty, (1...604_800).contains(expiresIn) else {
             throw SFTPError.failed("Choose a file and an expiration of up to seven days.")
         }
@@ -130,6 +133,15 @@ struct S3Signer: Sendable {
         let parameters = Self.parameters(query)
         if !parameters.isEmpty { url.percentEncodedQuery = parameters }
         guard let target = url.url, let hostname = target.host else { throw SFTPError.failed("Invalid S3 endpoint.") }
+        if options.isAnonymous {
+            guard method == "GET" || method == "HEAD" else {
+                throw SFTPError.failed("Anonymous S3 sessions are read-only.")
+            }
+            var request = URLRequest(url: target)
+            request.httpMethod = method
+            request.allHTTPHeaderFields = headers
+            return request
+        }
         let (stamp, scope) = timestamp(date)
         let digest = payloadDigest ?? SHA256.hash(data: body).s3Hex
         var fields = headers

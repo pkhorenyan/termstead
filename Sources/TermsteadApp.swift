@@ -274,7 +274,7 @@ struct TermsteadApp: App {
                 connectionStore.toggleBroadcast()
             }
             .keyboardShortcut("i", modifiers: [.command, .option])
-            .disabled(!connectionStore.canBroadcast || formIsOpen)
+            .disabled((!connectionStore.canBroadcast && !connectionStore.isBroadcasting) || formIsOpen)
             // ⌘] and ⌘[, as iTerm2 moves between its split panes.
             Button("Next Pane") { connectionStore.focusPane(offset: 1) }
                 .keyboardShortcut("]", modifiers: .command)

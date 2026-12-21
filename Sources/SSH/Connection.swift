@@ -454,10 +454,11 @@ final class Connection: Identifiable {
         s3Login = Task { [weak self, keychain] in
             do {
                 let client = try await BlockingWork.run {
-                    let signer = try S3Signer(endpoint: session.host, options: session.s3Options ?? S3Options(),
+                    let options = session.s3Options ?? S3Options()
+                    let signer = try S3Signer(endpoint: session.host, options: options,
                                               accessKey: session.user,
-                                              secret: labSecret ?? keychain.secret(for: S3Options.secretAccount(identity)) ?? "",
-                                              token: labSecret == nil ? keychain.secret(for: S3Options.tokenAccount(identity)) ?? "" : "")
+                                              secret: options.isAnonymous ? "" : (labSecret ?? keychain.secret(for: S3Options.secretAccount(identity)) ?? ""),
+                                              token: !options.isAnonymous && labSecret == nil ? keychain.secret(for: S3Options.tokenAccount(identity)) ?? "" : "")
                     return S3Client(signer: signer, route: route, jumps: session.jumps)
                 }
                 guard !Task.isCancelled else { return }

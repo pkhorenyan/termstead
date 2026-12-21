@@ -893,3 +893,18 @@ extension S3Tests {
         try await storage.send("DELETE", root)
     }
 }
+
+extension S3Tests {
+    @Test func anonymousRequestsAreUnsignedAndReadOnly() throws {
+        let options = S3Options(bucket: "noaa-goes19", anonymous: true)
+        let signer = try S3Signer(endpoint: "https://s3.us-east-1.amazonaws.com", options: options,
+                                  accessKey: "", secret: "")
+        let request = try signer.request("GET", bucket: options.bucket, key: "", query: ["list-type": "2"])
+        #expect(request.url?.host == "noaa-goes19.s3.us-east-1.amazonaws.com")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(request.value(forHTTPHeaderField: "x-amz-security-token") == nil)
+        #expect(throws: SFTPError.self) { try signer.request("DELETE", bucket: options.bucket, key: "file") }
+        let legacy = try JSONDecoder().decode(S3Options.self, from: Data(#"{"bucket":"old","region":"us-east-1","addressing":"Auto"}"#.utf8))
+        #expect(!legacy.isAnonymous)
+    }
+}

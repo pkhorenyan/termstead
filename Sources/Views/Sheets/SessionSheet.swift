@@ -484,17 +484,27 @@ struct SessionSheet: View {
 
     private var s3Fields: some View {
         VStack(alignment: .leading, spacing: 14) {
-            FormField(label: "Access Key ID") {
-                SBTextField(text: $accessKey, placeholder: "Access key", font: SBFont.mono(13))
-            }
-            secretField(label: "Secret Access Key", text: $s3Secret, placeholder: "Required",
-                        account: s3Identity.map(S3Options.secretAccount))
-            VStack(alignment: .leading, spacing: 6) {
-                secretField(label: "Session Token", text: $sessionToken, placeholder: "Optional, for temporary credentials",
-                            account: s3Identity.map(S3Options.tokenAccount))
-                Text("Termstead saves the secret key and token in Keychain.")
+            Toggle("Anonymous access", isOn: Binding(
+                get: { s3.isAnonymous },
+                set: { s3.anonymous = $0 }
+            ))
+            if s3.isAnonymous {
+                Text("Read and download publicly accessible objects. Enter a bucket name.")
                     .font(SBFont.ui(12))
                     .foregroundStyle(theme.textSecondary.color)
+            } else {
+                FormField(label: "Access Key ID") {
+                    SBTextField(text: $accessKey, placeholder: "Access key", font: SBFont.mono(13))
+                }
+                secretField(label: "Secret Access Key", text: $s3Secret, placeholder: "Required",
+                            account: s3Identity.map(S3Options.secretAccount))
+                VStack(alignment: .leading, spacing: 6) {
+                    secretField(label: "Session Token", text: $sessionToken, placeholder: "Optional, for temporary credentials",
+                                account: s3Identity.map(S3Options.tokenAccount))
+                    Text("Termstead saves the secret key and token in Keychain.")
+                        .font(SBFont.ui(12))
+                        .foregroundStyle(theme.textSecondary.color)
+                }
             }
             FormField(label: "Region") {
                 SBTextField(text: $s3.region, placeholder: "us-east-1", font: SBFont.mono(13))
@@ -1008,8 +1018,8 @@ struct SessionSheet: View {
         if kind == .s3 {
             let saved = s3Identity.map(S3Options.secretAccount).map(storedAccounts.contains) ?? false
             return S3Options.endpoint(endpoint.trimmingCharacters(in: .whitespaces)) != nil &&
-                !accessKey.trimmingCharacters(in: .whitespaces).isEmpty &&
-                (saved || !s3Secret.isEmpty) && s3.valid
+                (s3.isAnonymous || (!accessKey.trimmingCharacters(in: .whitespaces).isEmpty &&
+                (saved || !s3Secret.isEmpty))) && s3.valid
         }
         return !host.trimmingCharacters(in: .whitespaces).isEmpty
             && (!vncFileAccessEnabled || kind != .vnc ||
@@ -1167,7 +1177,7 @@ struct SessionSheet: View {
             break
         case .s3:
             session.host = endpoint.trimmingCharacters(in: .whitespaces)
-            session.user = accessKey.trimmingCharacters(in: .whitespaces)
+            session.user = s3.isAnonymous ? "" : accessKey.trimmingCharacters(in: .whitespaces)
             session.port = S3Options.endpoint(session.host)?.port ?? (session.host.hasPrefix("http://") ? 80 : 443)
             session.s3Options = s3
             session.keyPath = ""
@@ -1177,17 +1187,22 @@ struct SessionSheet: View {
         guard let identity = session.persistentID else { return }
         if kind == .s3 {
             let keychain = KeychainStore.shared
-            if !s3Secret.isEmpty && !keychain.set(s3Secret, for: S3Options.secretAccount(identity)) {
-                keychainFailure = true
-                return
-            }
-            if !sessionToken.isEmpty {
-                guard keychain.set(sessionToken, for: S3Options.tokenAccount(identity)) else {
+            if s3.isAnonymous {
+                keychain.delete(S3Options.secretAccount(identity))
+                keychain.delete(S3Options.tokenAccount(identity))
+            } else {
+                if !s3Secret.isEmpty && !keychain.set(s3Secret, for: S3Options.secretAccount(identity)) {
                     keychainFailure = true
                     return
                 }
-            } else if s3Identity == nil {
-                keychain.delete(S3Options.tokenAccount(identity))
+                if !sessionToken.isEmpty {
+                    guard keychain.set(sessionToken, for: S3Options.tokenAccount(identity)) else {
+                        keychainFailure = true
+                        return
+                    }
+                } else if s3Identity == nil {
+                    keychain.delete(S3Options.tokenAccount(identity))
+                }
             }
         } else {
             if let editingSessionID, sessionStore.session(editingSessionID)?.kind == .s3 {

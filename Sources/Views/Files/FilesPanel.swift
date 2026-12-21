@@ -198,7 +198,7 @@ private struct FileControlHelp: NSViewRepresentable {
     }
 }
 
-private struct FileControlHover: ViewModifier {
+struct FileControlHover: ViewModifier {
     let help: String
     @Environment(\.theme) private var theme
     @State private var isHovered = false
@@ -750,13 +750,13 @@ struct FileBrowserView: View {
         .focusable()
         .focusEffectDisabled()
         .focused($listFocused)
-        .focusedValue(\.s3Transfer, browser.isS3 && !browser.atBucketList && browser.hasSelectedFiles
+        .focusedValue(\.s3Transfer, browser.isS3 && !browser.isReadOnly && !browser.atBucketList && browser.hasSelectedFiles
                       ? chooseServerDestination : nil)
         .onKeyPress(phases: .down) { press in
             guard listFocused, !appState.isModalOpen else { return .ignored }
             if !browser.isLocal, !browser.atBucketList {
                 if press.key == .escape, press.modifiers.isEmpty, browser.cancelCut() { return .handled }
-                if Self.isDeleteShortcut(press.key, modifiers: press.modifiers) {
+                if !browser.isReadOnly, Self.isDeleteShortcut(press.key, modifiers: press.modifiers) {
                     let files = browser.selectedFiles
                     guard !files.isEmpty, browser.transferClient != nil, !browser.isLoading else { return .ignored }
                     requestDeletion(files)
@@ -796,7 +796,7 @@ struct FileBrowserView: View {
             if browser.atBucketList {
                 Button("New Bucket…") { creatingBucket = true }
                     .disabled(browser.transferClient == nil || browser.isLoading)
-            } else {
+            } else if !browser.isReadOnly {
                 Button("New Folder…") { newName = ""; creatingFolder = true }
                 Button(browser.isLocal ? "Copy Here…" : "Upload…") { chooseUploads() }
                 Button("Paste") { browser.paste() }
@@ -924,7 +924,7 @@ struct FileBrowserView: View {
                     Button(browser.isLocal ? "Copy to Downloads" : "Download to Downloads") {
                         browser.downloadToDownloads(browser.filesForAction(on: file), refresh: appState.localFiles)
                     }
-                    if !browser.isLocal {
+                    if !browser.isLocal && !browser.isReadOnly {
                         Button("Cut") { browser.cutSelected() }
                             .disabled(file.kind == .symlink || browser.transferClient == nil)
                     }
@@ -936,13 +936,13 @@ struct FileBrowserView: View {
                         }
                         .disabled(file.kind == .symlink)
                 }
-                if file.kind == .directory {
+                if file.kind == .directory && !browser.isReadOnly {
                     Button("Paste Into Folder") { browser.paste(into: file.path) }
                         .optionAlternate(enabled: !browser.isLocal) {
                             Button("Move Into Folder") { browser.paste(into: file.path, move: true) }
                         }
                 }
-                if !browser.atBucketList {
+                if !browser.atBucketList && !browser.isReadOnly {
                     Divider()
                     Button("Rename…") {
                         newName = file.name
@@ -958,7 +958,7 @@ struct FileBrowserView: View {
                             Button(lifetime.rawValue) { browser.copyPresignedURLs(for: files, lifetime: lifetime) }
                         }
                     }
-                    .disabled(browser.transferClient == nil)
+                    .disabled(browser.transferClient == nil || browser.isReadOnly)
                     if files.count == 1, file.kind == .file {
                         Button("Version History…") {
                             appState.route = .s3Versions(path: file.path, deletedOnly: false, browser: browser, revision: browser.sourceRevision)
@@ -992,7 +992,7 @@ struct FileBrowserView: View {
     }
 
     private func requestDeletion(_ files: [RemoteFile]) {
-        guard !browser.atBucketList, !files.isEmpty else { return }
+        guard !browser.isReadOnly, !browser.atBucketList, !files.isEmpty else { return }
         if browser.isS3, files.contains(where: { $0.kind == .directory }) {
             deletingFolder = S3Deletion(files: files, browser: browser)
         } else {
@@ -1020,7 +1020,7 @@ struct FileBrowserView: View {
                 dropTargeted = targeted
             }
         }) { payload in
-            guard let destination = folder ?? browser.path else { return false }
+            guard !browser.isReadOnly, let destination = folder ?? browser.path else { return false }
             switch payload {
             case .local(let urls):
                 browser.upload(urls, into: destination)

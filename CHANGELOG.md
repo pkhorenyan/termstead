@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Open public S3 buckets using anonymous, read-only access.
+
 - Copy directly between compatible S3 tabs and buckets with ⌘C and ⌘V.
   Termstead asks before transferring data through your Mac if the server
   rejects a direct copy.
@@ -52,6 +54,9 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   storage alongside the secret key and session token.
 
 ### Fixed
+
+- Enable broadcast input only with at least two terminal panes.
+- Highlight icon buttons in S3 version history on hover.
 
 - Stop deletion if a selected S3 file's ETag or size has changed.
 - Preserve the storage class on S3 copies and renames. Keep supported

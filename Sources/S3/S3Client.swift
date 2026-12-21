@@ -20,7 +20,7 @@ struct S3Client: FileSource {
         if transport === source.transport { return true }
         let other = source.signer
         return routeIdentity != nil && routeIdentity == source.routeIdentity &&
-            signer.endpoint == other.endpoint && signer.options.region == other.options.region &&
+            signer.options.isAnonymous == other.options.isAnonymous && signer.endpoint == other.endpoint && signer.options.region == other.options.region &&
             signer.options.addressing == other.options.addressing &&
             signer.accessKey == other.accessKey && signer.token == other.token &&
             signer.secret.utf8.elementsEqual(other.secret.utf8)

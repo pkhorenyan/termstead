@@ -126,6 +126,8 @@
   endpoint, signing region, access key ID and secret. Temporary credentials
   also need a session token. Secrets and tokens are stored in Keychain.
   Enter a bucket to open it directly, or leave it blank to list buckets.
+  Choose Anonymous access and enter a public bucket to browse and download
+  without credentials. Anonymous sessions are read-only.
   From the bucket list, choose **New Bucket** and enter a name and region.
   The region defaults to the session region. Use a matching endpoint and
   credentials with permission to list and create buckets. Inside a bucket,

@@ -315,7 +315,9 @@ final class ConnectionStore {
     /// Panes left out of it: they keep their own input.
     private(set) var broadcastExcluded: Set<Int> = []
 
-    var canBroadcast: Bool { layout.paneCount > 1 }
+    var canBroadcast: Bool {
+        (0..<layout.paneCount).filter { supportsBroadcastInput(in: $0) }.count >= 2
+    }
 
     private func resetBroadcast() {
         isBroadcasting = false
@@ -356,7 +358,7 @@ final class ConnectionStore {
     /// tab in front.
     func receivesBroadcast(pane: Int) -> Bool {
         // Typing reaches a terminal; a remote desktop takes keys, not text.
-        isBroadcasting && canBroadcast && !broadcastExcluded.contains(pane)
+        isBroadcasting && layout.paneCount > 1 && !broadcastExcluded.contains(pane)
             && supportsBroadcastInput(in: pane)
     }
 
