@@ -1,7 +1,7 @@
 import AppKit
 import Observation
 
-/// Direct uploads and downloads share a serial queue per file browser.
+/// Uploads, downloads and remote pastes share a serial queue per file browser.
 @MainActor
 @Observable
 final class FileTransferQueue {
@@ -18,6 +18,27 @@ final class FileTransferQueue {
     }
 
     private enum Operation {
+        case local(LocalTransfer)
+        case remote(RemoteFile, RemotePaste, relay: Bool)
+
+        var name: String {
+            switch self {
+            case .local(let transfer): transfer.name
+            case .remote(let file, _, _): file.name
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .remote(_, let paste, _): "\(paste.move ? "Move" : "Copy") “\(name)”"
+            case .local(.upload): "Upload “\(name)”"
+            case .local(.download): "Download “\(name)”"
+            }
+        }
+    }
+
+    /// One end of an upload or download is a local URL.
+    private enum LocalTransfer {
         case upload(URL, to: String)
         case download(RemoteFile, to: URL, refresh: FileBrowser?)
 
@@ -25,13 +46,6 @@ final class FileTransferQueue {
             switch self {
             case .upload(let url, _): url.lastPathComponent
             case .download(let file, _, _): file.name
-            }
-        }
-
-        var title: String {
-            switch self {
-            case .upload: "Upload “\(name)”"
-            case .download: "Download “\(name)”"
             }
         }
     }
@@ -83,11 +97,20 @@ final class FileTransferQueue {
     init(browser: FileBrowser) { self.browser = browser }
 
     func upload(_ urls: [URL], to path: String) {
-        enqueue(urls.map { .upload($0, to: path) })
+        enqueue(urls.map { .local(.upload($0, to: path)) })
     }
 
     func download(_ files: [RemoteFile], to folder: URL, refresh: FileBrowser? = nil) {
-        enqueue(files.map { .download($0, to: folder, refresh: refresh) })
+        enqueue(files.map { .local(.download($0, to: folder, refresh: refresh)) })
+    }
+
+    func paste(_ request: RemotePaste, relay: Bool) {
+        guard let browser, request.revision == browser.sourceRevision, browser.transferClient != nil,
+              request.selection.client != nil, relay ? !request.move : request.selection.origin === browser else {
+            _ = browser?.addActivity("Paste", state: .failed("Reconnect and copy the selection again."))
+            return
+        }
+        enqueue(request.selection.files.map { .remote($0, request, relay: relay) })
     }
 
     private func enqueue(_ operations: [Operation]) {
@@ -171,7 +194,7 @@ final class FileTransferQueue {
     }
 
     private func cleanupTarget(for operation: Operation, journal: SFTPStageJournal?) -> (any FileSource)? {
-        if case .download = operation { return LocalFiles() }
+        if case .local(.download) = operation { return LocalFiles() }
         guard let client = browser?.transferClient as? SFTPClient, client.stageJournal == journal else { return nil }
         return client
     }
@@ -198,6 +221,7 @@ final class FileTransferQueue {
 
     func sourceDisconnected() {
         guard !stopped else { return }
+        browser?.resetClipboardActions()
         var interrupted = pending
         if let conflict { interrupted.append(conflict.id) }
         pending.removeAll()
@@ -266,8 +290,7 @@ final class FileTransferQueue {
     }
 
     private func run(_ id: UUID, job: Job, client: any FileSource, revision: UUID) async throws {
-        let operation = job.operation
-        let name = operation.name
+        let name = job.operation.name
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.utf8.contains(0) else {
             throw SFTPError.failed("Invalid file name.")
         }
@@ -276,14 +299,23 @@ final class FileTransferQueue {
         let folder: String
         let kind: RemoteFile.Kind
         let size: Int64?
-        switch operation {
-        case .upload(let url, let destination):
+        let allowsReplace: Bool
+        switch job.operation {
+        case .remote(let file, let request, _):
+            target = client
+            folder = request.folder
+            kind = file.kind
+            size = file.size
+            allowsReplace = false
+        case .local(.upload(let url, let destination)):
+            allowsReplace = true
             target = client
             folder = destination
             let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey])
             kind = values.isSymbolicLink == true ? .symlink : values.isDirectory == true ? .directory : .file
             size = values.fileSize.map(Int64.init)
-        case .download(let file, let destination, _):
+        case .local(.download(let file, let destination, _)):
+            allowsReplace = true
             target = LocalFiles()
             folder = destination.path
             kind = file.kind
@@ -291,7 +323,7 @@ final class FileTransferQueue {
         }
         // Copy to Downloads is a download even when both ends are on this Mac.
         // Reject it before creating a staging directory inside the source.
-        if client.isLocal, target.isLocal, kind == .directory {
+        if case .local(let operation) = job.operation, client.isLocal, target.isLocal, kind == .directory {
             let source = switch operation {
             case .upload(let url, _): url
             case .download(let file, _, _): URL(fileURLWithPath: file.path, isDirectory: true)
@@ -306,7 +338,7 @@ final class FileTransferQueue {
             ignoresCase ? lhs.compare(rhs, options: .caseInsensitive) == .orderedSame : lhs == rhs
         }
         let existing = destination.files.first { sameName($0.name, name) }
-        let canReplace = kind == .file && existing?.kind == .file
+        let canReplace = allowsReplace && kind == .file && existing?.kind == .file
         var finalName = name
         var replacing = false
         if let existing {
@@ -332,6 +364,31 @@ final class FileTransferQueue {
         }
         let finalPath = RemotePath.join(destination.path, finalName)
         let browser = self.browser
+        let operation: LocalTransfer
+        switch job.operation {
+        case .local(let local): operation = local
+        case .remote(let file, let request, let relay):
+            guard let source = request.selection.client, request.revision == browser?.sourceRevision else {
+                throw SFTPError.failed("Source disconnected. Reconnect and copy the selection again.")
+            }
+            if request.selection.origin === browser, file.kind == .directory,
+               destination.path == file.path || destination.path.hasPrefix(RemotePath.join(file.path, "")) {
+                throw SFTPError.failed("Choose a destination outside the source folder.")
+            }
+            let progress = Progress(totalUnitCount: file.size)
+            let transfer = RemoteTransfer(source: source, target: client, relay: relay, move: request.move, progress: progress)
+            try await withProgress(id, size: kind == .file ? size : nil, target: target, stage: folder,
+                                   name: name, resumedAt: 0, network: progress) {
+                try await transfer.run(file, to: finalPath)
+            }
+            guard revision == sourceRevision else { return }
+            finish(id, state: .done)
+            if let browser, let path = browser.path, !browser.isLoading,
+               path == folder || (request.move && path == RemotePath.parent(of: file.path)) {
+                await browser.load(path)
+            }
+            return
+        }
         let s3Progress = client is S3Client ? Progress(totalUnitCount: size ?? 0) : nil
         if target is S3Client, kind == .file, jobs[id]?.multipart == nil {
             jobs[id]?.multipart = S3UploadCheckpoint()
@@ -418,7 +475,7 @@ final class FileTransferQueue {
         }
     }
 
-    private func sourceVersion(for operation: Operation, using sftp: SFTPClient) async throws -> SourceVersion {
+    private func sourceVersion(for operation: LocalTransfer, using sftp: SFTPClient) async throws -> SourceVersion {
         switch operation {
         case .upload(let url, _):
             return try await BlockingWork.run {
@@ -481,7 +538,7 @@ final class FileTransferQueue {
         }
     }
 
-    private func runResumable(_ id: UUID, operation: Operation, client: SFTPClient, target: any FileSource,
+    private func runResumable(_ id: UUID, operation: LocalTransfer, client: SFTPClient, target: any FileSource,
                               folder: String, revision: UUID, transfer: (String, Int64, Int64?) async throws -> Void,
                               publish: (String) async throws -> Void) async throws {
         var partial = jobs[id]?.partial

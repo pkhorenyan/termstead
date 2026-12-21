@@ -47,6 +47,10 @@ struct SFTPClient: Equatable, Sendable {
             + (usesOnlySFTP || requiresMaster ? ["-o", "ProxyCommand=/usr/bin/false"] : [])
     }
 
+    var subsystemArguments: [String] {
+        requiringMaster().sharedOptions + ["-s", alias, "sftp"]
+    }
+
     func requiringMaster() -> Self {
         var client = self
         client.requiresMaster = true
@@ -412,7 +416,7 @@ struct SFTPClient: Equatable, Sendable {
     /// Pass cancellation through to blocking file reads or a single child
     /// process. Starting and cancelling share a lock so an early cancellation
     /// cannot leave a process running after its tab has closed.
-    private final class OperationCancellation: @unchecked Sendable {
+    final class OperationCancellation: @unchecked Sendable {
         private let lock = NSLock()
         private var process: Process?
         private var cancelled = false

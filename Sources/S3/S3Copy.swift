@@ -10,7 +10,7 @@ extension S3Client {
 
     /// S3 has no atomic rename. Capture exact keys, including empty markers,
     /// copy and verify the whole selection before conditionally deleting any.
-    func copy(_ file: RemoteFile, to path: String, move: Bool) async throws {
+    func copy(_ file: RemoteFile, to path: String, move: Bool, progress: Progress? = nil) async throws {
         let destination = try object(path)
         let source = try object(file.path)
         let directory = file.kind == .directory
@@ -62,7 +62,7 @@ extension S3Client {
         do {
             for item in items {
                 guard !item.tag.isEmpty, item.tag != "*" else { throw SFTPError.failed("Missing source ETag.") }
-                let tag = try await copyObject(item)
+                let tag = try await copyObject(item, progress: directory ? nil : progress)
                 copied.append((item, tag))
             }
             guard move else { return }
@@ -96,7 +96,7 @@ extension S3Client {
         (error as? SFTPError)?.description ?? error.localizedDescription
     }
 
-    private func copyObject(_ item: CopyItem) async throws -> String {
+    private func copyObject(_ item: CopyItem, progress: Progress?) async throws -> String {
         var headers = ["x-amz-copy-source": S3Signer.copySource(bucket: item.source.bucket, key: item.source.key),
                        "x-amz-copy-source-if-match": item.tag]
         let failure = SFTPError.failed("The server did not confirm the copy.")
@@ -122,6 +122,7 @@ extension S3Client {
                 let part = try Self.xml(body)
                 guard part.name == "CopyPartResult", let tag = part.childValue("ETag"), !tag.isEmpty else { throw failure }
                 tags.append(tag)
+                progress?.completedUnitCount = end + 1
             }
             return try await complete(item.destination, id: id, tags: tags, condition: ["if-none-match": "*"])
         } catch {

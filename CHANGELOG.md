@@ -16,8 +16,13 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   edit a working copy in a Mac app. Termstead asks before replacing the
   object and checks whether it has changed since you opened it.
 - Connect to private S3 endpoints through one or more SSH jump hosts.
-- Right-click an S3 file and choose **Copy Presigned URL**. Select
-  a lifetime of 15 minutes, 1 hour, 24 hours or 7 days.
+- Copy presigned S3 download links for files and folders, one link per
+  object. Review the file count for folders and choose a lifetime of
+  15 minutes, 1 hour, 24 hours or 7 days.
+- Copy files between SFTP and S3 panels with ⌘C and ⌘V. Transfers start
+  on paste. Termstead uses server-side copies when available and asks
+  before streaming through the Mac. Use ⌥⌘V to move items within a
+  connection and ⌥⌘C to download a copy for Finder.
 - Copy, move and rename objects and folders on the server. Retry interrupted
   large file transfers in the same tab from the last completed part.
 

@@ -362,6 +362,18 @@ struct FileBrowserView: View {
         .onChange(of: browser.transfers.conflict?.id, initial: true) {
             transferConflict = browser.transfers.conflict
         }
+        .sheet(item: $browser.linkBatch) { batch in
+            PresignedLinkSheet(browser: browser, batch: batch)
+        }
+        .alert("Transfer through this Mac?", isPresented: Binding(
+            get: { browser.pendingRelay != nil },
+            set: { if !$0 { browser.pendingRelay = nil } }
+        ), presenting: browser.pendingRelay) { request in
+            Button("Cancel", role: .cancel) {}
+            Button("Copy") { browser.transfers.paste(request, relay: true) }
+        } message: { request in
+            Text(request.message(for: browser))
+        }
         .sheet(item: $transferConflict) { conflict in
             TransferConflictSheet(conflict: conflict, queue: browser.transfers)
                 .interactiveDismissDisabled()
@@ -718,14 +730,16 @@ struct FileBrowserView: View {
         .focusedValue(\.s3Transfer, browser.isS3 && !browser.atBucketList && browser.hasSelectedFiles
                       ? chooseServerDestination : nil)
         .onKeyPress(phases: .down) { press in
-            guard press.modifiers == .command else { return .ignored }
-            switch press.key {
+            let alternate = press.modifiers == [.command, .option]
+            guard press.modifiers == .command || alternate else { return .ignored }
+            let key = alternate ? NSApp.currentEvent?.characters(byApplyingModifiers: .command)?.lowercased() : nil
+            switch key ?? String(press.key.character) {
             case "c":
                 guard browser.hasSelectedFiles else { return .ignored }
-                browser.copySelected()
+                browser.copySelected(forFinder: alternate)
                 return .handled
             case "v":
-                browser.paste()
+                browser.paste(move: alternate)
                 return .handled
             default: return .ignored
             }
@@ -745,6 +759,9 @@ struct FileBrowserView: View {
             Button("New Folder…") { newName = ""; creatingFolder = true }
             Button(browser.isLocal ? "Copy Here…" : "Upload…") { chooseUploads() }
             Button("Paste") { browser.paste() }
+                .optionAlternate(enabled: !browser.isLocal) {
+                    Button("Move Here") { browser.paste(move: true) }
+                }
             Divider()
             Button("Refresh") { browser.refresh() }
         }
@@ -866,10 +883,18 @@ struct FileBrowserView: View {
                         browser.downloadToDownloads(browser.filesForAction(on: file), refresh: appState.localFiles)
                     }
                     Button("Copy") { browser.copySelected() }
+                        .optionAlternate(enabled: !browser.isLocal) {
+                            Button("Copy for Finder") {
+                                browser.copySelected(forFinder: true)
+                            }
+                        }
                         .disabled(file.kind == .symlink)
                 }
                 if file.kind == .directory {
                     Button("Paste Into Folder") { browser.paste(into: file.path) }
+                        .optionAlternate(enabled: !browser.isLocal) {
+                            Button("Move Into Folder") { browser.paste(into: file.path, move: true) }
+                        }
                 }
                 if !browser.atBucketList {
                     Divider()
@@ -880,10 +905,11 @@ struct FileBrowserView: View {
                     Button("Delete…", role: .destructive) { pendingDeletion = browser.filesForAction(on: file) }
                 }
                 Divider()
-                if browser.isS3, file.kind == .file, browser.filesForAction(on: file).count == 1 {
-                    Menu("Copy Presigned URL") {
+                if browser.isS3, !browser.atBucketList {
+                    let files = browser.filesForAction(on: file)
+                    Menu(files.count == 1 && file.kind == .file ? "Copy Presigned URL" : "Copy Presigned URLs") {
                         ForEach(FileBrowser.LinkLifetime.allCases, id: \.self) { lifetime in
-                            Button(lifetime.rawValue) { browser.copyPresignedURL(for: file, lifetime: lifetime) }
+                            Button(lifetime.rawValue) { browser.copyPresignedURLs(for: files, lifetime: lifetime) }
                         }
                     }
                     .disabled(browser.transferClient == nil)
@@ -1512,6 +1538,20 @@ private struct PropertyCopyButton: View {
             guard copied else { return }
             try? await Task.sleep(for: .seconds(1.2))
             if !Task.isCancelled { copied = false }
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func optionAlternate<Alternate: View>(enabled: Bool, @ViewBuilder _ alternate: () -> Alternate) -> some View {
+        if !enabled {
+            self
+        } else if #available(macOS 15, *) {
+            modifierKeyAlternate(.option, alternate)
+        } else {
+            self
+            alternate()
         }
     }
 }

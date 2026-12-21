@@ -229,23 +229,31 @@ struct S3Client: FileSource {
         var actual: String?
         repeat {
             let count = min(chunk, size - position)
-            var headers = ["accept-encoding": "identity"]
-            if let tag { headers["if-match"] = tag }
-            let range = "\(position)-\(position + count - 1)"
-            if count != size { headers["range"] = "bytes=" + range }
-            let (bytes, response) = try await send("GET", source, headers: headers, progress: progress, offset: position)
-            actual = response.value(forHTTPHeaderField: "ETag")
-            guard bytes.count == count, tag == nil || actual == tag,
-                  count == size || (response.statusCode == 206 &&
-                      response.value(forHTTPHeaderField: "Content-Range") == "bytes \(range)/\(size)") else {
-                throw SFTPError.failed("The S3 object changed or the server returned an invalid range.")
-            }
+            let (bytes, received) = try await readBlock(source, size: size, tag: tag, position: position,
+                                                        count: count, progress: progress)
+            actual = received
             try Task.checkCancellation()
             try output.write(contentsOf: bytes)
             position += count
         } while position < size
         try output.close()
         return actual
+    }
+
+    func readBlock(_ source: Object, size: Int64, tag: String?, position: Int64,
+                   count: Int64, progress: Progress? = nil) async throws -> (Data, String?) {
+        var headers = ["accept-encoding": "identity"]
+        if let tag { headers["if-match"] = tag }
+        let range = "\(position)-\(position + count - 1)"
+        if count != size { headers["range"] = "bytes=" + range }
+        let (bytes, response) = try await send("GET", source, headers: headers, progress: progress, offset: position)
+        let actual = response.value(forHTTPHeaderField: "ETag")
+        guard bytes.count == count, tag == nil || actual == tag,
+              count == size || (response.statusCode == 206 &&
+                  response.value(forHTTPHeaderField: "Content-Range") == "bytes \(range)/\(size)") else {
+            throw SFTPError.failed("The S3 object changed or the server returned an invalid range.")
+        }
+        return (bytes, actual)
     }
 
     func makeDirectory(_ path: String) async throws {

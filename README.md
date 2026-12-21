@@ -98,9 +98,9 @@
   (SFTP)** inside that VNC session's settings and enter its SSH host, port,
   user and key or password there. An existing saved SSH session is not required.
   The SFTP sidebar then browses that computer's files without opening an SSH
-  terminal tab. Copy
-  files from Finder and paste them into the sidebar, or copy a sidebar file
-  and paste it into Finder. Drag and drop and Upload/Download also work.
+  terminal tab. Paste files from Finder into the sidebar or use
+  **Copy for Finder** (⌥⌘C) for the other direction. Drag and drop and
+  Upload/Download also work.
   VNC and SSH authenticate separately; the remote desktop's own clipboard
   continues to handle text.
 - **Port forwarding.** Local, remote and SOCKS tunnels through every jump
@@ -144,13 +144,15 @@
   with `/` to keep the name. Paths start inside the configured bucket, or
   with `/bucket/` if the session lists buckets. Moves copy, verify and then
   delete the originals. If interrupted, check both locations before retrying.
-  Right-click to rename an item or use **Copy** to copy it to Finder.
+  Right-click an item to rename it.
   **Properties** includes a button to copy the S3 URI.
 
-  To share a temporary download link, right-click a single S3 file and
-  choose **Copy Presigned URL**. Selecting 15 minutes, 1 hour, 24 hours
-  or 7 days copies the link to the clipboard immediately. Termstead
-  signs the link locally. Anyone who has the link and can reach the endpoint
+  Select S3 files or folders, right-click and choose **Copy Presigned URL**
+  or **Copy Presigned URLs**. Choose 15 minutes, 1 hour, 24 hours or 7 days.
+  Termstead signs one download link per object locally and copies the links
+  one per line. For folders, review the count before copying. The count
+  includes hidden files in all subfolders. New objects added later are
+  excluded. Anyone who has a link and can reach the endpoint
   can use it to download that object. The link can expire early if the
   credentials expire or access is revoked. Recipients need their own network
   access to private endpoints, including those you reach through a jump host.
@@ -161,6 +163,16 @@
   sizes that grow for large files. Closing the tab discards retry state.
   You can delete objects and empty folders. Bucket administration is
   outside the current feature set.
+- **Copy between file panels.** In S3 and SFTP, ⌘C remembers the selection
+  while the source tab is open. ⌘V starts the copy. In the same connection,
+  S3 copies objects on the server and SFTP uses the server’s `copy-data`
+  extension when available. Use ⌥⌘V to move within that connection.
+  If SFTP lacks the extension or you paste into a different remote tab,
+  Termstead asks before streaming the data through your Mac in chunks.
+  You can skip a conflicting name or keep both copies. Remote copies
+  restart on retry. Completed S3 objects may remain after a folder transfer
+  stops. To paste into Finder, hold Option in the menu and choose
+  **Copy for Finder** (⌥⌘C). This downloads a local copy immediately.
 - **SFTP beside the terminal and VNC desktop.** The SFTP tab reuses an SSH
   terminal's connection. A VNC tab opens its configured SSH file connection in
   the background, with separate credentials. When enabled, the sidebar opens on

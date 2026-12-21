@@ -231,7 +231,11 @@ final class FileBrowser {
     private var s3Saves: [S3Save] = []
     var pendingS3Save: S3Save? { s3Saves.first }
     @ObservationIgnored private var loadRequest = UUID()
-    @ObservationIgnored private var stopped = false
+    @ObservationIgnored private(set) var stopped = false
+    @ObservationIgnored private var checkingPaste: Task<Void, Never>?
+    @ObservationIgnored private var clipboardSelection: RemoteSelection?
+    var pendingRelay: RemotePaste?
+    var linkBatch: PresignedLinks?
     @ObservationIgnored private var copyRequest = UUID()
     private(set) var sourceRevision = UUID()
     @ObservationIgnored private var remoteDrag: (token: UUID, files: [RemoteFile])?
@@ -315,8 +319,8 @@ final class FileBrowser {
 
     /// A VNC tab may switch SSH accounts while its file browser stays open.
     func sourceChanged() {
+        resetClipboardActions()
         sourceRevision = UUID()
-        copyRequest = UUID()
         stopEditing()
         transfers.sourceChanged()
     }
@@ -699,30 +703,62 @@ final class FileBrowser {
 
     func copyPresignedURL(for file: RemoteFile, lifetime: LinkLifetime) {
         guard !stopped, file.kind == .file, let storage = transferClient as? S3Client else { return }
+        guard let url = try? storage.presignedDownloadURL(for: file, expiresIn: lifetime.seconds) else {
+            _ = addActivity("Copy Presigned URL", state: .failed("Couldn’t create the download link."))
+            return
+        }
+        publishLinks(url.absoluteString, count: 1, lifetime: lifetime)
+    }
+
+    func copyPresignedURLs(for files: [RemoteFile], lifetime: LinkLifetime) {
+        guard !atBucketList, !stopped, transferClient is S3Client, !files.isEmpty else { return }
+        if files.count == 1, files[0].kind == .file {
+            copyPresignedURL(for: files[0], lifetime: lifetime)
+        } else {
+            linkBatch = PresignedLinks(files, lifetime: lifetime, change: pasteboard.changeCount)
+        }
+    }
+
+    func publishLinks(_ links: String, count: Int, lifetime: LinkLifetime) {
         // Keep bearer links out of clipboard history and automatic remote sync
         // in clients that honor these pasteboard markers.
         let item = NSPasteboardItem()
-        guard let url = try? storage.presignedDownloadURL(for: file, expiresIn: lifetime.seconds),
-              item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType")),
+        guard item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType")),
               item.setData(Data(), forType: .init("org.nspasteboard.TransientType")),
-              item.setString(url.absoluteString, forType: .string) else {
-            activities.append(Activity(title: "Copy Presigned URL", state: .failed("Couldn’t create the download link.")))
-            return
-        }
+              item.setString(links, forType: .string) else { return }
         copyRequest = UUID()
         pasteboard.clearContents()
         guard pasteboard.writeObjects([item]) else {
-            activities.append(Activity(title: "Copy Presigned URL", state: .failed("Couldn’t copy the download link.")))
+            _ = addActivity("Copy Presigned URLs", state: .failed("Couldn’t copy the download links."))
             return
         }
-        let id = addActivity("Presigned URL copied · \(lifetime.rawValue)", state: .done)
+        let title = count == 1 ? "Presigned URL copied" : "\(count) presigned URLs copied"
+        let id = addActivity("\(title) · \(lifetime.rawValue)", state: .done)
         completeActivity(id, state: .done, result: nil)
     }
 
-    func copySelected() {
+    func resetClipboardActions() {
+        clipboardSelection = nil
+        checkingPaste?.cancel()
+        checkingPaste = nil
+        pendingRelay = nil
+        linkBatch = nil
+        copyRequest = UUID()
+    }
+
+    func copySelected(forFinder: Bool = false) {
         let files = selectedFiles
-        guard !atBucketList, !files.isEmpty else { return }
-        Task { await copyToClipboard(files) }
+        guard !atBucketList, !stopped, !files.isEmpty else { return }
+        if isLocal || forFinder {
+            Task { await copyToClipboard(files) }
+            return
+        }
+        guard transferClient != nil, files.allSatisfy({ $0.kind != .symlink }) else {
+            _ = addActivity("Copy", state: .failed("Select connected files or folders without symbolic links."))
+            return
+        }
+        copyRequest = UUID()
+        clipboardSelection = RemoteSelection.publish(files, from: self)
     }
 
     func copyToClipboard(_ file: RemoteFile) async {
@@ -769,11 +805,58 @@ final class FileBrowser {
         published = pasteboard.writeObjects(files.map { folder.appendingPathComponent($0.name) as NSURL })
     }
 
-    func paste(into directory: String? = nil) {
+    func paste(into directory: String? = nil, move: Bool = false) {
+        guard !stopped else { return }
+        if pasteboard.types?.contains(RemoteSelection.type) == true {
+            guard let folder = directory ?? path, !atBucketList || folder != "/" else { return }
+            guard let selection = RemoteSelection.read(pasteboard), let source = selection.origin,
+                  selection.client != nil, transferClient != nil else {
+                _ = addActivity("Paste", state: .failed("Reconnect and copy the selection again."))
+                return
+            }
+            if move && (source !== self || !canMove(selection.files, into: folder)) {
+                _ = addActivity("Move", state: .failed("Choose a different folder in the original connection."))
+                return
+            }
+            if source === self, selection.files.contains(where: {
+                $0.kind == .directory && ($0.path == folder || folder.hasPrefix(RemotePath.join($0.path, "")))
+            }) {
+                _ = addActivity("Paste", state: .failed("Choose a destination outside the source folder."))
+                return
+            }
+            if isLocal {
+                source.download(selection.files, into: self, directory: folder)
+                return
+            }
+            let request = RemotePaste(selection: selection, folder: folder, revision: sourceRevision, move: move)
+            checkingPaste?.cancel()
+            if source !== self {
+                pendingRelay = request
+            } else if !move, let sftp = transferClient as? SFTPClient {
+                checkingPaste = Task { [weak self] in
+                    do {
+                        let supported = try await SFTPStream.supportsCopy(sftp)
+                        guard let self, !Task.isCancelled, self.sourceRevision == request.revision else { return }
+                        if supported { self.transfers.paste(request, relay: false) }
+                        else { self.pendingRelay = request }
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        _ = self?.addActivity("Paste", state: .failed("Couldn’t check server copy support. Check the connection."))
+                    }
+                }
+            } else {
+                transfers.paste(request, relay: false)
+            }
+            return
+        }
+        guard !move else {
+            _ = addActivity("Move", state: .failed("Copy items in this remote connection first."))
+            return
+        }
         let urls = pasteboard.readObjects(forClasses: [NSURL.self],
                                           options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         guard !urls.isEmpty else {
-            activities.append(Activity(title: "Paste", state: .failed("Copy files in Finder first.")))
+            activities.append(Activity(title: "Paste", state: .failed("Copy files in Termstead or Finder first.")))
             return
         }
         upload(urls, into: directory)
@@ -1081,6 +1164,7 @@ final class FileBrowser {
 
     /// Stop watching. Only confirmed, unchanged working copies may be removed.
     func stop() {
+        resetClipboardActions()
         transfers.stop()
         remoteDrag = nil
         stopped = true
