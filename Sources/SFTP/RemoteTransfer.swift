@@ -77,7 +77,12 @@ struct RemoteTransfer: Sendable {
             }
             entries.append(entry)
             if file.kind == .directory {
-                let listing = try await source.list(file.path)
+                let listing: (path: String, files: [RemoteFile])
+                if let storage = source as? S3Client {
+                    listing = try await storage.list(file.path, requireFolder: true)
+                } else {
+                    listing = try await source.list(file.path)
+                }
                 if source is SFTPClient, !listing.path.utf8.elementsEqual(file.path.utf8) {
                     throw SFTPError.failed("Source folder changed.")
                 }
@@ -172,13 +177,19 @@ struct RemoteTransfer: Sendable {
         let size = input.file.size
         let chunk = try S3Client.partSize(size)
         guard chunk <= 64 * 1024 * 1024 else { throw SFTPError.failed("Object too large for a bounded S3 relay.") }
+        var metadata: [String: String] = [:]
+        if let source = input.storage {
+            let head = try await source.verifiedHeaders(source.storedObject(input.file))
+            metadata = try S3Client.metadataForRewrite(head, editing: false)
+        }
         if size <= chunk {
             let data = try await input.read(0, count: size)
             try await input.verifySource()
-            try await storage.send("PUT", object, headers: condition, body: data, progress: progress)
+            let headers = metadata.merging(condition) { _, required in required }
+            try await storage.send("PUT", object, headers: headers, body: data, progress: progress)
             return
         }
-        let upload = try await storage.initiate(object, metadata: [:])
+        let upload = try await storage.initiate(object, metadata: metadata)
         do {
             var tags = [String]()
             var offset: Int64 = 0

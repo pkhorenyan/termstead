@@ -71,10 +71,13 @@ extension S3Client {
     }
 
     private func copyObject(_ item: CopyItem, progress: Progress?) async throws -> String {
+        let head = try await verifiedHeaders(StoredObject(target: item.source, tag: item.tag, size: item.size))
         var headers = ["x-amz-copy-source": S3Signer.copySource(bucket: item.source.bucket, key: item.source.key),
                        "x-amz-copy-source-if-match": item.tag]
         let failure = SFTPError.failed("The server did not confirm the copy.")
         if item.size <= 5_000_000_000 {
+            // CopyObject copies user metadata by default, but resets the storage class.
+            headers["x-amz-storage-class"] = head.value(forHTTPHeaderField: "x-amz-storage-class")
             headers["if-none-match"] = "*"
             let (body, _) = try await send("PUT", item.destination, headers: headers)
             let result = try Self.xml(body)
@@ -82,7 +85,6 @@ extension S3Client {
             return tag
         }
 
-        let (_, head) = try await send("HEAD", item.source, headers: ["if-match": item.tag])
         let metadata = try Self.metadataForRewrite(head, editing: false)
         let id = try await initiate(item.destination, metadata: metadata)
         do {

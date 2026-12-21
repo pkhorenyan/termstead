@@ -42,8 +42,21 @@ class InterruptSecondPart(BaseHTTPRequestHandler):
         if part:
             key = self.command, target.path, part
             self.attempts[key] += 1
-            if (part == "1" and self.attempts[key] > 1) or (part == "2" and self.attempts[key] == 1):
+            attempt = self.attempts[key]
+            if part == "1" and attempt > 1:
+                self.send_error(400, "Already transferred part 1")
+                return
+            if part == "2" and "/resume-manual-" in target.path and attempt <= 3:
                 self.send_error(503, "Injected failure")
+                return
+            if part == "2" and attempt == 1:
+                if self.command == "GET":
+                    # Lose the connection before the response reaches the client.
+                    self.close_connection = True
+                else:
+                    self.send_response(429)
+                    self.send_header("Retry-After", "1")
+                    self.end_headers()
                 return
 
         conn = http.client.HTTPConnection("127.0.0.1", 19091, timeout=30)

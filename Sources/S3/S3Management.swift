@@ -127,16 +127,29 @@ extension S3Client {
         return (items, next)
     }
 
-    /// Recheck before DELETE even on providers which ignore preconditions.
-    func removeUnchanged(_ item: StoredObject) async throws {
+    func storedObject(_ file: RemoteFile) throws -> StoredObject {
+        guard file.kind == .file, let tag = file.eTag, !tag.isEmpty, tag != "*" else {
+            throw SFTPError.failed("Cannot verify the selection. Refresh and retry.")
+        }
+        return StoredObject(target: try object(file.path), tag: tag, size: file.size)
+    }
+
+    /// Never substitute the newest ETag for the one the user selected.
+    func verifiedHeaders(_ item: StoredObject) async throws -> HTTPURLResponse {
         guard !item.target.bucket.isEmpty, !item.target.key.isEmpty, !item.tag.isEmpty, item.tag != "*" else {
             throw SFTPError.failed("Cannot verify the object.")
         }
-        let (_, head) = try await send("HEAD", item.target)
+        let (_, head) = try await send("HEAD", item.target, headers: ["if-match": item.tag])
         guard head.value(forHTTPHeaderField: "ETag") == item.tag,
               head.value(forHTTPHeaderField: "Content-Length") == String(item.size) else {
             throw SFTPError.failed("An object changed. Refresh and retry.")
         }
+        return head
+    }
+
+    /// Recheck before DELETE even on providers which ignore preconditions.
+    func removeUnchanged(_ item: StoredObject) async throws {
+        _ = try await verifiedHeaders(item)
         try await send("DELETE", item.target, headers: ["if-match": item.tag])
     }
 }

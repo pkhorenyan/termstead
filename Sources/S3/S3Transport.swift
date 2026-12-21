@@ -20,6 +20,11 @@ final class S3Transport: @unchecked Sendable {
         let digest: String
     }
 
+    struct TransientFailure: Error {
+        let message: String
+        let beforeSending: Bool
+    }
+
     /// The callbacks run synchronously on the thread doing the transfer.
     private final class Response {
         var data = Data()
@@ -106,7 +111,17 @@ final class S3Transport: @unchecked Sendable {
                     }, Unmanaged.passUnretained(response).toOpaque(), &status)
                 }
                 guard code == CURLE_OK else {
-                    throw SFTPError.failed("S3: " + String(cString: curl_easy_strerror(code)))
+                    try Task.checkCancellation()
+                    let message = "S3: " + String(cString: curl_easy_strerror(code))
+                    switch code {
+                    case CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_CONNECT:
+                        throw TransientFailure(message: message, beforeSending: true)
+                    case CURLE_OPERATION_TIMEDOUT, CURLE_SEND_ERROR, CURLE_RECV_ERROR, CURLE_GOT_NOTHING,
+                         CURLE_PARTIAL_FILE, CURLE_HTTP2, CURLE_HTTP2_STREAM:
+                        throw TransientFailure(message: message, beforeSending: false)
+                    default:
+                        throw SFTPError.failed(message)
+                    }
                 }
                 guard let http = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
                                                  headerFields: response.fields) else { throw URLError(.badServerResponse) }

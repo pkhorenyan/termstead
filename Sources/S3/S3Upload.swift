@@ -29,11 +29,11 @@ extension S3Client {
         if !editing { metadata["content-encoding"] = current.value(forHTTPHeaderField: "Content-Encoding") }
         guard !editing || current.value(forHTTPHeaderField: "Content-Encoding") == nil,
               (current.value(forHTTPHeaderField: "x-amz-tagging-count") ?? "0") == "0" else {
-            throw SFTPError.failed(editing ? "Encoded or tagged objects cannot be edited in place. Your changes are saved locally." : "Multipart copy cannot preserve object tags.")
+            throw SFTPError.failed(editing ? "Encoded or tagged objects cannot be edited in place. Your changes are saved locally." : "This copy cannot preserve object tags.")
         }
         if let encryption = current.value(forHTTPHeaderField: "x-amz-server-side-encryption") {
             guard encryption == "AES256" else {
-                throw SFTPError.failed("This object's encryption settings require a separate upload. Your changes are saved locally.")
+                throw SFTPError.failed(editing ? "This object's encryption settings require a separate upload. Your changes are saved locally." : "This copy cannot preserve the object's encryption settings.")
             }
             metadata["x-amz-server-side-encryption"] = encryption
         }

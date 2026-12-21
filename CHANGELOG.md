@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Automatically retry temporary S3 failures up to twice for reads and
+  individual upload parts. Respect server-requested delays up to 30 seconds.
 - Open S3-compatible storage in a two-pane file browser. Connect to a
   specific bucket or list buckets, search folders, copy S3 URIs and transfer
   files and folders with the existing queue. Supports custom endpoints,
@@ -45,6 +47,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Stop deletion if a selected S3 file's ETag or size has changed.
+- Preserve the storage class on S3 copies and renames. Keep supported
+  headers and custom metadata when copying between S3 connections.
+- Report a missing S3 folder instead of downloading an empty directory.
 - Highlight title bar controls on hover while keeping the active pane layout
   and broadcast input indicators visible.
 - Highlight copy buttons on hover in file properties.

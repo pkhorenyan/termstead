@@ -148,7 +148,9 @@
   with `/` to keep the name. Paths start inside the configured bucket, or
   with `/bucket/` if the session lists buckets. Moves copy, verify and then
   delete the originals. If interrupted, check both locations before retrying.
-  Right-click an item to rename it.
+  Right-click an item to rename it. S3 copies and renames preserve the
+  storage class. Copies between S3 tabs also carry over supported headers
+  such as Content-Type and Cache-Control, plus custom object metadata.
   **Properties** lets you copy the S3 URI. Opening it for a file requests
   the object's headers without downloading the file. Depending on the
   provider, you can see its content type, storage class, server-side
@@ -164,11 +166,18 @@
   credentials expire or access is revoked. Recipients need their own network
   access to private endpoints, including those you reach through a jump host.
 
+  Termstead automatically retries reads and individual upload parts up to
+  twice after temporary failures. It respects Retry-After delays of up to
+  30 seconds. Longer delays leave the retry to you. If the connection drops
+  during deletion or the final upload request, check the destination before
+  retrying. The server may already have completed the operation.
+
   After a failed large file transfer, use **Retry** in the same tab to
   continue from the last completed part. Downloads use ranges and check
   the object ETag. Uploads over 16 MiB use multipart transfers with part
   sizes that grow for large files. Closing the tab discards retry state.
 
+  Termstead checks a selected S3 file's ETag and size before deleting it.
   When you delete an S3 folder, review the number of objects first.
   This includes hidden files, nested folders and folder markers. Termstead
   only deletes keys in that list. It checks each object's ETag and size

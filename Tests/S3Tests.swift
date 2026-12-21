@@ -487,8 +487,8 @@ struct S3Tests {
     }
 
     @MainActor
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_FAULTS"] == "1"))
-    func retryContinuesBothDirections() async throws {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_FAULTS"] == "1"), arguments: [false, true])
+    func retryContinuesBothDirections(manual: Bool) async throws {
         // The loopback relay rejects a repeat of part 1 in either direction.
         let storage = S3Client(signer: try S3Signer(endpoint: "http://127.0.0.1:19093",
             options: S3Options(bucket: "termstead-lab"), accessKey: "example", secret: "example-secret"))
@@ -497,7 +497,7 @@ struct S3Tests {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
         defer { browser.stop(); try? FileManager.default.removeItem(at: temp) }
-        let folder = "/resume-" + UUID().uuidString
+        let folder = (manual ? "/resume-manual-" : "/resume-auto-") + UUID().uuidString
         let name = "large.bin"
         let url = temp.appendingPathComponent(name)
         let data = Data(repeating: 65, count: 16 * 1024 * 1024) + Data(repeating: 42, count: 34567)
@@ -513,11 +513,11 @@ struct S3Tests {
                 guard let activity = browser.activities.first(where: { $0.id == item.id }) else { break }
                 switch activity.state {
                 case .failed(let reason):
-                    try #require(!retried && reason.contains("503"), "\(reason)")
+                    try #require(manual && !retried && reason.contains("503"), "\(reason)")
                     retried = true
                     browser.transfers.retry([item.id])
                 case .done:
-                    #expect(retried)
+                    #expect(retried == manual)
                     return
                 default: break
                 }
@@ -684,5 +684,109 @@ extension S3Tests {
         let (body, _) = try await storage.send("GET", target)
         #expect(body == Data("new".utf8))
         try await storage.removeFile(base + "/logs/file")
+    }
+}
+
+extension S3Tests {
+    @Test func boundedRetryPolicy() {
+        let read = S3Retry(method: "GET", query: [:], headers: [:])
+        let part = S3Retry(method: "PUT", query: ["uploadId": "id", "partNumber": "2"], headers: [:])
+        let create = S3Retry(method: "PUT", query: [:], headers: ["if-none-match": "*"])
+        for policy in [read, part] {
+            #expect(policy.canReplay)
+            for status in [408, 429, 500, 502, 503, 504] { #expect(policy.allows(status: status)) }
+            for status in [200, 400, 403, 404, 409, 412] { #expect(!policy.allows(status: status)) }
+        }
+        #expect(!create.canReplay)
+        #expect(create.allows(status: 503))
+        #expect(!create.allows(status: 504))
+        for method in ["POST", "DELETE", "PUT"] {
+            let policy = S3Retry(method: method, query: [:], headers: [:])
+            #expect(!policy.canReplay)
+            #expect(!policy.allows(status: 503))
+        }
+        #expect(S3Retry.delay(0, retryAfter: "4") == 4)
+        #expect(S3Retry.delay(0, retryAfter: "Thu, 01 Jan 1970 00:00:07 GMT",
+                              now: Date(timeIntervalSince1970: 0)) == 7)
+        #expect(S3Retry.delay(0, retryAfter: "120") == nil)
+        #expect(S3Retry.delay(1) != nil)
+        #expect(S3Retry.delay(2) == nil)
+    }
+
+    @MainActor
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_LAB"] == "1"))
+    func deleteUsesTheSelectedFileVersion() async throws {
+        let storage = try client(bucket: "termstead-lab")
+        let browser = FileBrowser(connection: nil)
+        browser.clientOverride = storage
+        defer { browser.stop() }
+        let folder = "/delete-file-" + UUID().uuidString
+        let object = try storage.object(folder + "/report")
+        try await storage.send("PUT", object, body: Data("old".utf8))
+        await browser.load(folder)
+        let selected = try #require(browser.files.first)
+        try await storage.send("PUT", object, body: Data("new".utf8))
+        browser.delete([selected])
+        for _ in 0..<300 {
+            if case .failed = browser.activities.first?.state { break }
+            if browser.activities.first?.state == .done { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard case .failed = browser.activities.first?.state else {
+            Issue.record("Deletion of a replaced file should fail.")
+            return
+        }
+        let (bytes, _) = try await storage.send("GET", object)
+        #expect(bytes == Data("new".utf8))
+        let current = try #require(try await storage.list(folder).files.first)
+        try await storage.removeUnchanged(storage.storedObject(current))
+        #expect(try await storage.list(folder).files.isEmpty)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_LAB"] == "1"),
+          arguments: [2, 17 * 1024 * 1024])
+    func relayAndRenamePreserveHeaders(size: Int) async throws {
+        let storage = try client(bucket: "termstead-lab")
+        let second = try client()
+        let folder = "/metadata-" + UUID().uuidString
+        let object = try storage.object(folder + "/report.json")
+        let data = Data(repeating: 32, count: size)
+        let headers = ["content-type": "application/json", "x-amz-meta-project": "lab",
+                       "cache-control": "private", "x-amz-storage-class": "STANDARD_IA"]
+        try await storage.send("PUT", object, headers: headers, body: data)
+        let file = try #require(try await storage.list(folder).files.first)
+        let transfer = RemoteTransfer(source: storage, target: second, relay: true, move: false,
+                                      progress: Progress(totalUnitCount: file.size))
+        try await transfer.run(file, to: "/termstead-lab" + folder + "/relay.json")
+        try await storage.rename(file.path, to: folder + "/renamed.json")
+        for key in ["relay.json", "renamed.json"] {
+            let path = folder + "/" + key
+            let (bytes, response) = try await storage.send("GET", storage.object(path))
+            try await storage.removeFile(path)
+            #expect(bytes == data)
+            for (name, value) in headers { #expect(response.value(forHTTPHeaderField: name) == value) }
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_LAB"] == "1"))
+    func downloadDistinguishesMissingAndEmptyFolders() async throws {
+        let storage = try client(bucket: "termstead-lab")
+        let folder = "/missing-" + UUID().uuidString
+        let key = folder + "/reports/one"
+        try await storage.send("PUT", storage.object(key), body: Data("value".utf8))
+        let selected = try #require(try await storage.list(folder).files.first)
+        try await storage.removeFile(key)
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        await #expect(throws: SFTPError.self) {
+            try await storage.download(selected.path, recursive: true, to: temp, as: selected.name)
+        }
+        let local = temp.appendingPathComponent(selected.name)
+        #expect(!FileManager.default.fileExists(atPath: local.path))
+        try await storage.makeDirectory(selected.path)
+        try await storage.download(selected.path, recursive: true, to: temp, as: selected.name)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: local.path).isEmpty)
+        try await storage.removeDirectory(selected.path)
     }
 }

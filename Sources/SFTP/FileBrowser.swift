@@ -625,6 +625,8 @@ final class FileBrowser {
                 await perform("Delete “\(file.name)”") {
                     if file.kind == .directory {
                         try await client.removeDirectory(file.path)
+                    } else if let storage = client as? S3Client {
+                        try await storage.removeUnchanged(storage.storedObject(file))
                     } else {
                         try await client.removeFile(file.path)
                     }

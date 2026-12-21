@@ -50,10 +50,7 @@ final class S3Deletion: Identifiable {
                     guard !contents.isEmpty else { throw SFTPError.failed("A folder disappeared. Refresh and retry.") }
                     entries.append(contentsOf: contents)
                 } else {
-                    guard file.kind == .file, let tag = file.eTag, !tag.isEmpty, tag != "*" else {
-                        throw SFTPError.failed("Cannot verify the selection. Refresh and retry.")
-                    }
-                    entries.append(.init(target: try storage.object(file.path), tag: tag, size: file.size))
+                    entries.append(try storage.storedObject(file))
                 }
             }
             try Task.checkCancellation()

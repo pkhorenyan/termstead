@@ -74,11 +74,29 @@ struct S3Client: FileSource {
     func send(_ method: String, _ target: Object, query: [String: String] = [:], headers: [String: String] = [:],
               body: Data = Data(), progress: Progress? = nil, offset: Int64 = 0,
               slice: S3Transport.Slice? = nil) async throws -> (Data, HTTPURLResponse) {
-        try Task.checkCancellation()
-        let request = try signer.request(method, bucket: target.bucket, key: target.key,
-                                         query: query, headers: headers, body: body, payloadDigest: slice?.digest)
-        let (data, response) = try await transport.perform(request, slice: slice, progress: progress, offset: offset)
-        return (data, try Self.check(response, data))
+        let retry = S3Retry(method: method, query: query, headers: headers)
+        var retries = 0
+        while true {
+            try Task.checkCancellation()
+            let request = try signer.request(method, bucket: target.bucket, key: target.key,
+                                             query: query, headers: headers, body: body, payloadDigest: slice?.digest)
+            let delay: TimeInterval
+            do {
+                let (data, response) = try await transport.perform(request, slice: slice, progress: progress, offset: offset)
+                guard retry.allows(status: response.statusCode),
+                      let wait = S3Retry.delay(retries, retryAfter: response.value(forHTTPHeaderField: "Retry-After")) else {
+                    return (data, try Self.check(response, data))
+                }
+                delay = wait
+            } catch let failure as S3Transport.TransientFailure {
+                guard failure.beforeSending || retry.canReplay, let wait = S3Retry.delay(retries) else {
+                    throw SFTPError.failed(failure.message)
+                }
+                delay = wait
+            }
+            retries += 1
+            try await Task.sleep(for: .seconds(delay))
+        }
     }
 
     static func xml(_ data: Data) throws -> XMLElement {
@@ -90,6 +108,10 @@ struct S3Client: FileSource {
     }
 
     func list(_ path: String) async throws -> (path: String, files: [RemoteFile]) {
+        try await list(path, requireFolder: false)
+    }
+
+    func list(_ path: String, requireFolder: Bool) async throws -> (path: String, files: [RemoteFile]) {
         let folder = try resolve(path)
         let prefix = folder.key.isEmpty ? "" : folder.key + "/"
         let directory = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
@@ -98,9 +120,11 @@ struct S3Client: FileSource {
         var tokens = Set<String>()
         var names: [String: Int] = [:]
         var payload: RemoteFile?
+        var hasMarker = false
         while true {
             let (body, _) = try await send("GET", Object(bucket: folder.bucket, key: ""), query: query)
             let page = try Self.page(body, directory: directory, prefix: prefix, buckets: folder.bucket.isEmpty)
+            hasMarker = hasMarker || page.hasMarker
             for entry in page.files {
                 if entry.kind == .file && entry.path.hasSuffix("/") { payload = entry; continue }
                 var item = entry
@@ -126,11 +150,16 @@ struct S3Client: FileSource {
             while names[payload.name] != nil { n += 1; payload.name = "Folder object (\(n))" }
             files.insert(payload, at: 0)
         }
+        // A missing prefix and an empty folder both have no visible children.
+        // Only the latter has a zero-byte object named exactly like the prefix.
+        if requireFolder && !prefix.isEmpty && files.isEmpty && !hasMarker {
+            throw SFTPError.failed("The S3 folder no longer exists. Refresh and retry.")
+        }
         return (directory, files)
     }
 
     static func page(_ body: Data, directory: String, prefix: String, buckets: Bool) throws
-        -> (files: [RemoteFile], next: String?) {
+        -> (files: [RemoteFile], next: String?, hasMarker: Bool) {
         let root = try xml(body)
         let malformed = SFTPError.failed("Unexpected S3 listing. Check the endpoint and bucket.")
         guard root.name == (buckets ? "ListAllMyBucketsResult" : "ListBucketResult") else { throw malformed }
@@ -139,16 +168,19 @@ struct S3Client: FileSource {
         let precise = ISO8601DateFormatter()
         precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         var files: [RemoteFile] = []
+        var hasMarker = false
         func add(_ node: XMLElement, _ tag: String, folder: Bool) throws {
             guard var key = node.childValue(tag) else { throw malformed }
             if encoded {
                 guard let decoded = key.removingPercentEncoding else { throw malformed }
                 key = decoded
             }
-            if !buckets && !folder && key == prefix {
+            if !buckets && !folder && key.utf8.elementsEqual(prefix.utf8) {
                 // A trailing slash does not imply a disposable folder marker.
                 guard let size = Int64(node.childValue("Size") ?? ""), size >= 0 else { throw malformed }
-                if size > 0 {
+                if size == 0 {
+                    hasMarker = true
+                } else {
                     files.append(RemoteFile(name: "Folder object", path: directory + "/", kind: .file,
                                             size: size, modified: precise.date(from: node.childValue("LastModified") ?? ""),
                                             permissions: "", owner: "", group: "", eTag: node.childValue("ETag")))
@@ -172,13 +204,13 @@ struct S3Client: FileSource {
             for node in root.elements(forName: "Buckets").first?.elements(forName: "Bucket") ?? [] {
                 try add(node, "Name", folder: true)
             }
-            return (files, root.childValue("ContinuationToken"))
+            return (files, root.childValue("ContinuationToken"), false)
         }
         for node in root.elements(forName: "CommonPrefixes") { try add(node, "Prefix", folder: true) }
         for node in root.elements(forName: "Contents") { try add(node, "Key", folder: false) }
         let next = root.childValue("NextContinuationToken")
         if root.childValue("IsTruncated") == "true", next == nil { throw malformed }
-        return (files, next)
+        return (files, next, hasMarker)
     }
 
     func download(_ remote: String, recursive: Bool, to directory: URL, as name: String) async throws {
@@ -193,8 +225,9 @@ struct S3Client: FileSource {
         guard Self.validComponent(name) else { throw SFTPError.failed("Invalid download name.") }
         let destination = directory.appendingPathComponent(name, isDirectory: recursive)
         if recursive {
+            let children = try await list(remote, requireFolder: true).files
             try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
-            for file in try await list(remote).files {
+            for file in children {
                 try await download(file.path, recursive: file.kind == .directory, to: destination, as: file.name)
             }
             return nil
