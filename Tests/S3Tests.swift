@@ -65,6 +65,59 @@ struct S3Tests {
         #expect(throws: SFTPError.self) { try scoped.presignedDownloadURL(for: item, expiresIn: 900) }
     }
 
+    @MainActor
+    @Test func copyPresignedURLPublishesOnlyOneConcealedDownloadLink() throws {
+        let board = NSPasteboard(name: .init("s3-link-\(UUID())"))
+        defer { board.releaseGlobally() }
+        let browser = FileBrowser(connection: nil)
+        browser.pasteboard = board
+        browser.clientOverride = try client(bucket: "media")
+        var file = RemoteFile(name: "report", path: "/report", kind: .file, size: 12, modified: nil,
+                              permissions: "", owner: "", group: "")
+        #expect(FileBrowser.LinkLifetime.allCases.map(\.seconds) == [900, 3600, 86400, 604800])
+        for lifetime in FileBrowser.LinkLifetime.allCases {
+            browser.copyPresignedURL(for: file, lifetime: lifetime)
+            let link = try #require(board.string(forType: .string))
+            #expect(link.hasPrefix("http://127.0.0.1:19091/media/report?"))
+            #expect(link.contains("X-Amz-Expires=\(lifetime.seconds)&"))
+            #expect(board.pasteboardItems?.count == 1)
+            #expect(board.types?.contains(.init("org.nspasteboard.ConcealedType")) == true)
+            #expect(board.types?.contains(.init("org.nspasteboard.TransientType")) == true)
+            #expect(browser.activities.last?.state == .done)
+        }
+        let change = board.changeCount
+        file.kind = .directory
+        browser.copyPresignedURL(for: file, lifetime: .hour)
+        #expect(board.changeCount == change)
+    }
+
+    @MainActor
+    @Test func labCredentialsAreLimitedToTheOriginalLocalFixture() throws {
+        var session = try #require(SessionStore.sample().session("lab-s3"))
+        #expect(SessionStore.s3LabSecret(for: session) == "example-secret")
+        session.host = "https://objects.example.com"
+        #expect(SessionStore.s3LabSecret(for: session) == nil)
+        session.host = "http://127.0.0.1:19091"
+        session.persistentID = UUID()
+        #expect(SessionStore.s3LabSecret(for: session) == nil)
+    }
+
+    @MainActor
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_LAB"] == "1"))
+    func sampleS3SessionOpensWithoutSavingCredentials() async throws {
+        let store = SessionStore.sample()
+        let tabs = ConnectionStore()
+        tabs.connect(sessionID: "lab-s3", in: store)
+        let tab = try #require(tabs.active)
+        defer { tabs.close(tab.id) }
+        for _ in 0..<300 {
+            if tab.isLoggedIn || !tab.state.isRunning { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(tab.isLoggedIn)
+        #expect(tab.fileBrowser.files.contains { $0.name == "README.md" })
+    }
+
     @Test func endpointsAndAddressing() throws {
         for endpoint in ["https://user:password@host", "http://example.org", "https://example.org/bucket",
                          "example.org?token=a", "https://example.org:90000", ""] {

@@ -17,13 +17,11 @@ struct FilePropertiesTests {
         long.eTag = String(repeating: "abcd", count: 16) + "-1024"
         var link = folder
         link.kind = .symlink
-        let storage = S3Client(signer: try S3Signer(endpoint: "objects.example.com", options: S3Options(bucket: "termstead-lab"),
-                                                    accessKey: "example", secret: "example-secret"))
         for (index, file) in [object, folder, long, link].enumerated() {
             let theme: Theme = index == 1 || index == 2 ? .daylight : .graphite
             let location = file.eTag == nil ? file.path : "s3://termstead-lab" + file.path
             let sheet = FilePropertiesSheet(file: file, location: location, isBucket: false,
-                                            canEdit: true, storage: file.eTag == nil ? nil : storage, theme: theme) { _ in }
+                                            canEdit: true, theme: theme) { _ in }
             let host = NSHostingView(rootView: sheet.environment(\.colorScheme, theme.isDark ? .dark : .light))
             let size = host.fittingSize
             #expect(size.width <= 440)

@@ -450,13 +450,14 @@ final class Connection: Identifiable {
         state = .running
         isLoggedIn = false
         let browser = fileBrowser
+        let labSecret = SessionStore.s3LabSecret(for: session)
         s3Login = Task { [weak self, keychain] in
             do {
                 let client = try await BlockingWork.run {
                     let signer = try S3Signer(endpoint: session.host, options: session.s3Options ?? S3Options(),
                                               accessKey: session.user,
-                                              secret: keychain.secret(for: S3Options.secretAccount(identity)) ?? "",
-                                              token: keychain.secret(for: S3Options.tokenAccount(identity)) ?? "")
+                                              secret: labSecret ?? keychain.secret(for: S3Options.secretAccount(identity)) ?? "",
+                                              token: labSecret == nil ? keychain.secret(for: S3Options.tokenAccount(identity)) ?? "" : "")
                     return S3Client(signer: signer, route: route)
                 }
                 guard !Task.isCancelled else { return }

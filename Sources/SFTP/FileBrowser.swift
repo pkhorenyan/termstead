@@ -681,6 +681,44 @@ final class FileBrowser {
         return true
     }
 
+    enum LinkLifetime: String, CaseIterable {
+        case quarterHour = "15 minutes"
+        case hour = "1 hour"
+        case day = "24 hours"
+        case week = "7 days"
+
+        var seconds: Int {
+            switch self {
+            case .quarterHour: 900
+            case .hour: 3600
+            case .day: 86_400
+            case .week: 604_800
+            }
+        }
+    }
+
+    func copyPresignedURL(for file: RemoteFile, lifetime: LinkLifetime) {
+        guard !stopped, file.kind == .file, let storage = transferClient as? S3Client else { return }
+        // Keep bearer links out of clipboard history and automatic remote sync
+        // in clients that honor these pasteboard markers.
+        let item = NSPasteboardItem()
+        guard let url = try? storage.presignedDownloadURL(for: file, expiresIn: lifetime.seconds),
+              item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType")),
+              item.setData(Data(), forType: .init("org.nspasteboard.TransientType")),
+              item.setString(url.absoluteString, forType: .string) else {
+            activities.append(Activity(title: "Copy Presigned URL", state: .failed("Couldn’t create the download link.")))
+            return
+        }
+        copyRequest = UUID()
+        pasteboard.clearContents()
+        guard pasteboard.writeObjects([item]) else {
+            activities.append(Activity(title: "Copy Presigned URL", state: .failed("Couldn’t copy the download link.")))
+            return
+        }
+        let id = addActivity("Presigned URL copied · \(lifetime.rawValue)", state: .done)
+        completeActivity(id, state: .done, result: nil)
+    }
+
     func copySelected() {
         let files = selectedFiles
         guard !atBucketList, !files.isEmpty else { return }

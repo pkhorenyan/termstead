@@ -16,7 +16,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   edit a working copy in a Mac app. Termstead asks before replacing the
   object and checks whether it has changed since you opened it.
 - Connect to private S3 endpoints through one or more SSH jump hosts.
-- Copy a presigned download link from an S3 file’s Properties. Choose
+- Right-click an S3 file and choose **Copy Presigned URL**. Select
   a lifetime of 15 minutes, 1 hour, 24 hours or 7 days.
 - Copy, move and rename objects and folders on the server. Retry interrupted
   large file transfers in the same tab from the last completed part.

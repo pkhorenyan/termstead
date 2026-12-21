@@ -2,6 +2,23 @@ import CryptoKit
 import Foundation
 
 extension SessionStore {
+    private static func sampleID(_ name: String) -> UUID {
+        let digest = SHA256.hash(data: Data("termstead.sample.\(name)".utf8))
+        return digest.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+    }
+
+    // TestLab/s3.py runs independently of the Docker hosts.
+    private static let labS3 = Session(id: "lab-s3", user: "example", host: "http://127.0.0.1:19091",
+                                       port: 19091, icon: .cloud, auth: .password, keyPath: "",
+                                       sessionKind: .s3, s3Options: S3Options(bucket: "termstead-lab"),
+                                       persistentID: sampleID("lab-s3"))
+
+    static func s3LabSecret(for session: Session) -> String? {
+        // Never substitute lab credentials for a user's session with the same name.
+        guard DevelopmentLaunch.isActive, session == labS3 else { return nil }
+        return "example-secret"
+    }
+
     /// The tree the reference mockup ships with. Its addresses are made up;
     /// it exists for development and screenshots, reachable from the Debug menu.
     static func sample() -> SessionStore {
@@ -56,8 +73,7 @@ extension SessionStore {
             tree: tree + [lab.group],
             sessions: samples.mapValues { session in
                 var sample = session
-                let digest = SHA256.hash(data: Data("termstead.sample.\(session.id)".utf8))
-                sample.persistentID = digest.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+                sample.persistentID = sampleID(session.id)
                 return sample
             },
             selectedID: "prod-web-01",
@@ -94,6 +110,7 @@ extension SessionStore {
         sftp.kind = .sftp
         let sessions = [
             sftp,
+            labS3,
             Session(id: "lab-direct", user: "lab", host: "127.0.0.1", port: 2201,
                     icon: .server, auth: .key, keyPath: key),
             Session(id: "lab-direct-password", user: "lab", host: "127.0.0.1", port: 2201,
@@ -158,6 +175,7 @@ extension SessionStore {
         let group = SessionGroup(id: "testlab", name: "Test lab", colorID: nil, children: [
             .group(SessionGroup(id: "testlab-direct", name: "Direct", colorID: "mint", children: [
                 .session("lab-direct"), .session("lab-direct-password"), .session("lab-direct-passphrase"), .session("lab-sftp"),
+                .session("lab-s3"),
                 .session("lab-rdp"), .session("lab-vnc"), .session("lab-vnc-ssh"), .session("lab-vnc-tls"), .session("lab-telnet"), .session("lab-telnet-via-bastion"),
             ])),
             .group(SessionGroup(id: "testlab-jump", name: "Through jump hosts", colorID: "blue", children: [

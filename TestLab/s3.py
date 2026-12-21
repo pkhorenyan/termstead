@@ -1,6 +1,8 @@
 """Disposable S3 lab for the app and S3Tests.
 
 In a virtual environment, run pip install 'moto[server]' and python TestLab/s3.py.
+Open Test lab → Direct → lab-s3 in the sample tree, or launch it directly:
+open -n build/Build/Products/Release/Termstead.app --args -sb-sample YES -sb-connect lab-s3
 Set TEST_RUNNER_TERMSTEAD_S3_LAB=1 on xcodebuild test to include the live tests.
 """
 from threading import Event
