@@ -166,8 +166,12 @@ struct S3PropertyRows: View {
                             ForEach(details.metadata.keys.sorted(), id: \.self) { key in
                                 row(key, details.metadata[key] ?? "", copyable: true)
                             }
-                        }.padding(.trailing, 12)
+                        }
+                        .padding(.trailing, SlimScroller.lane)
+                        .background(ThinScroller(isDark: theme.isDark))
                     }
+                    // Put the scroller in the form margin, outside the copy column.
+                    .padding(.trailing, -SlimScroller.lane)
                     .frame(height: min(CGFloat(details.metadata.count) * 32, 128))
                 }
             } else if let failure {

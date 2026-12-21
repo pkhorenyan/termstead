@@ -464,7 +464,7 @@ struct FileBrowserView: View {
             }
             Spacer(minLength: 4)
             if browser.atBucketList {
-                tool("externaldrive.badge.plus", help: "New bucket") { creatingBucket = true }
+                tool("externaldrive.badge.plus", help: "New bucket", iconOffsetY: 1) { creatingBucket = true }
                     .disabled(browser.transferClient == nil || browser.isLoading)
             } else {
                 tool("folder.badge.plus", help: "New folder") {
@@ -487,11 +487,12 @@ struct FileBrowserView: View {
     }
 
     private func tool(_ symbol: String, help: String, isOn: Bool = false, tooltip: String? = nil,
-                      action: @escaping () -> Void) -> some View {
+                      iconOffsetY: CGFloat = 0, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: isOn ? .semibold : .medium))
                 .foregroundStyle((isOn ? theme.accent : theme.textSecondary).color)
+                .offset(y: iconOffsetY)
                 .frame(width: 24, height: 26)
                 .contentShape(Rectangle())
         }
