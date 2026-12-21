@@ -166,7 +166,11 @@
 - **Copy between file panels.** In S3 and SFTP, ⌘C remembers the selection
   while the source tab is open. ⌘V starts the copy. In the same connection,
   S3 copies objects on the server and SFTP uses the server’s `copy-data`
-  extension when available. Use ⌥⌘V to move within that connection.
+  extension when available. To move items within one connection, use
+  **Cut** (⌘X) and **Paste** (⌘V), or press ⌥⌘V after copying. Cut leaves
+  the originals in place until you paste. Press Escape in the source file
+  list to cancel a cut. With the remote list focused, ⌘⌫ or Delete asks
+  for confirmation before permanently deleting the selected items.
   If SFTP lacks the extension or you paste into a different remote tab,
   Termstead asks before streaming the data through your Mac in chunks.
   You can skip a conflicting name or keep both copies. Remote copies

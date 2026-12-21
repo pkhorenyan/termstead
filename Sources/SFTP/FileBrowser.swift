@@ -753,12 +753,31 @@ final class FileBrowser {
             Task { await copyToClipboard(files) }
             return
         }
+        rememberSelection(files, cut: false)
+    }
+
+    func cutSelected() {
+        guard !isLocal, !stopped, !atBucketList else { return }
+        rememberSelection(selectedFiles, cut: true)
+    }
+
+    private func rememberSelection(_ files: [RemoteFile], cut: Bool) {
+        guard !files.isEmpty else { return }
         guard transferClient != nil, files.allSatisfy({ $0.kind != .symlink }) else {
-            _ = addActivity("Copy", state: .failed("Select connected files or folders without symbolic links."))
+            _ = addActivity(cut ? "Cut" : "Copy", state: .failed("Select connected files or folders without symbolic links."))
             return
         }
         copyRequest = UUID()
-        clipboardSelection = RemoteSelection.publish(files, from: self)
+        clipboardSelection = RemoteSelection.publish(files, from: self, cut: cut)
+    }
+
+    @discardableResult
+    func cancelCut() -> Bool {
+        guard let selection = clipboardSelection, selection.isCut,
+              RemoteSelection.read(pasteboard) === selection else { return false }
+        clipboardSelection = nil
+        pasteboard.clearContents()
+        return true
     }
 
     func copyToClipboard(_ file: RemoteFile) async {
@@ -814,7 +833,12 @@ final class FileBrowser {
                 _ = addActivity("Paste", state: .failed("Reconnect and copy the selection again."))
                 return
             }
-            if move && (source !== self || !canMove(selection.files, into: folder)) {
+            let move = move || selection.isCut
+            if move && source !== self {
+                _ = addActivity("Move", state: .failed("Move within the original connection. Use Copy to transfer between connections."))
+                return
+            }
+            if move && !canMove(selection.files, into: folder) {
                 _ = addActivity("Move", state: .failed("Choose a different folder in the original connection."))
                 return
             }
@@ -846,6 +870,8 @@ final class FileBrowser {
                 }
             } else {
                 transfers.paste(request, relay: false)
+                // The queue now owns the move, including conflict handling and retries.
+                if selection.isCut { cancelCut() }
             }
             return
         }

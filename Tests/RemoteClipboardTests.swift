@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import Termstead
 
@@ -20,6 +21,60 @@ struct RemoteClipboardTests {
             try await Task.sleep(for: .milliseconds(20))
         }
         throw SFTPError.failed("Timed out waiting for the transfer.")
+    }
+
+    @Test func deleteShortcutsOnlyUseDeleteKeys() {
+        #expect(FileBrowserView.isDeleteShortcut(.delete, modifiers: .command))
+        #expect(FileBrowserView.isDeleteShortcut(.delete, modifiers: []))
+        #expect(FileBrowserView.isDeleteShortcut(.deleteForward, modifiers: []))
+        #expect(!FileBrowserView.isDeleteShortcut(.delete, modifiers: [.command, .option]))
+        #expect(!FileBrowserView.isDeleteShortcut("x", modifiers: .command))
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_LAB"] == "1"))
+    func cutWaitsForPasteAndStaysInItsOriginalConnection() async throws {
+        let storage = try storage()
+        let source = FileBrowser(connection: nil)
+        let other = FileBrowser(connection: nil)
+        let board = board()
+        defer { source.stop(); other.stop(); board.releaseGlobally() }
+        for browser in [source, other] {
+            browser.clientOverride = storage
+            browser.pasteboard = board
+        }
+        let root = "/cut-\(UUID())"
+        let destination = root + "/to"
+        try await storage.makeDirectory(destination)
+        for name in ["a", "b"] {
+            try await storage.send("PUT", storage.object(root + "/" + name), body: Data(name.utf8))
+        }
+        await source.load(root)
+        await other.load(destination)
+        let files = source.files.filter { $0.kind == .file }
+        for file in files { source.select(file, modifiers: .command) }
+        source.cutSelected()
+        #expect(source.activities.isEmpty)
+        #expect(RemoteSelection.read(board)?.isCut == true)
+        #expect(source.cancelCut())
+        #expect(RemoteSelection.read(board) == nil)
+        source.cutSelected()
+        board.clearContents()
+        board.setString("later", forType: .string)
+        #expect(!source.cancelCut())
+        #expect(board.string(forType: .string) == "later")
+        source.cutSelected()
+        other.paste()
+        #expect(other.pendingRelay == nil)
+        #expect(RemoteSelection.read(board)?.isCut == true)
+        let before = try await storage.list(root)
+        #expect(before.files.filter { $0.kind == .file }.count == 2)
+        source.paste(into: destination)
+        #expect(RemoteSelection.read(board) == nil)
+        try await wait(source) { source.files.allSatisfy { $0.kind == .directory } && !source.isLoading }
+        let moved = try await storage.list(destination)
+        #expect(Set(moved.files.map(\.name)) == ["a", "b"])
+        for file in moved.files { try await storage.removeFile(file.path) }
+        try await storage.removeDirectory(destination)
     }
 
     @Test func multipleLinksAndClipboardChange() async throws {
@@ -268,8 +323,10 @@ struct RemoteClipboardTests {
             await browser.load(root + "/folder")
             let original = try #require(browser.files.first)
             browser.select(original)
-            browser.copySelected()
-            browser.paste(into: root, move: true)
+            browser.cutSelected()
+            #expect(RemoteSelection.read(board)?.isCut == true)
+            browser.paste(into: root)
+            #expect(RemoteSelection.read(board) == nil)
             try await wait(browser) { browser.files.isEmpty && !browser.isLoading }
             let moved = try await sftp.list(root)
             #expect(moved.files.contains { $0.name == "file" })

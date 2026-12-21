@@ -21,8 +21,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   15 minutes, 1 hour, 24 hours or 7 days.
 - Copy files between SFTP and S3 panels with ⌘C and ⌘V. Transfers start
   on paste. Termstead uses server-side copies when available and asks
-  before streaming through the Mac. Use ⌥⌘V to move items within a
-  connection and ⌥⌘C to download a copy for Finder.
+  before streaming through the Mac. Use ⌥⌘C to download a copy for Finder.
+- Move files and folders within an SFTP or S3 connection with Cut (⌘X)
+  and Paste (⌘V) or Copy and ⌥⌘V. Press ⌘⌫ or Delete in the remote
+  file list to review and confirm a deletion.
 - Copy, move and rename objects and folders on the server. Retry interrupted
   large file transfers in the same tab from the last completed part.
 

@@ -730,10 +730,24 @@ struct FileBrowserView: View {
         .focusedValue(\.s3Transfer, browser.isS3 && !browser.atBucketList && browser.hasSelectedFiles
                       ? chooseServerDestination : nil)
         .onKeyPress(phases: .down) { press in
+            guard listFocused, !appState.isModalOpen else { return .ignored }
+            if !browser.isLocal, !browser.atBucketList {
+                if press.key == .escape, press.modifiers.isEmpty, browser.cancelCut() { return .handled }
+                if Self.isDeleteShortcut(press.key, modifiers: press.modifiers) {
+                    let files = browser.selectedFiles
+                    guard !files.isEmpty, browser.transferClient != nil, !browser.isLoading else { return .ignored }
+                    pendingDeletion = files
+                    return .handled
+                }
+            }
             let alternate = press.modifiers == [.command, .option]
             guard press.modifiers == .command || alternate else { return .ignored }
             let key = alternate ? NSApp.currentEvent?.characters(byApplyingModifiers: .command)?.lowercased() : nil
             switch key ?? String(press.key.character) {
+            case "x" where !alternate && !browser.isLocal && !browser.atBucketList:
+                guard browser.hasSelectedFiles else { return .ignored }
+                browser.cutSelected()
+                return .handled
             case "c":
                 guard browser.hasSelectedFiles else { return .ignored }
                 browser.copySelected(forFinder: alternate)
@@ -875,12 +889,16 @@ struct FileBrowserView: View {
             .contextMenu {
                 Button(file.kind == .directory ? "Open" : "Open in Mac App") { browser.open(file) }
                 if !browser.atBucketList {
-                    if let transfer {
+                    if browser.isLocal, let transfer {
                         Button(transfer.title) { transfer.run(browser.selectedFiles) }
                             .disabled(!transfer.available)
                     }
                     Button(browser.isLocal ? "Copy to Downloads" : "Download to Downloads") {
                         browser.downloadToDownloads(browser.filesForAction(on: file), refresh: appState.localFiles)
+                    }
+                    if !browser.isLocal {
+                        Button("Cut") { browser.cutSelected() }
+                            .disabled(file.kind == .symlink || browser.transferClient == nil)
                     }
                     Button("Copy") { browser.copySelected() }
                         .optionAlternate(enabled: !browser.isLocal) {
@@ -931,6 +949,12 @@ struct FileBrowserView: View {
         let folder = browser.path ?? "/"
         serverDestination = items.count == 1 ? RemotePath.join(folder, file.name) : folder
         serverItems = items
+    }
+
+    static func isDeleteShortcut(_ key: KeyEquivalent, modifiers: EventModifiers) -> Bool {
+        // Fn-Delete is forward delete on a MacBook keyboard.
+        let flags = modifiers.intersection([.command, .option, .control, .shift])
+        return (flags.isEmpty || flags == .command) && (key == .delete || key == .deleteForward || key.character == "\u{7f}")
     }
 
     private var deleteTitle: String {
