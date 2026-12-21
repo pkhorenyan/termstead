@@ -464,7 +464,7 @@ struct FileBrowserView: View {
             }
             Spacer(minLength: 4)
             if browser.atBucketList {
-                tool("externaldrive.badge.plus", help: "New bucket", iconOffsetY: 1) { creatingBucket = true }
+                tool("externaldrive.badge.plus", help: "New bucket", iconOffsetY: 2.5) { creatingBucket = true }
                     .disabled(browser.transferClient == nil || browser.isLoading)
             } else {
                 tool("folder.badge.plus", help: "New folder") {

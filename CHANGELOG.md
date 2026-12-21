@@ -45,8 +45,9 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Align the New Bucket icon with the S3 toolbar and keep the copy buttons
-  in one column when scrolling through object metadata.
+- Align the bottom edges of the New Bucket and Upload icons in the S3
+  toolbar. Keep the copy buttons in one column when scrolling through
+  object metadata.
 - S3 now shows objects and folders with the same name separately, protects
   nonempty objects ending in a slash from empty-folder deletion and downloads
   gzip-encoded objects byte for byte.
