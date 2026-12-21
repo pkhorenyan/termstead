@@ -241,6 +241,8 @@ struct FileBrowserView: View {
     @State private var movingOnServer = false
     @State private var newName = ""
     @State private var creatingFolder = false
+    @State private var creatingBucket = false
+    @State private var deletingFolder: S3Deletion?
     @State private var pendingDeletion: [RemoteFile]?
     @State private var dropTargeted = false
     @State private var targetedFolder: String?
@@ -346,6 +348,8 @@ struct FileBrowserView: View {
             renaming = nil
             serverItems = []
             creatingFolder = false
+            creatingBucket = false
+            deletingFolder = nil
             pendingDeletion = nil
         }
         .onChange(of: listFocused || searchFocused) { _, focused in
@@ -361,6 +365,12 @@ struct FileBrowserView: View {
         .onChange(of: browser.showHidden) { recursiveSearch = nil }
         .onChange(of: browser.transfers.conflict?.id, initial: true) {
             transferConflict = browser.transfers.conflict
+        }
+        .sheet(isPresented: $creatingBucket) {
+            NewBucketSheet(browser: browser)
+        }
+        .sheet(item: $deletingFolder) { request in
+            S3DeletionSheet(browser: browser, request: request)
         }
         .sheet(item: $browser.linkBatch) { batch in
             PresignedLinkSheet(browser: browser, batch: batch)
@@ -420,7 +430,7 @@ struct FileBrowserView: View {
         } message: { files in
             let includesFolders = files.contains { $0.kind == .directory }
             if browser.isS3 {
-                Text("Delete the selected objects from \(title)? Only empty folders can be deleted.")
+                Text("Delete the selected objects from \(title)? Termstead can’t undo this action.")
             } else if browser.isLocal {
                 Text(includesFolders
                      ? "The selected items, including the contents of any folders, will be moved to the Trash."
@@ -453,11 +463,16 @@ struct FileBrowserView: View {
                 }
             }
             Spacer(minLength: 4)
-            tool("folder.badge.plus", help: "New folder") {
-                newName = ""
-                creatingFolder = true
+            if browser.atBucketList {
+                tool("externaldrive.badge.plus", help: "New bucket") { creatingBucket = true }
+                    .disabled(browser.transferClient == nil || browser.isLoading)
+            } else {
+                tool("folder.badge.plus", help: "New folder") {
+                    newName = ""
+                    creatingFolder = true
+                }
+                .disabled(!browser.canUpload)
             }
-            .disabled(!browser.canUpload)
             tool("square.and.arrow.up", help: browser.isLocal ? "Copy files or folders here" : "Upload files or folders") { chooseUploads() }
                 .disabled(!browser.canUpload)
             if let transfer {
@@ -736,7 +751,7 @@ struct FileBrowserView: View {
                 if Self.isDeleteShortcut(press.key, modifiers: press.modifiers) {
                     let files = browser.selectedFiles
                     guard !files.isEmpty, browser.transferClient != nil, !browser.isLoading else { return .ignored }
-                    pendingDeletion = files
+                    requestDeletion(files)
                     return .handled
                 }
             }
@@ -770,12 +785,17 @@ struct FileBrowserView: View {
                 .allowsHitTesting(false)
         }
         .contextMenu {
-            Button("New Folder…") { newName = ""; creatingFolder = true }
-            Button(browser.isLocal ? "Copy Here…" : "Upload…") { chooseUploads() }
-            Button("Paste") { browser.paste() }
-                .optionAlternate(enabled: !browser.isLocal) {
-                    Button("Move Here") { browser.paste(move: true) }
-                }
+            if browser.atBucketList {
+                Button("New Bucket…") { creatingBucket = true }
+                    .disabled(browser.transferClient == nil || browser.isLoading)
+            } else {
+                Button("New Folder…") { newName = ""; creatingFolder = true }
+                Button(browser.isLocal ? "Copy Here…" : "Upload…") { chooseUploads() }
+                Button("Paste") { browser.paste() }
+                    .optionAlternate(enabled: !browser.isLocal) {
+                        Button("Move Here") { browser.paste(move: true) }
+                    }
+            }
             Divider()
             Button("Refresh") { browser.refresh() }
         }
@@ -920,7 +940,7 @@ struct FileBrowserView: View {
                         newName = file.name
                         renaming = file
                     }
-                    Button("Delete…", role: .destructive) { pendingDeletion = browser.filesForAction(on: file) }
+                    Button("Delete…", role: .destructive) { requestDeletion(browser.filesForAction(on: file)) }
                 }
                 Divider()
                 if browser.isS3, !browser.atBucketList {
@@ -955,6 +975,15 @@ struct FileBrowserView: View {
         // Fn-Delete is forward delete on a MacBook keyboard.
         let flags = modifiers.intersection([.command, .option, .control, .shift])
         return (flags.isEmpty || flags == .command) && (key == .delete || key == .deleteForward || key.character == "\u{7f}")
+    }
+
+    private func requestDeletion(_ files: [RemoteFile]) {
+        guard !browser.atBucketList, !files.isEmpty else { return }
+        if browser.isS3, files.contains(where: { $0.kind == .directory }) {
+            deletingFolder = S3Deletion(files: files, browser: browser)
+        } else {
+            pendingDeletion = files
+        }
     }
 
     private var deleteTitle: String {
@@ -1411,6 +1440,7 @@ struct FilePropertiesSheet: View {
     var isBucket: Bool
     var canEdit: Bool
     var theme: Theme
+    var storage: S3Client? = nil
     var apply: (UInt16) -> Void
     @Environment(\.closeForm) private var dismiss
     @State private var mode = ""
@@ -1484,6 +1514,9 @@ struct FilePropertiesSheet: View {
                         }
                     }
                 }
+                if let storage, file.kind == .file, !isBucket {
+                    S3PropertyRows(file: file, storage: storage, theme: theme)
+                }
                 if !file.permissions.isEmpty {
                     Divider1(theme.border).padding(.vertical, 2)
                     row("Owner") { Text(file.owner.isEmpty ? "—" : file.owner) }
@@ -1540,7 +1573,7 @@ struct FilePropertiesSheet: View {
     }
 }
 
-private struct PropertyCopyButton: View {
+struct PropertyCopyButton: View {
     let value: String
     let label: String
     let theme: Theme

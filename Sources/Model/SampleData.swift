@@ -13,9 +13,14 @@ extension SessionStore {
                                        sessionKind: .s3, s3Options: S3Options(bucket: "termstead-lab"),
                                        persistentID: sampleID("lab-s3"))
 
+    private static let labBuckets = Session(id: "lab-s3-buckets", user: "example", host: "http://127.0.0.1:19091",
+                                            port: 19091, icon: .cloud, auth: .password, keyPath: "",
+                                            sessionKind: .s3, s3Options: S3Options(),
+                                            persistentID: sampleID("lab-s3-buckets"))
+
     static func s3LabSecret(for session: Session) -> String? {
         // Never substitute lab credentials for a user's session with the same name.
-        guard DevelopmentLaunch.isActive, session == labS3 else { return nil }
+        guard DevelopmentLaunch.isActive, session == labS3 || session == labBuckets else { return nil }
         return "example-secret"
     }
 
@@ -110,7 +115,7 @@ extension SessionStore {
         sftp.kind = .sftp
         let sessions = [
             sftp,
-            labS3,
+            labS3, labBuckets,
             Session(id: "lab-direct", user: "lab", host: "127.0.0.1", port: 2201,
                     icon: .server, auth: .key, keyPath: key),
             Session(id: "lab-direct-password", user: "lab", host: "127.0.0.1", port: 2201,
@@ -175,7 +180,7 @@ extension SessionStore {
         let group = SessionGroup(id: "testlab", name: "Test lab", colorID: nil, children: [
             .group(SessionGroup(id: "testlab-direct", name: "Direct", colorID: "mint", children: [
                 .session("lab-direct"), .session("lab-direct-password"), .session("lab-direct-passphrase"), .session("lab-sftp"),
-                .session("lab-s3"),
+                .session("lab-s3"), .session("lab-s3-buckets"),
                 .session("lab-rdp"), .session("lab-vnc"), .session("lab-vnc-ssh"), .session("lab-vnc-tls"), .session("lab-telnet"), .session("lab-telnet-via-bastion"),
             ])),
             .group(SessionGroup(id: "testlab-jump", name: "Through jump hosts", colorID: "blue", children: [

@@ -36,7 +36,7 @@ struct S3Client: FileSource {
     func object(_ path: String) throws -> Object {
         var value = try resolve(path)
         guard !value.bucket.isEmpty, !value.key.isEmpty else {
-            throw SFTPError.failed("Open a bucket first. Bucket operations are not supported.")
+            throw SFTPError.failed("Open a bucket first.")
         }
         if path.hasSuffix("/") { value.key += "/" }
         return value
@@ -58,6 +58,8 @@ struct S3Client: FileSource {
             let code = (try? xml(body))?.childValue("Code") ?? ""
             let hint: String
             switch http.statusCode {
+            case 409 where code.hasPrefix("BucketAlready"): hint = "Choose a different bucket name."
+            case 400 where code.contains("LocationConstraint"): hint = "Check that the region matches this endpoint."
             case 301, 307: hint = "Check your endpoint and region."
             case 401, 403: hint = "Check the keys, region and permissions. If listing buckets is denied, specify a bucket."
             case 409, 412: hint = "The object changed. Refresh and retry."

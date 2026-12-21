@@ -529,7 +529,7 @@ final class FileBrowser {
     // MARK: - Changes
 
     func makeDirectory(named name: String) {
-        guard let path, let client, let name = Self.validName(name) else { return }
+        guard !atBucketList, let path, let client, let name = Self.validName(name) else { return }
         // S3 allows both a key and a prefix of the same name. The browser
         // cannot distinguish those two entries by path.
         if isS3 && files.contains(where: { $0.name == name }) {

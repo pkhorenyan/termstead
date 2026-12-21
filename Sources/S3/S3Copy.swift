@@ -27,33 +27,13 @@ extension S3Client {
 
         var items: [CopyItem] = []
         if directory {
-            let prefix = root.key + "/"
-            var query = ["list-type": "2", "prefix": prefix, "encoding-type": "url"]
-            var tokens = Set<String>()
-            repeat {
-                let (body, _) = try await send("GET", Object(bucket: root.bucket, key: ""), query: query)
-                let page = try Self.xml(body)
-                let malformed = SFTPError.failed("Incomplete S3 folder listing. No files moved.")
-                guard page.name == "ListBucketResult" else { throw malformed }
-                for entry in page.elements(forName: "Contents") {
-                    guard var key = entry.childValue("Key"), let tag = entry.childValue("ETag"),
-                          let size = entry.childValue("Size").flatMap(Int64.init), size >= 0 else { throw malformed }
-                    if page.childValue("EncodingType") == "url" {
-                        guard let decoded = key.removingPercentEncoding else { throw malformed }
-                        key = decoded
-                    }
-                    guard key.utf8.starts(with: prefix.utf8),
-                          !key.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else { throw malformed }
-                    let suffix = String(decoding: key.utf8.dropFirst(prefix.utf8.count), as: UTF8.self)
-                    items.append(CopyItem(source: Object(bucket: root.bucket, key: key),
-                                          destination: Object(bucket: destination.bucket, key: destination.key + "/" + suffix),
-                                          tag: tag, size: size))
-                }
-                guard page.childValue("IsTruncated") == "true" else { break }
-                guard let token = page.childValue("NextContinuationToken"), !token.isEmpty,
-                      tokens.insert(token).inserted else { throw malformed }
-                query["continuation-token"] = token
-            } while true
+            let prefixLength = root.key.utf8.count + 1
+            for entry in try await contents(of: root) {
+                let suffix = String(decoding: entry.target.key.utf8.dropFirst(prefixLength), as: UTF8.self)
+                items.append(CopyItem(source: entry.target,
+                                      destination: Object(bucket: destination.bucket, key: destination.key + "/" + suffix),
+                                      tag: entry.tag, size: entry.size))
+            }
         } else if let tag = file.eTag {
             items.append(CopyItem(source: source, destination: destination, tag: tag, size: file.size))
         }
@@ -77,15 +57,9 @@ extension S3Client {
             if copied.isEmpty { throw error }
             throw SFTPError.failed("Copy incomplete. Some copies may remain. No originals were deleted. \(Self.reason(error))")
         }
-        // Some S3-compatible services ignore preconditions. Recheck each
-        // source immediately before submitting its conditional delete.
         for (item, _) in copied.reversed() {
             do {
-                let (_, head) = try await send("HEAD", item.source)
-                guard head.value(forHTTPHeaderField: "ETag") == item.tag else {
-                    throw SFTPError.failed("The source changed.")
-                }
-                try await send("DELETE", item.source, headers: ["if-match": item.tag])
+                try await removeUnchanged(StoredObject(target: item.source, tag: item.tag, size: item.size))
             } catch {
                 throw SFTPError.failed("Copied, but some originals may remain. \(Self.reason(error))")
             }

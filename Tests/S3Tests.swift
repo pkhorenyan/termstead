@@ -557,3 +557,132 @@ struct S3Tests {
         try await storage.removeFile(path)
     }
 }
+
+extension S3Tests {
+    @Test func bucketNamesAndLocations() throws {
+        for name in ["abc", "media.archive-1", String(repeating: "a", count: 63)] {
+            #expect(S3Client.validNewBucket(name))
+        }
+        for name in ["ab", "Upper", "a..b", "-test", "test-", "a_1", "127.0.0.1", "a/b",
+                     "xn--example", "example--x-s3", "тест", String(repeating: "a", count: 64)] {
+            #expect(!S3Client.validNewBucket(name))
+        }
+        #expect(try S3Client.bucketConfiguration(region: "us-east-1").isEmpty)
+        #expect(try S3Client.bucketConfiguration(region: "auto").isEmpty)
+        let xml = try S3Client.xml(S3Client.bucketConfiguration(region: "eu-west-1"))
+        #expect(xml.childValue("LocationConstraint") == "eu-west-1")
+        #expect(throws: SFTPError.self) { try S3Client.bucketConfiguration(region: "<region>") }
+    }
+
+    @Test func recursiveListingRequiresConsistentPages() throws {
+        func parse(_ fields: String) throws -> String? {
+            let body = "<ListBucketResult>" + fields + """
+                <Contents><Key>logs/test</Key><Size>1</Size><ETag>abc</ETag></Contents>
+                </ListBucketResult>
+                """
+            return try S3Client.folderPage(Data(body.utf8), bucket: "media", prefix: "logs/").next
+        }
+        let more = "<IsTruncated>true</IsTruncated>"
+        let last = "<IsTruncated>false</IsTruncated>"
+        let token = "<NextContinuationToken>abc+/=</NextContinuationToken>"
+        #expect(try parse(more + token) == "abc+/=")
+        #expect(try parse(last + "<KeyCount>1</KeyCount>") == nil)
+        for incomplete in ["", more, last + token, last + "<KeyCount>2</KeyCount>"] {
+            #expect(throws: SFTPError.self) { try parse(incomplete) }
+        }
+    }
+
+    @Test func objectPropertiesUseAvailableHeaders() throws {
+        let response = try #require(HTTPURLResponse(url: URL(fileURLWithPath: "/"), statusCode: 200,
+            httpVersion: nil, headerFields: ["X-Amz-Version-Id": "v1", "X-Amz-Meta-Author": "Alex",
+                                           "x-amz-request-id": "hidden", "X-Amz-Server-Side-Encryption": "aws:kms"]))
+        let details = S3Client.Properties(response: response, aws: false)
+        #expect(details.versionID == "v1")
+        #expect(details.encryption == "aws:kms")
+        #expect(details.metadata == ["author": "Alex"])
+        #expect(details.storageClass == nil)
+        #expect(details.contentType == nil)
+        #expect(S3Client.Properties(response: response, aws: true).storageClass == "STANDARD")
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_LAB"] == "1"))
+    func createBucketAndInspectObject() async throws {
+        let all = try client()
+        let name = "termstead-test-" + UUID().uuidString.lowercased()
+        try await all.createBucket(named: name, region: "us-east-1")
+        let root = try await all.list("/")
+        #expect(root.files.contains { $0.name == name })
+        await #expect(throws: SFTPError.self) { try await all.createBucket(named: name, region: "us-east-1") }
+        let storage = try client(bucket: name)
+        await #expect(throws: SFTPError.self) { try await storage.createBucket(named: name, region: "us-east-1") }
+        await #expect(throws: SFTPError.self) { try await all.contents(of: all.resolve("/" + name)) }
+        try await storage.send("PUT", storage.object("/one"), headers: [
+            "content-type": "application/json", "x-amz-meta-project": "lab",
+            "x-amz-storage-class": "STANDARD_IA", "x-amz-server-side-encryption": "AES256"
+        ], body: Data("{}".utf8))
+        let file = try #require(try await storage.list("/").files.first)
+        let properties = try await storage.properties(for: file)
+        #expect(properties.contentType == "application/json")
+        #expect(properties.metadata == ["project": "lab"])
+        #expect(properties.encryption == "AES256")
+        #expect(properties.storageClass == "STANDARD_IA")
+        try await storage.removeFile("/one")
+        try await all.send("DELETE", S3Client.Object(bucket: name, key: ""))
+    }
+
+    @MainActor
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_LAB"] == "1"))
+    func deletionOnlyTouchesReviewedKeys() async throws {
+        let storage = try client(bucket: "termstead-lab")
+        let base = "/delete-" + UUID().uuidString
+        let browser = FileBrowser(connection: nil)
+        browser.clientOverride = storage
+        defer { browser.stop() }
+        try await storage.makeDirectory(base + "/logs")
+        for key in ["/logs", "/logs-old/keep", "/logs/sub/.hidden", "/logs/Архив 100% +.txt", "/extra"] {
+            try await storage.send("PUT", storage.object(base + key), body: Data("original".utf8))
+        }
+        await browser.load(base)
+        let folder = try #require(browser.files.first { $0.kind == .directory && $0.name == "logs" })
+        let extra = try #require(browser.files.first { $0.name == "extra" })
+        let request = S3Deletion(files: [folder, extra], browser: browser)
+        await request.prepare(in: browser)
+        #expect(request.phase == .review)
+        #expect(request.count == 4)
+        #expect(request.markers == 1)
+        let before = try await storage.contents(of: storage.resolve(folder.path))
+        #expect(before.count == 3)
+        try await storage.send("PUT", storage.object(base + "/logs/late"), body: Data("new".utf8))
+        await request.confirm(in: browser)
+        #expect(request.phase == .finished)
+        #expect(request.removed == 4)
+        let after = try await storage.contents(of: storage.resolve(base))
+        let survivors = ["/logs", "/logs-old/keep", "/logs/late"]
+        #expect(Set(after.map(\.target.key)) == Set(survivors.map { String(base.dropFirst()) + $0 }))
+        for path in survivors { try await storage.removeFile(base + path) }
+    }
+
+    @MainActor
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TERMSTEAD_S3_LAB"] == "1"))
+    func changedObjectStopsDeletion() async throws {
+        let storage = try client(bucket: "termstead-lab")
+        let base = "/changed-" + UUID().uuidString
+        let target = try storage.object(base + "/logs/file")
+        try await storage.send("PUT", target, body: Data("old".utf8))
+        let browser = FileBrowser(connection: nil)
+        browser.clientOverride = storage
+        defer { browser.stop() }
+        await browser.load(base)
+        let folder = try #require(browser.files.first)
+        let request = S3Deletion(files: [folder], browser: browser)
+        await request.prepare(in: browser)
+        #expect(request.phase == .review)
+        try await storage.send("PUT", target, body: Data("new".utf8))
+        await request.confirm(in: browser)
+        guard case .failed = request.phase else { Issue.record("Expected a conflict"); return }
+        #expect(request.removed == 0)
+        let (body, _) = try await storage.send("GET", target)
+        #expect(body == Data("new".utf8))
+        try await storage.removeFile(base + "/logs/file")
+    }
+}

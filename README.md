@@ -126,6 +126,10 @@
   endpoint, signing region, access key ID and secret. Temporary credentials
   also need a session token. Secrets and tokens are stored in Keychain.
   Enter a bucket to open it directly, or leave it blank to list buckets.
+  From the bucket list, choose **New Bucket** and enter a name and region.
+  The region defaults to the session region. Use a matching endpoint and
+  credentials with permission to list and create buckets. Inside a bucket,
+  the same toolbar button creates a folder.
   Auto addressing uses virtual hosts for standard AWS endpoints where possible
   and paths for custom endpoints. Both modes can be selected explicitly.
   Drag files or folders between the panels, filter by name, search subfolders,
@@ -145,7 +149,10 @@
   with `/bucket/` if the session lists buckets. Moves copy, verify and then
   delete the originals. If interrupted, check both locations before retrying.
   Right-click an item to rename it.
-  **Properties** includes a button to copy the S3 URI.
+  **Properties** lets you copy the S3 URI. Opening it for a file requests
+  the object's headers without downloading the file. Depending on the
+  provider, you can see its content type, storage class, server-side
+  encryption, version ID and custom metadata.
 
   Select S3 files or folders, right-click and choose **Copy Presigned URL**
   or **Copy Presigned URLs**. Choose 15 minutes, 1 hour, 24 hours or 7 days.
@@ -161,8 +168,13 @@
   continue from the last completed part. Downloads use ranges and check
   the object ETag. Uploads over 16 MiB use multipart transfers with part
   sizes that grow for large files. Closing the tab discards retry state.
-  You can delete objects and empty folders. Bucket administration is
-  outside the current feature set.
+
+  When you delete an S3 folder, review the number of objects first.
+  This includes hidden files, nested folders and folder markers. Termstead
+  only deletes keys in that list. It checks each object's ETag and size
+  before deletion. If an object has changed or you stop the operation,
+  earlier deletions stay in effect. Termstead does not delete buckets
+  or purge older versions.
 - **Copy between file panels.** In S3 and SFTP, ⌘C remembers the selection
   while the source tab is open. ⌘V starts the copy. In the same connection,
   S3 copies objects on the server and SFTP uses the server’s `copy-data`

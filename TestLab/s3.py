@@ -1,7 +1,7 @@
 """Disposable S3 lab for the app and S3Tests.
 
 In a virtual environment, run pip install 'moto[server]' and python TestLab/s3.py.
-Open Test lab → Direct → lab-s3 in the sample tree, or launch it directly:
+Use lab-s3-buckets to create buckets. Open Test lab → Direct → lab-s3 in the sample tree, or launch it directly:
 open -n build/Build/Products/Release/Termstead.app --args -sb-sample YES -sb-connect lab-s3
 Set TEST_RUNNER_TERMSTEAD_S3_LAB=1 on xcodebuild test to include the live tests.
 """
@@ -21,6 +21,10 @@ def main():
         s3.create_bucket(Bucket="termstead-lab")
         for key in ["logs/access.log", "logs/Архив 100% + test.txt", "releases/latest.json", "README.md"]:
             s3.put_object(Bucket="termstead-lab", Key=key, Body=b"termstead\n")
+        s3.put_object(Bucket="termstead-lab", Key="demo-properties.json",
+                      Body=b'{"environment":"demo"}', ContentType="application/json",
+                      ServerSideEncryption="AES256", StorageClass="STANDARD_IA",
+                      Metadata={"project": "Termstead", "environment": "demo", "build": "42"})
         print("S3 lab on http://127.0.0.1:19091 (example / example-secret). Ctrl-C stops the server.")
         Event().wait()
     except KeyboardInterrupt:

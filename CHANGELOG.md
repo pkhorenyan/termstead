@@ -15,6 +15,11 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   temporary credentials and multipart uploads. Double-click an object to
   edit a working copy in a Mac app. Termstead asks before replacing the
   object and checks whether it has changed since you opened it.
+- Create buckets from the S3 bucket list and folders inside a bucket.
+- View content type, storage class, encryption, version ID and custom
+  metadata in S3 file properties without downloading the object.
+- Delete nonempty S3 folders after reviewing the object count. Termstead
+  checks each object for changes and skips keys added after the scan.
 - Connect to private S3 endpoints through one or more SSH jump hosts.
 - Copy presigned S3 download links for files and folders, one link per
   object. Review the file count for folders and choose a lifetime of

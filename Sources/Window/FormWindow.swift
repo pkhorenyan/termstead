@@ -296,7 +296,7 @@ private struct FormRoot: View {
         case .fileProperties(let file, let browser, let revision):
             FilePropertiesSheet(file: file, location: browser.s3URI(file) ?? file.path,
                                 isBucket: browser.atBucketList, canEdit: browser.transferClient != nil,
-                                theme: themeStore.current) { mode in
+                                theme: themeStore.current, storage: browser.transferClient as? S3Client) { mode in
                 guard browser.sourceRevision == revision else { return }
                 browser.changePermissions(of: file, to: mode)
             }
