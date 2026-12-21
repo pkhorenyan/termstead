@@ -22,6 +22,9 @@ struct S3VersionsWindow: View {
     private var listingDeleted: Bool { deletedOnly && opened == nil }
     private var location: String { opened ?? path }
     private var latest: Version? { entries.first(where: \.latest) }
+    private var showsRestoreColumn: Bool {
+        !browser.isReadOnly && latest != nil && entries.contains { !$0.latest && !$0.deleted }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -157,12 +160,14 @@ struct S3VersionsWindow: View {
                         if entry.latest { Text("Current").foregroundStyle(theme.accent.color) }
                     }
                 }
-                HStack(spacing: 4) {
-                    Text(entry.versionID).font(SBFont.mono(11)).lineLimit(1)
-                        .truncationMode(.middle).textSelection(.enabled).help(entry.versionID)
-                    PropertyCopyButton(value: entry.versionID, label: "Copy Version ID", theme: theme)
+                if entry.versionID != "null" {
+                    HStack(spacing: 4) {
+                        Text(entry.versionID).font(SBFont.mono(11)).lineLimit(1)
+                            .truncationMode(.middle).textSelection(.enabled).help(entry.versionID)
+                        PropertyCopyButton(value: entry.versionID, label: "Copy Version ID", theme: theme)
+                    }
+                    .foregroundStyle(theme.textSecondary.color)
                 }
-                .foregroundStyle(theme.textSecondary.color)
             }
             Spacer(minLength: 0)
             if !entry.deleted {
@@ -176,11 +181,13 @@ struct S3VersionsWindow: View {
                 .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 26, height: 26)))
                 .modifier(FileControlHover(help: "Download to Downloads")).accessibilityLabel("Download to Downloads")
                 .disabled(busy)
-                Button("Restore…") { confirming = entry }
-                    .buttonStyle(SecondaryButtonStyle(theme: theme, height: 26, horizontalPadding: 10))
-                    .disabled(browser.isReadOnly || busy || entry.latest || latest == nil)
-                    .opacity(entry.latest || latest == nil ? 0 : 1)
-                    .accessibilityHidden(entry.latest || latest == nil)
+                if showsRestoreColumn {
+                    Button("Restore…") { confirming = entry }
+                        .buttonStyle(SecondaryButtonStyle(theme: theme, height: 26, horizontalPadding: 10))
+                        .disabled(busy || entry.latest)
+                        .opacity(entry.latest ? 0 : 1)
+                        .accessibilityHidden(entry.latest)
+                }
             }
         }
         .padding(.horizontal, 10)

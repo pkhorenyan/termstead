@@ -55,6 +55,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Align version download controls when restore is unavailable and hide null version IDs.
+
 - Enable broadcast input only with at least two terminal panes.
 - Highlight icon buttons in S3 version history on hover.
 
