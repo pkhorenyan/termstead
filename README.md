@@ -138,12 +138,14 @@
   endpoint name as seen from the last SSH host. Termstead keeps the
   original host name for HTTPS and request signing.
 
-  **Copy on S3**, **Move on S3** and **Rename** work on objects and folders
-  without downloading them to your Mac. Enter a full path or end the path
+  Select an object or folder and choose **File → Copy on S3** or
+  **File → Move on S3** to transfer it directly on the server.
+  Enter a full path or end the path
   with `/` to keep the name. Paths start inside the configured bucket, or
   with `/bucket/` if the session lists buckets. Moves copy, verify and then
   delete the originals. If interrupted, check both locations before retrying.
-  **Copy for Finder** still downloads a local copy.
+  Right-click to rename an item or use **Copy** to copy it to Finder.
+  **Properties** includes a button to copy the S3 URI.
 
   After a failed large file transfer, use **Retry** in the same tab to
   continue from the last completed part. Downloads use ranges and check

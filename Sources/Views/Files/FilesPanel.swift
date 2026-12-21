@@ -1,6 +1,32 @@
 import AppKit
 import SwiftUI
 
+private struct S3TransferKey: FocusedValueKey {
+    typealias Value = @MainActor (Bool) -> Void
+}
+
+private extension FocusedValues {
+    var s3Transfer: S3TransferKey.Value? {
+        get { self[S3TransferKey.self] }
+        set { self[S3TransferKey.self] = newValue }
+    }
+}
+
+/// Keep server-only actions in File, scoped to the selected S3 pane.
+struct S3FileCommands: Commands {
+    @FocusedValue(\.s3Transfer) private var transfer
+
+    var body: some Commands {
+        CommandGroup(after: .newItem) {
+            if let transfer {
+                Divider()
+                Button("Copy on S3…") { transfer(false) }
+                Button("Move on S3…") { transfer(true) }
+            }
+        }
+    }
+}
+
 /// The sidebar's Files tab: the active tab's server, browsed over SFTP, or
 /// this Mac's disk for a local terminal.
 struct FilesPanel: View {
@@ -319,6 +345,7 @@ struct FileBrowserView: View {
         .onChange(of: browser.sourceRevision) {
             closeSearch()
             renaming = nil
+            serverItems = []
             creatingFolder = false
             pendingDeletion = nil
             properties = nil
@@ -697,6 +724,8 @@ struct FileBrowserView: View {
         .focusable()
         .focusEffectDisabled()
         .focused($listFocused)
+        .focusedValue(\.s3Transfer, browser.isS3 && !browser.atBucketList && browser.hasSelectedFiles
+                      ? chooseServerDestination : nil)
         .onKeyPress(phases: .down) { press in
             guard press.modifiers == .command else { return .ignored }
             switch press.key {
@@ -837,36 +866,27 @@ struct FileBrowserView: View {
             }
             .contextMenu {
                 Button(file.kind == .directory ? "Open" : "Open in Mac App") { browser.open(file) }
-                if let transfer {
-                    Button(transfer.title) { transfer.run(browser.selectedFiles) }
-                        .disabled(!transfer.available || browser.atBucketList)
+                if !browser.atBucketList {
+                    if let transfer {
+                        Button(transfer.title) { transfer.run(browser.selectedFiles) }
+                            .disabled(!transfer.available)
+                    }
+                    Button(browser.isLocal ? "Copy to Downloads" : "Download to Downloads") {
+                        browser.downloadToDownloads(browser.filesForAction(on: file), refresh: appState.localFiles)
+                    }
+                    Button("Copy") { browser.copySelected() }
+                        .disabled(file.kind == .symlink)
                 }
-                Button(browser.isLocal ? "Copy to Downloads" : "Download to Downloads") {
-                    browser.downloadToDownloads(browser.filesForAction(on: file), refresh: appState.localFiles)
-                }
-                .disabled(browser.atBucketList)
-                Button(browser.isS3 ? "Copy for Finder" : "Copy") { browser.copySelected() }
-                    .disabled(file.kind == .symlink || browser.atBucketList)
                 if file.kind == .directory {
                     Button("Paste Into Folder") { browser.paste(into: file.path) }
                 }
-                Divider()
-                if browser.isS3 && !browser.atBucketList {
-                    Button("Copy on S3…") { chooseServerDestination(file, move: false) }
-                    Button("Move on S3…") { chooseServerDestination(file, move: true) }
-                }
                 if !browser.atBucketList {
+                    Divider()
                     Button("Rename…") {
                         newName = file.name
                         renaming = file
                     }
                     Button("Delete…", role: .destructive) { pendingDeletion = browser.filesForAction(on: file) }
-                }
-                if let uri = browser.s3URI(file) {
-                    Button("Copy S3 URI") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(uri, forType: .string)
-                    }
                 }
                 Divider()
                 Button("Properties…") { properties = file }
@@ -877,8 +897,9 @@ struct FileBrowserView: View {
             }
     }
 
-    private func chooseServerDestination(_ file: RemoteFile, move: Bool) {
-        let items = browser.filesForAction(on: file)
+    private func chooseServerDestination(move: Bool) {
+        let items = browser.selectedFiles
+        guard let file = items.first, !browser.atBucketList, browser.transferClient != nil else { return }
         movingOnServer = move
         let folder = browser.path ?? "/"
         serverDestination = items.count == 1 ? RemotePath.join(folder, file.name) : folder

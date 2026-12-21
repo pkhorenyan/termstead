@@ -21,6 +21,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- S3 uses the same context menu as SFTP. Select items to copy or move
+  them on the server from the File menu. Copy the S3 URI from Properties.
 - File properties now group details under the file name and path. Copy the
   full path, S3 URI or ETag directly from the properties window.
 - Session settings have a simpler header. The S3 form explains Keychain

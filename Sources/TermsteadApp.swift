@@ -63,7 +63,10 @@ struct TermsteadApp: App {
         .defaultSize(width: Metrics.defaultWindowSize.width,
                      height: Metrics.defaultWindowSize.height)
         .windowStyle(.hiddenTitleBar)
-        .commands { commands }
+        .commands {
+            commands
+            S3FileCommands()
+        }
 
         // A plain Window rather than a Settings scene: the Settings window
         // keeps its own opaque titlebar, and this screen draws its own chrome.
