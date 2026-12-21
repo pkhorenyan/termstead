@@ -147,6 +147,14 @@
   Right-click to rename an item or use **Copy** to copy it to Finder.
   **Properties** includes a button to copy the S3 URI.
 
+  To share a temporary download link, right-click an S3 file and open
+  **Properties**. Under **Presigned URL**, choose 15 minutes, 1 hour
+  (the default), 24 hours or 7 days and click **Copy Link**. Termstead
+  signs the link locally. Anyone who has the link and can reach the endpoint
+  can use it to download that object. The link can expire early if the
+  credentials expire or access is revoked. Recipients need their own network
+  access to private endpoints, including those you reach through a jump host.
+
   After a failed large file transfer, use **Retry** in the same tab to
   continue from the last completed part. Downloads use ranges and check
   the object ETag. Uploads over 16 MiB use multipart transfers with part

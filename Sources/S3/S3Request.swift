@@ -72,8 +72,7 @@ struct S3Signer: Sendable {
     }
 
     // S3 signs the exact percent-encoded key, including literal '+' and '%' bytes.
-    func request(_ method: String, bucket: String, key: String, query: [String: String] = [:],
-                 headers: [String: String] = [:], body: Data = Data(), payloadDigest: String? = nil, date: Date = Date()) throws -> URLRequest {
+    private func address(bucket: String, key: String) throws -> URLComponents {
         var url = endpoint
         guard let host = endpoint.host, bucket.isEmpty || S3Options.validBucket(bucket) else {
             throw SFTPError.failed("Invalid S3 address.")
@@ -86,13 +85,51 @@ struct S3Signer: Sendable {
             else { path += Self.encode(bucket) + "/" }
         }
         path += key.components(separatedBy: "/").map(Self.encode).joined(separator: "/")
-        let parameters = query.map { Self.encode($0.key) + "=" + Self.encode($0.value) }.sorted().joined(separator: "&")
         url.percentEncodedPath = path
+        return url
+    }
+
+    private static func parameters(_ query: [String: String]) -> String {
+        query.map { encode($0.key) + "=" + encode($0.value) }.sorted().joined(separator: "&")
+    }
+
+    private func timestamp(_ date: Date) -> (stamp: String, scope: String) {
+        let stamp = date.ISO8601Format(.iso8601.dateSeparator(.omitted).timeSeparator(.omitted))
+        return (stamp, "\(stamp.prefix(8))/\(options.region)/s3/aws4_request")
+    }
+
+    // The recipient makes a plain GET. Only the original endpoint's Host
+    // header is signed, even when our own connection uses an SSH tunnel.
+    func presignedDownloadURL(bucket: String, key: String, expiresIn: Int, date: Date = Date()) throws -> URL {
+        guard !bucket.isEmpty, !key.isEmpty, (1...604_800).contains(expiresIn) else {
+            throw SFTPError.failed("Choose a file and an expiration of up to seven days.")
+        }
+        var url = try address(bucket: bucket, key: key)
+        // Browsers omit default ports from Host.
+        if url.port == (url.scheme == "https" ? 443 : 80) { url.port = nil }
+        guard let host = url.url?.host else { throw SFTPError.failed("Invalid S3 endpoint.") }
+        let authority = host + (url.port.map { ":\($0)" } ?? "")
+        let (stamp, scope) = timestamp(date)
+        var query = ["X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+                     "X-Amz-Credential": "\(accessKey)/\(scope)",
+                     "X-Amz-Date": stamp, "X-Amz-Expires": String(expiresIn),
+                     "X-Amz-SignedHeaders": "host"]
+        if !token.isEmpty { query["X-Amz-Security-Token"] = token }
+        let parameters = Self.parameters(query)
+        let message = ["GET", url.percentEncodedPath, parameters, "host:\(authority)\n", "host", "UNSIGNED-PAYLOAD"]
+            .joined(separator: "\n")
+        url.percentEncodedQuery = parameters + "&X-Amz-Signature=" + signature(message, stamp: stamp, scope: scope)
+        guard let target = url.url else { throw SFTPError.failed("Invalid S3 endpoint.") }
+        return target
+    }
+
+    func request(_ method: String, bucket: String, key: String, query: [String: String] = [:],
+                 headers: [String: String] = [:], body: Data = Data(), payloadDigest: String? = nil, date: Date = Date()) throws -> URLRequest {
+        var url = try address(bucket: bucket, key: key)
+        let parameters = Self.parameters(query)
         if !parameters.isEmpty { url.percentEncodedQuery = parameters }
         guard let target = url.url, let hostname = target.host else { throw SFTPError.failed("Invalid S3 endpoint.") }
-        let stamp = date.ISO8601Format(.iso8601.dateSeparator(.omitted).timeSeparator(.omitted))
-        let day = String(stamp.prefix(8))
-        let scope = "\(day)/\(options.region)/s3/aws4_request"
+        let (stamp, scope) = timestamp(date)
         let digest = payloadDigest ?? SHA256.hash(data: body).s3Hex
         var fields = headers
         fields["host"] = hostname + (target.port.map { ":\($0)" } ?? "")
@@ -102,7 +139,18 @@ struct S3Signer: Sendable {
         let names = fields.keys.sorted()
         let signed = names.joined(separator: ";")
         let canonical = names.map { "\($0):\(fields[$0]!)\n" }.joined()
-        let message = [method, path, parameters, canonical, signed, digest].joined(separator: "\n")
+        let message = [method, url.percentEncodedPath, parameters, canonical, signed, digest].joined(separator: "\n")
+        let signature = signature(message, stamp: stamp, scope: scope)
+        fields["Authorization"] = "AWS4-HMAC-SHA256 Credential=\(accessKey)/\(scope), SignedHeaders=\(signed), Signature=\(signature)"
+        var request = URLRequest(url: target)
+        request.httpMethod = method
+        request.allHTTPHeaderFields = fields
+        if method == "PUT" || method == "POST" { request.httpBody = body }
+        return request
+    }
+
+    private func signature(_ message: String, stamp: String, scope: String) -> String {
+        let day = String(stamp.prefix(8))
         let hash = SHA256.hash(data: Data(message.utf8)).s3Hex
         func mac(_ text: String, with key: Data) -> Data {
             Data(HMAC<SHA256>.authenticationCode(for: Data(text.utf8), using: SymmetricKey(data: key)))
@@ -110,13 +158,7 @@ struct S3Signer: Sendable {
         let signingKey = [day, options.region, "s3", "aws4_request"].reduce(Data(("AWS4" + secret).utf8)) {
             mac($1, with: $0)
         }
-        let signature = mac("AWS4-HMAC-SHA256\n\(stamp)\n\(scope)\n\(hash)", with: signingKey).s3Hex
-        fields["Authorization"] = "AWS4-HMAC-SHA256 Credential=\(accessKey)/\(scope), SignedHeaders=\(signed), Signature=\(signature)"
-        var request = URLRequest(url: target)
-        request.httpMethod = method
-        request.allHTTPHeaderFields = fields
-        if method == "PUT" || method == "POST" { request.httpBody = body }
-        return request
+        return mac("AWS4-HMAC-SHA256\n\(stamp)\n\(scope)\n\(hash)", with: signingKey).s3Hex
     }
 }
 

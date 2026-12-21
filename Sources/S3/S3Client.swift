@@ -42,6 +42,12 @@ struct S3Client: FileSource {
         return value
     }
 
+    func presignedDownloadURL(for file: RemoteFile, expiresIn: Int) throws -> URL {
+        guard file.kind == .file else { throw SFTPError.failed("Select a file to share.") }
+        let target = try object(file.path)
+        return try signer.presignedDownloadURL(bucket: target.bucket, key: target.key, expiresIn: expiresIn)
+    }
+
     func home() async throws -> String { "/" }
     func terminalDirectory() async -> String? { nil }
     func isDirectory(_ path: String) async -> Bool { (try? await list(path)) != nil }

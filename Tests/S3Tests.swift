@@ -20,6 +20,51 @@ struct S3Tests {
         #expect(authorization.hasSuffix("Signature=506fb8ad4b6fbac431d234e5f6b012dd8f4090dc200a8b1079cdbeac7badbb6b"))
     }
 
+    @Test func presignedDownloadMatchesAWSExample() throws {
+        // https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-query-string-auth.html
+        let signer = try S3Signer(endpoint: "s3.amazonaws.com:443", options: S3Options(),
+                                  accessKey: "AKIAIOSFODNN7EXAMPLE",
+                                  secret: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")
+        let link = try signer.presignedDownloadURL(bucket: "examplebucket", key: "test.txt", expiresIn: 86_400,
+                                                    date: Date(timeIntervalSince1970: 1369353600))
+        let expected = "https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256"
+            + "&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request"
+            + "&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host"
+            + "&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"
+        #expect(link.absoluteString == expected)
+    }
+
+    @Test func presignedDownloadWithTokenMatchesBotocore() throws {
+        let signer = try S3Signer(endpoint: "objects.example.com:9443", options: S3Options(region: "auto"),
+                                  accessKey: "example", secret: "example-secret", token: "temp+/=")
+        let link = try signer.presignedDownloadURL(bucket: "media", key: "photos/а b+c%#.txt", expiresIn: 3600,
+                                                    date: Date(timeIntervalSince1970: 1735689600))
+        #expect(link.absoluteString.hasPrefix("https://objects.example.com:9443/media/photos/%D0%B0%20b%2Bc%25%23.txt?"))
+        #expect(link.absoluteString.contains("&X-Amz-Security-Token=temp%2B%2F%3D&"))
+        #expect(link.absoluteString.hasSuffix("X-Amz-Signature=3a28a29f2198f44916f63b414dc6cbae000cfdfe4afaed2a96a6dc802496e3bb"))
+        #expect(!link.absoluteString.contains(signer.secret))
+    }
+
+    @Test func presignedDownloadScopeAndLifetime() throws {
+        let all = try client()
+        let scoped = try client(bucket: "media")
+        var item = RemoteFile(name: "a", path: "/media/a", kind: .file, size: 12, modified: nil,
+                              permissions: "", owner: "", group: "")
+        for seconds in [900, 3600, 86_400, 604_800] {
+            let link = try all.presignedDownloadURL(for: item, expiresIn: seconds)
+            #expect(link.path == "/media/a")
+            #expect(link.absoluteString.contains("&X-Amz-Expires=\(seconds)&"))
+        }
+        for seconds in [0, -1, 604_801] {
+            #expect(throws: SFTPError.self) { try all.presignedDownloadURL(for: item, expiresIn: seconds) }
+        }
+        item.path = "/a"
+        #expect(throws: SFTPError.self) { try all.presignedDownloadURL(for: item, expiresIn: 900) }
+        #expect(try scoped.presignedDownloadURL(for: item, expiresIn: 900).path == "/media/a")
+        item.kind = .directory
+        #expect(throws: SFTPError.self) { try scoped.presignedDownloadURL(for: item, expiresIn: 900) }
+    }
+
     @Test func endpointsAndAddressing() throws {
         for endpoint in ["https://user:password@host", "http://example.org", "https://example.org/bucket",
                          "example.org?token=a", "https://example.org:90000", ""] {
@@ -94,6 +139,12 @@ struct S3Tests {
             let listing = try await storage.list(folder)
             let item = try #require(listing.files.first { $0.name == name })
             #expect(item.size == size)
+            if size == 250 {
+                let url = try storage.presignedDownloadURL(for: item, expiresIn: 900)
+                let (bytes, response) = try await URLSession.shared.data(from: url)
+                #expect((response as? HTTPURLResponse)?.statusCode == 200)
+                #expect(bytes == data)
+            }
             try await storage.download(item.path, recursive: false, to: temp, as: "copy-\(size)")
             let downloaded = try Data(contentsOf: temp.appendingPathComponent("copy-\(size)"))
             #expect(downloaded == data)

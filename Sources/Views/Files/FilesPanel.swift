@@ -367,6 +367,7 @@ struct FileBrowserView: View {
         .sheet(item: $properties) { file in
             FilePropertiesSheet(file: file, location: browser.s3URI(file) ?? file.path,
                                 isBucket: browser.atBucketList, canEdit: browser.transferClient != nil,
+                                storage: browser.transferClient as? S3Client,
                                 theme: theme) { mode in
                 browser.changePermissions(of: file, to: mode)
             }
@@ -1359,6 +1360,7 @@ struct FilePropertiesSheet: View {
     var location: String
     var isBucket: Bool
     var canEdit: Bool
+    var storage: S3Client?
     var theme: Theme
     var apply: (UInt16) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -1451,6 +1453,11 @@ struct FilePropertiesSheet: View {
             }
             .font(SBFont.ui(13, .medium))
             .padding(.vertical, 16)
+            if let storage, !isBucket, file.kind == .file {
+                Divider1(theme.border)
+                PresignedLinkView(storage: storage, file: file, theme: theme)
+                    .padding(.vertical, 14)
+            }
             Divider1(theme.border)
             HStack(spacing: 8) {
                 Spacer()
@@ -1486,6 +1493,67 @@ struct FilePropertiesSheet: View {
                 .textSelection(.enabled)
                 .lineLimit(2)
         }
+    }
+}
+
+private struct PresignedLinkView: View {
+    let storage: S3Client
+    let file: RemoteFile
+    let theme: Theme
+    @State private var expiresIn = 3600
+    @State private var copied = false
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Presigned URL").font(SBFont.ui(13, .semibold))
+                Spacer()
+                Picker("Expires in", selection: $expiresIn) {
+                    Text("15 minutes").tag(900)
+                    Text("1 hour").tag(3600)
+                    Text("24 hours").tag(86_400)
+                    Text("7 days").tag(604_800)
+                }
+                .labelsHidden()
+                .frame(width: 110)
+                .onChange(of: expiresIn) { copied = false; failed = false }
+                Button(action: copyLink) {
+                    Label(copied ? "Copied" : "Copy Link", systemImage: copied ? "checkmark" : "link")
+                        .frame(width: 82)
+                }
+                .buttonStyle(SecondaryButtonStyle(theme: theme, height: 28, horizontalPadding: 8, filled: true))
+                .task(id: copied) {
+                    guard copied else { return }
+                    try? await Task.sleep(for: .seconds(2))
+                    if !Task.isCancelled { copied = false }
+                }
+            }
+            Text("Anyone with the link and access to this endpoint can download the file until the link or credentials expire.")
+                .font(SBFont.ui(12))
+                .foregroundStyle(theme.textSecondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+            if failed {
+                Text("Couldn’t copy the download link. Try again.")
+                    .font(SBFont.ui(12))
+                    .foregroundStyle(theme.ansiRed.color)
+            }
+        }
+    }
+
+    private func copyLink() {
+        copied = false
+        failed = true
+        guard let url = try? storage.presignedDownloadURL(for: file, expiresIn: expiresIn) else { return }
+        // Mark the bearer URL before publishing it so clipboard managers and
+        // automatic remote clipboard sync can skip it.
+        let item = NSPasteboardItem()
+        guard item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType")),
+              item.setData(Data(), forType: .init("org.nspasteboard.TransientType")),
+              item.setString(url.absoluteString, forType: .string) else { return }
+        NSPasteboard.general.clearContents()
+        copied = NSPasteboard.general.writeObjects([item])
+        failed = !copied
     }
 }
 
