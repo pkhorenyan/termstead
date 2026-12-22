@@ -66,12 +66,11 @@ struct S3VersionsWindow: View {
                         .padding(.vertical, 8)
                     }
                 }
-                .padding(.trailing, 12)
                 .padding(.vertical, 8)
             }
             .id(location)
             .frame(height: 288)
-            .background(ThinScroller(isDark: theme.isDark))
+            .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
             .overlay {
                 if entries.isEmpty && cursor == nil && !busy && failure == nil {
                     Text(listingDeleted ? "No deleted objects found." : "No versions found for this object.")

@@ -7,6 +7,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Extend the S3 version history row to the full available width when the list does not scroll.
+
 ## [0.18.0] - 2026-12-22
 
 ### Added
