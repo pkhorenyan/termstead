@@ -36,7 +36,10 @@ struct SessionTransferFormTests {
     }
 
     @Test func transferExtensionAndBusyWindowGuardAreAvailable() {
-        #expect(SessionTransferSheet.fileType.preferredFilenameExtension == "termstead")
+        #expect(SessionTransferSheet.fileType.preferredFilenameExtension == "tstdsessions")
+        #expect(SessionTransferSheet.legacyFileType.preferredFilenameExtension == "termstead")
+        #expect(SessionArchive.readableExtensions.contains("termstead"))
+        #expect(SessionArchive.readableExtensions.contains("tstdsessions"))
         let host = FormWindowHost()
         let window = FormWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

@@ -66,6 +66,7 @@
   or right-click a folder to export it with its required jump hosts. Review
   imports before adding them, keeping existing sessions or adding renamed
   copies. Import into an existing group with or without the file's folders.
+  New exports use `.tstdsessions`. You can still import older `.termstead` files.
   Include saved passwords in an encrypted export for a move to another
   Mac, or leave them out when sharing connection settings. SSH key files are
   not included; check their paths on the destination Mac.

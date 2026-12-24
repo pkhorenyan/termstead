@@ -2,7 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SessionTransferSheet: View {
-    static let fileType = UTType(exportedAs: SessionArchive.format, conformingTo: .json)
+    static let fileType = UTType(exportedAs: "com.pavelkhorenyan.termstead.session-export", conformingTo: .json)
+    static let legacyFileType = UTType(exportedAs: SessionArchive.format, conformingTo: .json)
     enum Mode {
         case export(groupID: String?), importFile(groupID: String?)
         var id: String {
@@ -219,7 +220,7 @@ struct SessionTransferSheet: View {
     private func chooseSource() {
         guard let window = NSApp.keyWindow else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [Self.fileType, .json, .commaSeparatedText] +
+        panel.allowedContentTypes = [Self.fileType, Self.legacyFileType, .json, .commaSeparatedText] +
             ["ini", "mxtsessions", "xsh", "reg"].compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = true
@@ -231,7 +232,7 @@ struct SessionTransferSheet: View {
                 defer { busy = false }
                 do {
                     let directory = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
-                    if directory || !["termstead", "json"].contains(url.pathExtension.lowercased()) {
+                    if directory || !SessionArchive.readableExtensions.contains(url.pathExtension.lowercased()) {
                         contents = try await BlockingWork.run { try ExternalSessionImport.read(url) }
                         return
                     }
@@ -261,7 +262,7 @@ struct SessionTransferSheet: View {
         guard let window = NSApp.keyWindow else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [Self.fileType]
-        panel.nameFieldStringValue = "Termstead sessions.termstead"
+        panel.nameFieldStringValue = "Termstead sessions.\(SessionArchive.fileExtension)"
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
             let snapshot = snapshot

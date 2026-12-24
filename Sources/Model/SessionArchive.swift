@@ -7,6 +7,8 @@ import Darwin
 /// protocol tag and an open JSON payload, so adding VNC needs no new envelope.
 enum SessionArchive {
     static let format = "com.pavelkhorenyan.termstead.sessions"
+    static let fileExtension = "tstdsessions"
+    static let readableExtensions = [fileExtension, "termstead", "json"]
     static let version = 1
     static let maxFileSize = 16 * 1024 * 1024
     static let rounds: UInt32 = 600_000

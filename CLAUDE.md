@@ -859,7 +859,8 @@ CC BY 4.0, Apache 2.0, OFL and the like, all listed, with the OFL text, in
 ### Session transfer files
 
 - `SessionArchive` is a versioned interchange format separate from the internal
-  `SessionSnapshot` version. `.termstead` files carry the format identifier
+  `SessionSnapshot` version. New exports use `.tstdsessions` and older
+  `.termstead` files remain readable. Both carry the format identifier
   `com.pavelkhorenyan.termstead.sessions`, version 1, folders, pins and records
   with a string `type` and an open JSON `settings` object. Adding VNC should
   add a `vnc` record and its own session options; do not bump the envelope

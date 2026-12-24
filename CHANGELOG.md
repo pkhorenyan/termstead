@@ -15,6 +15,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   exports and CSV files through File → Import Sessions. Preview folder
   structure, conflicts, skipped entries and key references before importing.
 
+### Changed
+
+- Export sessions as `.tstdsessions` files. Older `.termstead` exports remain readable.
+
 ### Fixed
 
 - Extend the S3 version history row to the full available width when the list does not scroll.
