@@ -55,7 +55,7 @@ struct SidebarView: View {
             VStack(spacing: 14) {
                 searchField
 
-                if sessionStore.isEmpty {
+                if sessionStore.tree.isEmpty {
                     emptyTree
                 } else {
                     tree
@@ -149,6 +149,13 @@ struct SidebarView: View {
         let item = SidebarDragItem(kind: .session, id: copy.id)
         reveal = listing().rowID(of: .session(copy.id, inPinned: false))
         startRename(item)
+    }
+
+    private func duplicateGroup(_ id: String) {
+        guard let copy = sessionStore.duplicateGroup(id) else { return }
+        search = ""
+        reveal = listing().rowID(of: .group(copy.id))
+        startRename(SidebarDragItem(kind: .group, id: copy.id))
     }
 
     private func confirmDeletion() {
@@ -406,6 +413,7 @@ struct SidebarView: View {
                 onAddSession: { appState.route = .newSession(parentGroupID: data.id) },
                 onAddSubgroup: { appState.route = .newGroup(parentGroupID: data.id) },
                 onOpenSettings: { appState.route = .groupSettings(id: data.id) },
+                onDuplicate: { duplicateGroup(data.id) },
                 onExport: { appState.route = .sessionTransfer(.export(groupID: data.id)) },
                 onImport: { appState.route = .sessionTransfer(.importFile(groupID: data.id)) }
             )
@@ -419,6 +427,7 @@ struct SidebarView: View {
                 onAddSubgroup: { appState.route = .newGroup(parentGroupID: data.id) },
                 onOpenSettings: { appState.route = .groupSettings(id: data.id) },
                 actions: actions,
+                onDuplicate: { duplicateGroup(data.id) },
                 onExport: { appState.route = .sessionTransfer(.export(groupID: data.id)) },
                 onImport: { appState.route = .sessionTransfer(.importFile(groupID: data.id)) }
             )

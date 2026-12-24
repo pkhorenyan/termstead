@@ -65,6 +65,7 @@ struct TopGroupHeaderView: View {
     var onAddSession: () -> Void
     var onAddSubgroup: () -> Void
     var onOpenSettings: () -> Void
+    var onDuplicate: () -> Void = {}
     var onExport: () -> Void = {}
     var onImport: () -> Void = {}
 
@@ -129,6 +130,7 @@ struct TopGroupHeaderView: View {
             Button("Export Sessions…", action: onExport)
             Button("Import Sessions…", action: onImport)
             Divider()
+            Button("Duplicate", action: onDuplicate)
             actions.renameItem()
             actions.moveMenu(includingTopLevel: true)
             Button("Group Settings…", action: onOpenSettings)
@@ -146,6 +148,7 @@ struct GroupRowView: View {
     var onAddSubgroup: () -> Void
     var onOpenSettings: () -> Void
     var actions: TreeRowActions
+    var onDuplicate: () -> Void = {}
     var onExport: () -> Void = {}
     var onImport: () -> Void = {}
 
@@ -220,6 +223,7 @@ struct GroupRowView: View {
             Button("Export Sessions…", action: onExport)
             Button("Import Sessions…", action: onImport)
             Divider()
+            Button("Duplicate", action: onDuplicate)
             actions.renameItem()
             actions.moveMenu(includingTopLevel: true)
             Button("Group Settings…", action: onOpenSettings)

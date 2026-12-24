@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Duplicate a session folder at any depth, including its subfolders, sessions and internal links.
+
 - Import MobaXterm bookmarks, Xshell sessions and folders, PuTTY registry
   exports and CSV files through File → Import Sessions. Preview folder
   structure, conflicts, skipped entries and key references before importing.

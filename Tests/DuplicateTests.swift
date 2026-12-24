@@ -81,6 +81,55 @@ struct DuplicateTests {
         #expect(keychain.secret(for: SSHLaunch.hopPasswordAccount(original.jumps[0].id)) == "hop-secret")
     }
 
+    @Test func duplicateRootRetargetsOnlyInternalReferences() throws {
+        let store = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
+        let root = try #require(store.createGroup(name: "Prod", parentID: nil, colorID: nil))
+        let child = try #require(store.createGroup(name: "Hosts", parentID: root, colorID: "mint"))
+        let other = try #require(store.createGroup(name: "Shared", parentID: nil, colorID: nil))
+        for (name, parent) in [("outside", other), ("gateway", child)] {
+            store.createSession(Session(id: name, user: "ops", host: name + ".example", port: 22, icon: .server),
+                                parentID: parent)
+        }
+        let app = Session(id: "app", user: "ops", host: "app.example", port: 22, icon: .server,
+                          jumps: [JumpHost(host: "outside"), JumpHost(host: "gateway")])
+        store.createSession(app, parentID: root)
+        var desktop = Session(id: "desktop", user: "", host: "desktop.example", port: 5900, icon: .monitor)
+        desktop.kind = .vnc
+        desktop.vnc.fileSSHSessionID = store.session("gateway")?.persistentID
+        store.createSession(desktop, parentID: child)
+        store.togglePin("app")
+        store.toggleCollapsed(child)
+        let copy = try #require(store.duplicateGroup(root, keychain: KeychainStore(service: UUID().uuidString)))
+        #expect(store.tree.map(\.name) == ["Prod", "Prod copy", "Shared"])
+        #expect(store.selection == .group(copy.id))
+        #expect(store.pinnedIDs == ["app"])
+        let newChild = try #require(store.currentGroupID(ofSession: "gateway copy"))
+        #expect(newChild != child)
+        #expect(store.colorID(ofGroup: newChild) == "mint")
+        #expect(store.collapsedGroupIDs.contains(newChild))
+        let copied = try #require(store.session("app copy"))
+        #expect(copied.jumps.map(\.host) == ["outside", "gateway copy"])
+        #expect(copied.jumps[0].sessionIdentity == store.session("outside")?.persistentID)
+        #expect(copied.jumps[1].sessionIdentity == store.session("gateway copy")?.persistentID)
+        #expect(store.session("desktop copy")?.vnc.fileSSHSessionID == store.session("gateway copy")?.persistentID)
+        #expect(store.session("app")?.jumps[1].host == "gateway")
+        #expect(store.session("outside copy") == nil)
+    }
+
+    @Test func duplicateNestedEmptyFoldersStayNextToOriginal() throws {
+        let store = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
+        let root = try #require(store.createGroup(name: "Root", parentID: nil, colorID: nil))
+        let child = try #require(store.createGroup(name: "Empty", parentID: root, colorID: "blue"))
+        let first = try #require(store.duplicateGroup(child))
+        let second = try #require(store.duplicateGroup(child))
+        #expect(first.name == "Empty copy")
+        #expect(second.name == "Empty copy 2")
+        #expect(store.parentID(ofGroup: second.id) == root)
+        #expect(store.position(of: SidebarDragItem(kind: .group, id: second.id))?.index == 1)
+        #expect(store.selection == .group(second.id))
+        #expect(store.duplicateGroup("missing") == nil)
+    }
+
     /// The mark beside a forwarding session's name reads its tunnels' states.
     @Test func theTunnelMarkSummarisesTheStates() {
         let tabs = ConnectionStore()

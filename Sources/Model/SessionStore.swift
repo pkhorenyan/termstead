@@ -876,8 +876,18 @@ final class SessionStore {
     func duplicateSession(_ id: String) -> Session? {
         guard let original = sessions[id], let group = currentGroupID(ofSession: id),
               let position = position(of: SidebarDragItem(kind: .session, id: id)) else { return nil }
+        let copy = Self.sessionCopy(original, name: Self.copyName(of: id, taken: Set(sessions.keys)))
+        guard let name = createSession(copy, parentID: group) else { return nil }
+        // Created at the end of the group; moved to just after the original.
+        drop(SidebarDragItem(kind: .session, id: name),
+             to: DropTarget(parentGroupID: group, index: position.index + 1))
+        select(session: name)
+        return copy
+    }
+
+    private static func sessionCopy(_ original: Session, name: String) -> Session {
         var copy = original
-        copy.id = Self.copyName(of: id, taken: Set(sessions.keys))
+        copy.id = name
         copy.persistentID = UUID()
         copy.jumps = original.jumps.map { hop in
             var fresh = hop
@@ -889,12 +899,72 @@ final class SessionStore {
             fresh.id = UUID()
             return fresh
         }
-        guard let name = createSession(copy, parentID: group) else { return nil }
-        // Created at the end of the group; moved to just after the original.
-        drop(SidebarDragItem(kind: .session, id: name),
-             to: DropTarget(parentGroupID: group, index: position.index + 1))
-        select(session: name)
         return copy
+    }
+
+    /// Build the complete subtree before resolving links, since a bastion can
+    /// follow its clients in the tree or live in a different subgroup.
+    func duplicateGroup(_ id: String, keychain: KeychainStore = .shared) -> SessionGroup? {
+        guard let original = findGroup(id),
+              let location = position(of: SidebarDragItem(kind: .group, id: id)) else { return nil }
+        let siblings: [SessionGroup]
+        if let parent = location.parent {
+            guard let group = findGroup(parent) else { return nil }
+            siblings = group.children.compactMap { node in
+                if case .group(let child) = node { return child }
+                return nil
+            }
+        } else {
+            siblings = tree
+        }
+
+        var taken = Set(sessions.keys)
+        taken.formUnion(sessions.values.flatMap(\.jumps).map(\.host))
+        var copies: [String: Session] = [:]
+        var collapsed: Set<String> = []
+        func clone(_ group: SessionGroup) -> SessionGroup? {
+            var result = group
+            result.id = UUID().uuidString
+            if collapsedGroupIDs.contains(group.id) { collapsed.insert(result.id) }
+            result.children = []
+            for node in group.children {
+                switch node {
+                case .group(let child):
+                    guard let copy = clone(child) else { return nil }
+                    result.children.append(.group(copy))
+                case .session(let name):
+                    guard let session = sessions[name], copies[name] == nil else { return nil }
+                    let newName = Self.copyName(of: name, taken: taken)
+                    taken.insert(newName)
+                    copies[name] = Self.sessionCopy(session, name: newName)
+                    result.children.append(.session(newName))
+                }
+            }
+            return result
+        }
+        guard var root = clone(original) else { return nil }
+        root.name = Self.copyName(of: original.name, taken: Set(siblings.map(\.name)))
+        let identities = Dictionary(uniqueKeysWithValues: copies.compactMap { name, copy in
+            sessions[name]?.persistentID.map { ($0, copy) }
+        })
+        var updated = sessions
+        for (name, var copy) in copies {
+            for index in copy.jumps.indices {
+                guard let target = copy.jumps[index].sessionIdentity.flatMap({ identities[$0] }) else { continue }
+                copy.jumps[index].host = target.id
+                copy.jumps[index].sessionIdentity = target.persistentID
+            }
+            if let target = copy.vnc.fileSSHSessionID.flatMap({ identities[$0] }) {
+                copy.vnc.fileSSHSessionID = target.persistentID
+            }
+            updated[copy.id] = copy
+            if let source = sessions[name] { keychain.copySecrets(of: source, to: copy) }
+        }
+        insert(.group(root), into: location.parent, at: location.index + 1)
+        sessions = updated
+        collapsedGroupIDs.formUnion(collapsed)
+        select(group: root.id)
+        return root
     }
 
     static func copyName(of name: String, taken: Set<String>) -> String {
