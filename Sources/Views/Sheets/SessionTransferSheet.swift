@@ -138,14 +138,15 @@ struct SessionTransferSheet: View {
                     : "All imported sessions will be added directly to the selected group.")
             }
             HStack {
-                Text(fileName.isEmpty ? "Choose a file or Xshell folder" : fileName)
+                Text(fileName.isEmpty ? "Supported formats" : fileName)
+                    .font(SBFont.ui(13, .semibold))
                     .lineLimit(1).truncationMode(.middle)
                 Spacer()
-                Button("Choose…", action: chooseSource)
+                Button("Choose File or Folder…", action: chooseSource)
                     .buttonStyle(SecondaryButtonStyle(theme: theme, height: 30, horizontalPadding: 12, fontSize: 12.5))
             }
             if fileName.isEmpty {
-                InsetNote(text: "Termstead, MobaXterm (.mxtsessions or MobaXterm.ini), Xshell (.xsh or a folder), PuTTY (.reg) and CSV. CSV columns can include Name, Host, Port, User, Protocol and Folder.")
+                supportedFormats
             }
             if encrypted && contents == nil {
                 passwordField("File password", text: $password)
@@ -198,6 +199,46 @@ struct SessionTransferSheet: View {
         }
         .font(SBFont.ui(13)).foregroundStyle(theme.text.color)
         .disabled(busy || result != nil)
+    }
+
+    private var supportedFormats: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(spacing: 0) {
+                formatRow("Termstead", icon: "terminal", detail: ".tstdsessions or .termstead")
+                Divider1(theme.border)
+                formatRow("MobaXterm", icon: "rectangle.split.2x1", detail: ".mxtsessions or MobaXterm.ini")
+                Divider1(theme.border)
+                formatRow("Xshell", icon: "folder", detail: ".xsh or a folder of sessions")
+                Divider1(theme.border)
+                formatRow("PuTTY", icon: "server.rack", detail: "Sessions registry export (.reg)")
+                Divider1(theme.border)
+                formatRow("CSV", icon: "tablecells", detail: ".csv")
+            }
+            .padding(.horizontal, 14)
+            .background(theme.inset.color, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.border.color))
+            Text("CSV requires a Host column. Name, Port, User, Protocol and Folder are optional.")
+                .font(SBFont.ui(12))
+                .foregroundStyle(theme.textFaint.color)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 2)
+        }
+    }
+
+    private func formatRow(_ name: String, icon: String, detail: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(theme.accent.color)
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            Text(name).font(SBFont.ui(13, .medium))
+            Spacer(minLength: 10)
+            Text(detail)
+                .font(SBFont.ui(12.5))
+                .foregroundStyle(theme.textSecondary.color)
+        }
+        .frame(height: 40)
     }
 
     private var planningProblem: String {

@@ -17,6 +17,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Show supported session formats in a compact list with file extensions and CSV requirements.
+
 - Export sessions as `.tstdsessions` files. Older `.termstead` exports remain readable.
 
 ### Fixed
