@@ -69,6 +69,14 @@
   Include saved passwords in an encrypted export for a move to another
   Mac, or leave them out when sharing connection settings. SSH key files are
   not included; check their paths on the destination Mac.
+- **Switch from another client.** Choose File → Import Sessions and select
+  a MobaXterm export (.mxtsessions or MobaXterm.ini), an Xshell .xsh file
+  or folder, a PuTTY Sessions registry export (.reg), or a CSV file.
+  CSV requires a Host column and accepts Name, User, Port, Protocol and
+  Folder. Use SSH, SFTP, RDP, VNC or Telnet and separate nested folders
+  with slashes. The preview flags skipped entries and key references.
+  Set local keys in Session settings. Third-party passwords and commands
+  are ignored.
 - **Remote desktops (RDP) in tabs.** An RDP session opens as a tab like any
   other, in any pane, and through its jump hosts if it has them. The desktop
   fits the tab and follows it as the window is resized, sharp on Retina

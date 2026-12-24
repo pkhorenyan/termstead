@@ -137,11 +137,14 @@ struct SessionTransferSheet: View {
                     : "All imported sessions will be added directly to the selected group.")
             }
             HStack {
-                Text(fileName.isEmpty ? "Choose a Termstead session file" : fileName)
+                Text(fileName.isEmpty ? "Choose a file or Xshell folder" : fileName)
                     .lineLimit(1).truncationMode(.middle)
                 Spacer()
-                Button("Choose File…", action: chooseSource)
+                Button("Choose…", action: chooseSource)
                     .buttonStyle(SecondaryButtonStyle(theme: theme, height: 30, horizontalPadding: 12, fontSize: 12.5))
+            }
+            if fileName.isEmpty {
+                InsetNote(text: "Termstead, MobaXterm (.mxtsessions or MobaXterm.ini), Xshell (.xsh or a folder), PuTTY (.reg) and CSV. CSV columns can include Name, Host, Port, User, Protocol and Folder.")
             }
             if encrypted && contents == nil {
                 passwordField("File password", text: $password)
@@ -155,23 +158,41 @@ struct SessionTransferSheet: View {
                 }
                 if let plan {
                     InsetNote(text: "\(plan.added.count) will be added, \(plan.renamed.count) renamed, \(plan.skipped) skipped. Existing sessions and passwords are kept. Sessions depending on an unrelated skipped jump host are skipped too.")
-                    VStack(alignment: .leading, spacing: 4) {
+                    let paths = SessionStore(snapshot: plan.snapshot).sessionIndex.path
+                    VStack(alignment: .leading, spacing: 8) {
                         ForEach(plan.added.prefix(12)) { session in
-                            Text("\(session.id) · \(session.kind.label) · \(session.host)")
-                                .font(SBFont.ui(12)).lineLimit(1).truncationMode(.middle)
+                            let endpoint = session.user.isEmpty ? session.host : "\(session.user)@\(session.host)"
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(session.id) · \(session.kind.label) · \(endpoint):\(session.port)")
+                                    .font(SBFont.ui(12, .medium))
+                                Text(paths[session.id] ?? "")
+                                    .font(SBFont.ui(11.5)).foregroundStyle(.secondary)
+                            }
+                            .lineLimit(1).truncationMode(.middle)
                         }
                         if plan.added.count > 12 { Text("…and \(plan.added.count - 12) more").font(SBFont.ui(12)) }
                     }
                 } else {
                     Text(planningProblem).font(SBFont.ui(12.5)).foregroundStyle(theme.ansiRed.color)
                 }
-                if contents.unsupportedCount > 0 {
+                if let source = contents.externalSource {
+                    InsetNote(text: "\(source) · Passwords and startup commands are ignored. SSH uses your Mac’s default keys and agent. Review connection settings before connecting.")
+                    if contents.unsupportedCount > 0 {
+                        InsetNote(text: "\(contents.unsupportedCount) unsupported or incomplete sessions skipped. Check protocols, ports and proxy settings.")
+                    }
+                    if !contents.needsKey.isEmpty {
+                        let names = contents.needsKey.sorted().prefix(6).joined(separator: ", ")
+                        InsetNote(text: "Choose a local key in Session settings for \(contents.needsKey.count) sessions with key references, including \(names).")
+                    }
+                } else if contents.unsupportedCount > 0 {
                     InsetNote(text: "\(contents.unsupportedCount) sessions use unsupported types (\(contents.unsupportedTypes.joined(separator: ", "))) and will be skipped. Their saved passwords will not be imported.")
                 }
                 if contents.snapshot.sessions.isEmpty {
                     InsetNote(text: "There are no supported sessions to import in this version of Termstead.")
                 }
-                InsetNote(text: "Imported passwords are stored in this Mac’s Keychain. SSH key files and shared-folder paths may need updating. Import does not open any connections.")
+                if contents.externalSource == nil {
+                    InsetNote(text: "Imported passwords are stored in this Mac’s Keychain. SSH key files and shared-folder paths may need updating. Import does not open any connections.")
+                }
             }
         }
         .font(SBFont.ui(13)).foregroundStyle(theme.text.color)
@@ -198,9 +219,10 @@ struct SessionTransferSheet: View {
     private func chooseSource() {
         guard let window = NSApp.keyWindow else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [Self.fileType, .json]
+        panel.allowedContentTypes = [Self.fileType, .json, .commaSeparatedText] +
+            ["ini", "mxtsessions", "xsh", "reg"].compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = true
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
             fileName = url.lastPathComponent
@@ -208,6 +230,11 @@ struct SessionTransferSheet: View {
             Task { @MainActor in
                 defer { busy = false }
                 do {
+                    let directory = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+                    if directory || !["termstead", "json"].contains(url.pathExtension.lowercased()) {
+                        contents = try await BlockingWork.run { try ExternalSessionImport.read(url) }
+                        return
+                    }
                     let data = try await BlockingWork.run { try SessionArchive.read(from: url) }
                     encrypted = try SessionArchive.isEncrypted(data)
                     fileData = data

@@ -84,6 +84,8 @@ enum SessionArchive {
         var credentials: [Credential]
         var unsupportedTypes: [String]
         var unsupportedCount: Int
+        var externalSource: String? = nil
+        var needsKey: Set<String> = []
     }
 
     static func document(_ snapshot: SessionSnapshot, credentials: [Credential] = []) throws -> Document {

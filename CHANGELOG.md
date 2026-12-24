@@ -7,6 +7,12 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Import MobaXterm bookmarks, Xshell sessions and folders, PuTTY registry
+  exports and CSV files through File → Import Sessions. Preview folder
+  structure, conflicts, skipped entries and key references before importing.
+
 ### Fixed
 
 - Extend the S3 version history row to the full available width when the list does not scroll.
