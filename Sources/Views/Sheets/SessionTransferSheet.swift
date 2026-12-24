@@ -204,7 +204,7 @@ struct SessionTransferSheet: View {
     private var supportedFormats: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(spacing: 0) {
-                formatRow("Termstead", icon: "terminal", detail: ".tstdsessions or .termstead")
+                formatRow("Termstead", icon: "terminal", detail: ".tstdsessions")
                 Divider1(theme.border)
                 formatRow("MobaXterm", icon: "rectangle.split.2x1", detail: ".mxtsessions or MobaXterm.ini")
                 Divider1(theme.border)
