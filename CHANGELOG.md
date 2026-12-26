@@ -9,6 +9,11 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Sign SSH and SFTP keys through Vault using short-lived OpenSSH certificates.
+  Read an optional username from KV v2 and configure custom CA certificates
+  and Userpass mounts. The test lab includes a certificate-only key and the
+  lab-vault-cert session.
+
 - Retrieve SSH, SFTP, RDP and VNC passwords from HashiCorp Vault KV v2 on
   connection and reconnect. Configure a token or Userpass login in Settings
   → Integrations and select Vault under Authentication. Named profiles support

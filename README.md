@@ -123,9 +123,12 @@
   in Settings → Integrations. In SSH, SFTP, RDP or VNC session settings,
   choose Vault under Authentication and select a profile. Enter a KV v2 path
   such as `secret/servers/web-01` and the field name, usually `password`.
-  Termstead reads the latest value on each connection. The profile lives in
-  Keychain. Session files store the profile ID, path and field. Configure
-  jump hosts separately. Use HTTPS for Vault outside the local test lab.
+  An optional username field reads the login from the same secret. For SSH
+  and SFTP, choose **Vault SSH Cert** to sign the public key alongside your
+  private key. Set the SSH mount and signing role. The server must trust the
+  Vault SSH CA. Termstead requests a fresh certificate on each connection.
+  Advanced profile settings allow a custom Userpass mount and CA certificate.
+  Profiles live in Keychain. Use HTTPS outside the local test lab.
 - **Passwords and key passphrases in the Keychain**, entered for you when ssh
   asks — and only for the host they were saved for.
 - **Standalone SFTP sessions.** Choose SFTP when setting up a session. Your

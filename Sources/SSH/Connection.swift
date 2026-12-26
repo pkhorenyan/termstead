@@ -191,25 +191,32 @@ final class Connection: Identifiable {
         vaultSession = session
         self.plan = plan
         if !session.kind.usesSSHAuthentication { desktopTunnel = plan }
+        if session.kind.usesSSHAuthentication, let plan {
+            guard plan.target.vault == reference else {
+                fail(VaultProfile.Failure.configuration.localizedDescription)
+                return
+            }
+            start(plan)
+            return
+        }
         state = .running
         vaultTask?.cancel()
         vaultTask = Task { [weak self, keychain] in
             do {
-
                 guard session.auth == .password else { throw VaultProfile.Failure.configuration }
-                let password = try await VaultProfile.resolve(reference, keychain: keychain, lab: SessionStore.labVaultProfile(for: session))
+                let values = try await VaultProfile.resolve(reference, keychain: keychain,
+                                                            lab: SessionStore.labVaultProfile(for: session))
+                var session = session
+                session.user = values.username ?? session.user
                 guard let self, !Task.isCancelled, !didClose else { return }
                 vaultTask = nil
                 switch session.kind {
-                case .ssh, .sftp:
-                    guard let plan else { throw VaultProfile.Failure.configuration }
-                    start(plan, targetPassword: password)
                 case .rdp:
-                    var launch = RDPLaunch(session: session, password: password)
+                    var launch = RDPLaunch(session: session, password: values.password)
                     launch.passwordAccount = nil
                     start(launch, tunnel: plan)
                 case .vnc:
-                    var launch = VNCLaunch(session: session, password: password)
+                    var launch = VNCLaunch(session: session, password: values.password)
                     launch.passwordAccount = nil
                     start(launch, tunnel: plan)
                 default: throw VaultProfile.Failure.configuration
@@ -338,7 +345,7 @@ final class Connection: Identifiable {
     @ObservationIgnored var onPaste: ((String) -> Void)?
 
     /// Starts ssh with `plan`, or restarts it after it exited.
-    func start(_ plan: SSHLaunchPlan, targetPassword: String? = nil) {
+    func start(_ plan: SSHLaunchPlan) {
         guard !didClose else { return }
         self.plan = plan
         let endpoints = plan.hops + [plan.target]
@@ -348,22 +355,37 @@ final class Connection: Identifiable {
         }
         state = .running
         vaultTask?.cancel()
+        let lab = vaultSession.flatMap(SessionStore.labVaultProfile)
         vaultTask = Task { [weak self, keychain] in
             do {
+                var resolved = plan
+                var certificates: [String: String] = [:]
                 var passwords: [String: String] = [:]
-                for endpoint in endpoints {
+                for (index, endpoint) in endpoints.enumerated() {
                     guard let reference = endpoint.vault else { continue }
-                    guard let account = endpoint.passwordAccount else { throw VaultProfile.Failure.configuration }
-                    if endpoint == plan.target, let targetPassword {
-                        passwords[account] = targetPassword
-                    } else if passwords[account] == nil {
-                        passwords[account] = try await VaultProfile.resolve(reference, keychain: keychain)
+                    let keyPath: String?
+                    if case .key(let path) = endpoint.auth { keyPath = path } else { keyPath = nil }
+                    guard reference.signsKey ? keyPath != nil : endpoint.auth == .password else {
+                        throw VaultProfile.Failure.configuration
+                    }
+                    let values = try await VaultProfile.resolve(reference, keychain: keychain,
+                        lab: index == plan.hops.count ? lab : nil, keyPath: keyPath, user: endpoint.user)
+                    if let certificate = values.certificate {
+                        certificates[endpoint.alias] = certificate
+                    } else {
+                        guard let account = endpoint.passwordAccount else { throw VaultProfile.Failure.configuration }
+                        passwords[account] = values.password
+                    }
+                    if let user = values.username {
+                        try SSHLaunch.validate(user, field: "Vault username")
+                        if index == plan.hops.count { resolved.target.user = user }
+                        else { resolved.hops[index].user = user }
                     }
                     try Task.checkCancellation()
                 }
                 guard let self, !didClose else { return }
                 vaultTask = nil
-                launchSSH(plan, passwords: passwords)
+                launchSSH(resolved, passwords: passwords, certificates: certificates)
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 vaultTask = nil
@@ -373,7 +395,7 @@ final class Connection: Identifiable {
         }
     }
 
-    private func launchSSH(_ plan: SSHLaunchPlan, passwords: [String: String]) {
+    private func launchSSH(_ plan: SSHLaunchPlan, passwords: [String: String], certificates: [String: String] = [:]) {
         isLoggedIn = false
         didLogIn = false
         stopLoadWatch()
@@ -385,8 +407,23 @@ final class Connection: Identifiable {
             let directory = try Self.makeWorkDirectory()
             workDirectory = directory
             let configURL = directory.appendingPathComponent("ssh_config")
-            try Self.writePrivate(plan.config, to: configURL)
-            sftpStageJournal = SFTPStageJournal(config: plan.config)
+            var config = plan.config
+            for (index, endpoint) in (plan.hops + [plan.target]).enumerated() where endpoint.vault != nil {
+                let header = "Host \(endpoint.alias)\n"
+                guard let range = config.range(of: header) else { throw VaultProfile.Failure.configuration }
+                var options = ""
+                if endpoint.vault?.usernameField != nil, let user = endpoint.user {
+                    options += "  User \(user)\n"
+                }
+                if let certificate = certificates[endpoint.alias] {
+                    let file = directory.appendingPathComponent("cert-\(index).pub")
+                    try Self.writePrivate(certificate, to: file)
+                    options += "  CertificateFile \"\(file.path)\"\n  PreferredAuthentications publickey\n"
+                }
+                config.insert(contentsOf: options, at: range.upperBound)
+            }
+            try Self.writePrivate(config, to: configURL)
+            sftpStageJournal = SFTPStageJournal(config: config)
 
             // The helper is only brought in when there is something stored to
             // give it; otherwise ssh prompts exactly as it always would.

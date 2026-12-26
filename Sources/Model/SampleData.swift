@@ -114,8 +114,20 @@ extension SessionStore {
         icon: .shield, auth: .password, persistentID: sampleID("lab-vault"),
         vault: VaultReference(path: "secret/termstead/direct", profileID: vaultLab.id))
 
+    private static let vaultCertificate = Session(id: "lab-vault-cert", user: "lab", host: "127.0.0.1",
+        port: 2201, icon: .shield, auth: .key, keyPath: "~/.ssh/termstead-lab-vault",
+        persistentID: sampleID("lab-vault-cert"),
+        vault: VaultReference(path: "ssh", profileID: vaultLab.id, signingRole: "termstead"))
+
     static func labVaultProfile(for session: Session) -> VaultProfile? {
-        DevelopmentLaunch.isActive && session == vaultSession ? vaultLab : nil
+        guard DevelopmentLaunch.isActive, session.vault?.profileID == vaultLab.id,
+              session.host == "127.0.0.1" else { return nil }
+        switch session.kind {
+        case .ssh, .sftp: return session.port == 2201 ? vaultLab : nil
+        case .rdp: return session.port == 3390 ? vaultLab : nil
+        case .vnc: return session.port == 5901 ? vaultLab : nil
+        default: return nil
+        }
     }
 
     static func testLab() -> (group: SessionGroup, sessions: [Session]) {
@@ -123,9 +135,14 @@ extension SessionStore {
         var sftp = Session(id: "lab-sftp", user: "lab", host: "127.0.0.1", port: 2201,
                            icon: .drive, auth: .key, keyPath: key)
         sftp.kind = .sftp
+        var signedSFTP = vaultCertificate
+        signedSFTP.kind = .sftp
+        signedSFTP.id = "lab-vault-sftp"
+        signedSFTP.persistentID = sampleID(signedSFTP.id)
+        signedSFTP.icon = .drive
         let sessions = [
-            sftp,
-            labS3, labBuckets, vaultSession,
+            sftp, signedSFTP,
+            labS3, labBuckets, vaultSession, vaultCertificate,
             Session(id: "lab-direct", user: "lab", host: "127.0.0.1", port: 2201,
                     icon: .server, auth: .key, keyPath: key),
             Session(id: "lab-direct-password", user: "lab", host: "127.0.0.1", port: 2201,
@@ -189,7 +206,7 @@ extension SessionStore {
         ]
         let group = SessionGroup(id: "testlab", name: "Test lab", colorID: nil, children: [
             .group(SessionGroup(id: "testlab-direct", name: "Direct", colorID: "mint", children: [
-                .session("lab-direct"), .session("lab-vault"), .session("lab-direct-password"), .session("lab-direct-passphrase"), .session("lab-sftp"),
+                .session("lab-direct"), .session("lab-vault"), .session("lab-vault-cert"), .session("lab-vault-sftp"), .session("lab-direct-password"), .session("lab-direct-passphrase"), .session("lab-sftp"),
                 .session("lab-s3"), .session("lab-s3-buckets"),
                 .session("lab-rdp"), .session("lab-vnc"), .session("lab-vnc-ssh"), .session("lab-vnc-tls"), .session("lab-telnet"), .session("lab-telnet-via-bastion"),
             ])),

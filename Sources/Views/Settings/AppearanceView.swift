@@ -142,6 +142,18 @@ struct AppearanceView: View {
         }
     }
 
+    private func chooseVaultCA() {
+        let picker = NSOpenPanel()
+        picker.allowsMultipleSelection = false
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        guard let data = try? Data(contentsOf: url), data.count < 1_048_576,
+              let certificate = VaultProfile.certificateData(data) else {
+            vaultError = "Choose a single PEM or DER CA certificate."
+            return
+        }
+        vault.caCertificate = certificate
+    }
+
     private var profileEditor: some View {
         VStack(alignment: .leading, spacing: 14) {
             FormField(label: "Name") {
@@ -150,7 +162,10 @@ struct AppearanceView: View {
             }
             FormField(label: "Vault address") {
                 SBTextField(text: Binding(get: { vault.address }, set: { address in
-                    if originalVault != nil && address != vault.address { vault.credential = "" }
+                    if originalVault != nil && address != vault.address {
+                        vault.credential = ""
+                        vault.caCertificate = nil
+                    }
                     vault.address = address
                 }), placeholder: "vault.example.com:8200", font: SBFont.mono(13))
                 if !vault.address.isEmpty && vault.endpoint == nil {
@@ -175,6 +190,26 @@ struct AppearanceView: View {
             }
             FormField(label: vault.useToken ? "Vault token" : "Vault password") {
                 SBTextField(text: $vault.credential, placeholder: "Required", font: SBFont.ui(13), isSecure: true)
+            }
+            DisclosureGroup("Advanced") {
+                VStack(alignment: .leading, spacing: 12) {
+                    if !vault.useToken {
+                        FormField(label: "Userpass mount") {
+                            SBTextField(text: Binding(get: { vault.authMount ?? "" },
+                                                     set: { vault.authMount = $0.isEmpty ? nil : $0 }),
+                                        placeholder: "userpass", font: SBFont.mono(13))
+                        }
+                    }
+                    HStack {
+                        Text(vault.caCertificate == nil ? "System trust" : "Custom CA")
+                        Spacer()
+                        Button("Choose CA…", action: chooseVaultCA)
+                        if vault.caCertificate != nil {
+                            Button("Remove") { vault.caCertificate = nil }
+                        }
+                    }
+                }
+                .padding(.top, 10)
             }
         }
     }

@@ -811,7 +811,9 @@ final class ConnectionStore {
     /// How the tab logs in, for the status bar. The bare file name read as
     /// just another word ("termstead-lab" — a host? a user?), so it says "key".
     static func keyDescription(for session: Session) -> String {
-        if session.vault != nil { return session.kind.label + " · Vault" }
+        if let vault = session.vault {
+            return session.kind.label + (vault.signsKey ? " · Vault SSH Cert" : " · Vault")
+        }
         return switch (session.kind, session.auth) {
         case (.s3, _): "S3 · " + (session.s3Options?.region ?? "us-east-1")
         case (.rdp, _): "RDP"

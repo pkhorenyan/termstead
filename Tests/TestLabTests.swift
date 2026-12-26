@@ -118,6 +118,36 @@ final class TestLabTests {
         try await expectShell(on: "lab-vault", reaching: "direct")
     }
 
+    @Test func vaultCertificateOpensSSHAndSFTP() async throws {
+        try await expectShell(on: "lab-vault-cert", reaching: "direct") { connection in
+            let client = try #require(connection.sftp)
+            let listing = try await client.list("/home/lab")
+            #expect(listing.files.contains { $0.name == "whoami.txt" })
+        }
+    }
+
+    @Test func vaultDesktopLogins() async throws {
+        accounts.append(VaultProfile.account)
+        try #require(VaultProfile.save([SessionStore.vaultLab], in: keychain))
+        for id in ["lab-rdp", "lab-vnc"] {
+            var session = try #require(sessions[id])
+            session.vault = VaultReference(path: "secret/termstead/direct", profileID: SessionStore.vaultLab.id,
+                                           usernameField: session.kind == .rdp ? "username" : nil)
+            session.user = ""
+            let connection = Connection(sessionID: id, title: id, address: "", keyDescription: "",
+                                        keychain: keychain, kind: session.kind)
+            defer { connection.close() }
+            connection.startVault(session, plan: nil)
+            try await waitFor(seconds: 25) {
+                if let desktop = connection.desktop, desktop.certificateQuestion != nil {
+                    desktop.answerCertificate(trust: true)
+                }
+                return connection.desktop?.phase == .showing || connection.vnc?.phase == .showing
+            }
+            #expect(connection.desktop?.phase == .showing || connection.vnc?.phase == .showing)
+        }
+    }
+
     @Test func vaultProfilesForJumpAndTarget() async throws {
         let first = SessionStore.vaultLab
         var second = first
@@ -129,7 +159,9 @@ final class TestLabTests {
         var hosts = sessions
         for (id, profile) in [("lab-bastion", first), ("lab-app-1-jump", second)] {
             hosts[id]?.auth = .password
-            hosts[id]?.vault = VaultReference(path: "secret/termstead/direct", profileID: profile.id)
+            hosts[id]?.vault = VaultReference(path: "secret/termstead/direct", profileID: profile.id,
+                                               usernameField: "username")
+            hosts[id]?.user = "old-user"
             store("stale", for: SSHLaunch.sessionPasswordAccount(id))
         }
         let chain = try plan("lab-app-1-jump", sessions: hosts)

@@ -43,31 +43,41 @@ struct SessionSheet: View {
     private var vaultProfile: VaultProfile? { profiles.first { $0.id == profileID } }
 
     private enum Authentication: String, Identifiable {
-        case key = "Key", password = "Password", vault = "Vault"
+        case key = "Key", password = "Password", vault = "Vault", certificate = "Vault SSH Cert"
         var id: Self { self }
     }
 
     private var authentication: some View {
         VStack(alignment: .leading, spacing: 6) {
             FormLabel("Authentication")
-            SegmentedPicker(options: kind.usesSSHAuthentication ? [.key, .password, .vault] : [.password, .vault],
+            SegmentedPicker(options: kind.usesSSHAuthentication ? [.key, .password, .vault, .certificate] : [.password, .vault],
                             selection: Binding<Authentication>(get: {
-                if vaultEnabled { return .vault }
+                if vaultEnabled { return signing ? .certificate : .vault }
                 return kind.usesSSHAuthentication && authMode == .key ? .key : .password
             }, set: { choice in
-                useVault = choice == .vault
-                authMode = choice == .key ? .key : .password
+                useVault = choice == .vault || choice == .certificate
+                signing = choice == .certificate
+                authMode = choice == .key || signing ? .key : .password
             }), label: \.rawValue, title: "Authentication method")
         }
     }
+    @State private var signing = false
+    @State private var signingMount = "ssh"
+    @State private var signingRole = ""
+    @State private var usernameField = ""
     @State private var vaultPath = ""
     @State private var vaultField = "password"
     private var vaultEnabled: Bool {
-        useVault && (kind == .rdp || kind == .vnc || (kind.usesSSHAuthentication && authMode == .password))
+        useVault && (kind.usesSSHAuthentication || (!signing && (kind == .rdp || kind == .vnc)))
     }
     private var vaultReference: VaultReference? {
         guard vaultEnabled, let vaultProfile else { return nil }
-        return VaultReference(path: vaultPath, field: vaultField, profileID: vaultProfile.id)
+        if signing {
+            return VaultReference(path: signingMount, profileID: vaultProfile.id, signingRole: signingRole)
+        }
+        let field = usernameField.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VaultReference(path: vaultPath, field: vaultField, profileID: vaultProfile.id,
+                              usernameField: field.isEmpty ? nil : field)
     }
     @State private var passphrase = ""
     @State private var saveToKeychain = true
@@ -497,7 +507,7 @@ struct SessionSheet: View {
         } else {
             VStack(alignment: .leading, spacing: 16) {
                 authentication
-                if authMode == .key { keyFields } else { passwordFields }
+                if authMode == .key && !signing { keyFields } else { passwordFields }
                 jumpHostsSection
             }
         }
@@ -671,7 +681,7 @@ struct SessionSheet: View {
     private var passwordFields: some View {
         VStack(alignment: .leading, spacing: 12) {
 
-            if useVault {
+            if vaultEnabled {
                 if !profiles.isEmpty {
                     Picker("Vault profile", selection: $profileID) {
                         if vaultProfile == nil { Text("Missing Vault profile").tag(profileID) }
@@ -680,11 +690,31 @@ struct SessionSheet: View {
                 }
                 if let vaultProfile {
                     Text(vaultProfile.address).font(SBFont.ui(12)).foregroundStyle(theme.textSecondary.color)
-                    FormField(label: "KV v2 secret path") {
-                        SBTextField(text: $vaultPath, placeholder: "secret/servers/web-01", font: SBFont.mono(13))
+                    if vaultProfile.id == SessionStore.vaultLab.id {
+                        InsetNote(text: "Lab Vault is available only for local test servers.")
                     }
-                    FormField(label: "Password field") {
-                        SBTextField(text: $vaultField, placeholder: "password", font: SBFont.ui(13))
+                    if signing {
+                        keyFields
+                        HStack {
+                            FormField(label: "SSH mount") {
+                                SBTextField(text: $signingMount, placeholder: "ssh", font: SBFont.mono(13))
+                            }
+                            FormField(label: "Role") {
+                                SBTextField(text: $signingRole, placeholder: "developers", font: SBFont.mono(13))
+                            }
+                        }
+                    } else {
+                        FormField(label: "KV v2 secret path") {
+                            SBTextField(text: $vaultPath, placeholder: "secret/servers/web-01", font: SBFont.mono(13))
+                        }
+                        HStack {
+                            FormField(label: "Username field") {
+                                SBTextField(text: $usernameField, placeholder: "Use session user", font: SBFont.ui(13))
+                            }
+                            FormField(label: "Password field") {
+                                SBTextField(text: $vaultField, placeholder: "password", font: SBFont.ui(13))
+                            }
+                        }
                     }
                     HStack {
                         Button("Test Access") {
@@ -693,7 +723,7 @@ struct SessionSheet: View {
                             Task {
                                 defer { testingVault = false }
                                 do {
-                                    _ = try await vaultProfile.password(for: reference)
+                                    _ = try await vaultProfile.credentials(for: reference, keyPath: keyPath, user: user)
                                     if reference == vaultReference { accessResult = .success(()) }
                                 } catch {
                                     if reference == vaultReference { accessResult = .failure(error) }
@@ -1099,6 +1129,11 @@ struct SessionSheet: View {
                 (s3.isAnonymous || (!accessKey.trimmingCharacters(in: .whitespaces).isEmpty &&
                 (saved || !s3Secret.isEmpty))) && s3.valid
         }
+        if vaultEnabled && signing && (user.isEmpty || keyPath.isEmpty) { return false }
+        if vaultEnabled && profileID == SessionStore.vaultLab.id {
+            let expectedPort = kind == .rdp ? 3390 : kind == .vnc ? 5901 : 2201
+            if host != "127.0.0.1" || Int(port) != expectedPort { return false }
+        }
         return (!vaultEnabled || vaultReference?.valid == true) && !host.trimmingCharacters(in: .whitespaces).isEmpty
             && (!vncFileAccessEnabled || kind != .vnc ||
                 ((1...65535).contains(Int(vncFilePort) ?? 0)
@@ -1111,6 +1146,9 @@ struct SessionSheet: View {
         guard !didLoad else { return }
         didLoad = true
         profiles = VaultProfile.profiles()
+        if DevelopmentLaunch.isActive && UserDefaults.standard.bool(forKey: "sb-sample") {
+            profiles.insert(SessionStore.vaultLab, at: 0)
+        }
         profileID = profiles.first?.id
 
         switch mode {
@@ -1143,9 +1181,13 @@ struct SessionSheet: View {
             if let reference = session.vault {
                 useVault = true
                 profileID = reference.profileID
-                vaultPath = reference.path
+                signing = reference.signsKey
+                signingMount = signing ? reference.path : "ssh"
+                signingRole = reference.signingRole ?? ""
+                usernameField = reference.usernameField ?? ""
+                vaultPath = signing ? "" : reference.path
                 vaultField = reference.field
-                if let lab = SessionStore.labVaultProfile(for: session) {
+                if let lab = SessionStore.labVaultProfile(for: session), !profiles.contains(where: { $0.id == lab.id }) {
                     profiles.insert(lab, at: 0)
                 }
             }
