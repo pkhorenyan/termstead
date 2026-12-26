@@ -43,24 +43,28 @@ struct SessionSheet: View {
     private var vaultProfile: VaultProfile? { profiles.first { $0.id == profileID } }
 
     private enum Authentication: String, Identifiable {
-        case key = "Key", password = "Password", vault = "Vault", certificate = "Vault SSH Cert"
+        case key = "Key", password = "Password", vault = "Vault"
         var id: Self { self }
     }
 
     private var authentication: some View {
         VStack(alignment: .leading, spacing: 6) {
             FormLabel("Authentication")
-            SegmentedPicker(options: kind.usesSSHAuthentication ? [.key, .password, .vault, .certificate] : [.password, .vault],
+            SegmentedPicker(options: kind.usesSSHAuthentication ? [.key, .password, .vault] : [.password, .vault],
                             selection: Binding<Authentication>(get: {
-                if vaultEnabled { return signing ? .certificate : .vault }
+                if vaultEnabled { return .vault }
                 return kind.usesSSHAuthentication && authMode == .key ? .key : .password
             }, set: { choice in
-                useVault = choice == .vault || choice == .certificate
-                signing = choice == .certificate
-                authMode = choice == .key || signing ? .key : .password
+                useVault = choice == .vault
+                authMode = choice == .key || (useVault && signing && kind.usesSSHAuthentication) ? .key : .password
             }), label: \.rawValue, title: "Authentication method")
         }
     }
+    private enum VaultMethod: String, CaseIterable, Identifiable {
+        case password = "Password", certificate = "SSH Certificate"
+        var id: Self { self }
+    }
+
     @State private var signing = false
     @State private var signingMount = "ssh"
     @State private var signingRole = ""
@@ -68,11 +72,11 @@ struct SessionSheet: View {
     @State private var vaultPath = ""
     @State private var vaultField = "password"
     private var vaultEnabled: Bool {
-        useVault && (kind.usesSSHAuthentication || (!signing && (kind == .rdp || kind == .vnc)))
+        useVault && (kind.usesSSHAuthentication || kind == .rdp || kind == .vnc)
     }
     private var vaultReference: VaultReference? {
         guard vaultEnabled, let vaultProfile else { return nil }
-        if signing {
+        if kind.usesSSHAuthentication && signing {
             return VaultReference(path: signingMount, profileID: vaultProfile.id, signingRole: signingRole)
         }
         let field = usernameField.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -507,7 +511,7 @@ struct SessionSheet: View {
         } else {
             VStack(alignment: .leading, spacing: 16) {
                 authentication
-                if authMode == .key && !signing { keyFields } else { passwordFields }
+                if authMode == .key && !vaultEnabled { keyFields } else { passwordFields }
                 jumpHostsSection
             }
         }
@@ -693,7 +697,17 @@ struct SessionSheet: View {
                     if vaultProfile.id == SessionStore.vaultLab.id {
                         InsetNote(text: "Lab Vault is available only for local test servers.")
                     }
-                    if signing {
+                    if kind.usesSSHAuthentication {
+                        FormField(label: "Vault credentials") {
+                            SegmentedPicker(options: VaultMethod.allCases, selection: Binding<VaultMethod>(get: {
+                                signing ? .certificate : .password
+                            }, set: { method in
+                                signing = method == .certificate
+                                authMode = signing ? .key : .password
+                            }), label: \.rawValue, title: "Vault credentials")
+                        }
+                    }
+                    if kind.usesSSHAuthentication && signing {
                         keyFields
                         HStack {
                             FormField(label: "SSH mount") {
@@ -1129,7 +1143,7 @@ struct SessionSheet: View {
                 (s3.isAnonymous || (!accessKey.trimmingCharacters(in: .whitespaces).isEmpty &&
                 (saved || !s3Secret.isEmpty))) && s3.valid
         }
-        if vaultEnabled && signing && (user.isEmpty || keyPath.isEmpty) { return false }
+        if vaultReference?.signsKey == true && (user.isEmpty || keyPath.isEmpty) { return false }
         if vaultEnabled && profileID == SessionStore.vaultLab.id {
             let expectedPort = kind == .rdp ? 3390 : kind == .vnc ? 5901 : 2201
             if host != "127.0.0.1" || Int(port) != expectedPort { return false }
@@ -1278,7 +1292,8 @@ struct SessionSheet: View {
             port: Int(port) ?? kind.defaultPort,
             icon: icon,
             // A remote desktop always logs in with a password.
-            auth: kind.usesSSHAuthentication || kind.hasTerminal ? authMode : .password,
+            auth: vaultEnabled ? (vaultReference?.signsKey == true ? .key : .password)
+                : (kind.usesSSHAuthentication || kind.hasTerminal ? authMode : .password),
             keyPath: keyPath.trimmingCharacters(in: .whitespaces).isEmpty
                 ? Session.defaultKeyPath
                 : keyPath.trimmingCharacters(in: .whitespaces),

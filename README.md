@@ -124,7 +124,7 @@
   choose Vault under Authentication and select a profile. Enter a KV v2 path
   such as `secret/servers/web-01` and the field name, usually `password`.
   An optional username field reads the login from the same secret. For SSH
-  and SFTP, choose **Vault SSH Cert** to sign the public key alongside your
+  and SFTP, choose **Vault → SSH Certificate** to sign the public key alongside your
   private key. Set the SSH mount and signing role. The server must trust the
   Vault SSH CA. Termstead requests a fresh certificate on each connection.
   Advanced profile settings allow a custom Userpass mount and CA certificate.
