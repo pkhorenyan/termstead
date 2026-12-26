@@ -32,6 +32,7 @@ struct AppearanceView: View {
 
     @State private var vault = VaultProfile()
     @State private var profiles: [VaultProfile] = []
+    @State private var savedProfiles: [VaultProfile] = []
     @State private var testingVault = false
     @State private var testResult: String?
     @State private var originalVault: VaultProfile?
@@ -96,13 +97,21 @@ struct AppearanceView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    Button {
-                        if updateProfile() { selectProfile(nil) }
-                    } label: {
-                        Label("Add profile", systemImage: "plus")
+                    if originalVault == nil {
+                        Label("New profile", systemImage: "plus")
+                            .font(SBFont.ui(13))
+                            .foregroundStyle(theme.accent.color)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(theme.elevated.color, in: RoundedRectangle(cornerRadius: 8))
+                    } else {
+                        Button {
+                            if updateProfile() { selectProfile(nil) }
+                        } label: {
+                            Label("Add profile", systemImage: "plus")
+                        }
+                        .padding(8)
                     }
-                    .disabled(originalVault == nil)
-                    .padding(8)
                 }
                 .frame(width: 196)
                 VStack(alignment: .leading, spacing: 16) {
@@ -124,7 +133,7 @@ struct AppearanceView: View {
         }
         .onChange(of: vault) {
             vaultError = nil
-            testResult = nil
+            if vaultDirty { testResult = nil }
         }
     }
 
@@ -182,7 +191,17 @@ struct AppearanceView: View {
                 if testingVault { ProgressView().controlSize(.small) }
                 if let testResult { Text(testResult).foregroundStyle(theme.text.color) }
                 Spacer()
-                if let originalVault, originalVault.id != labProfile?.id {
+                if originalVault == nil {
+                    if !profiles.isEmpty || labProfile != nil {
+                        Button("Discard") { selectProfile(labProfile ?? profiles.first) }
+                    }
+                    Button("Add profile") {
+                        if saveProfiles() { testResult = "Profile added" }
+                    }
+                    .buttonStyle(PrimaryButtonStyle(theme: theme, height: 32,
+                                                    horizontalPadding: 14, fontSize: 13))
+                    .disabled(!vault.valid || vault.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false)
+                } else if let originalVault, originalVault.id != labProfile?.id {
                     Button("Remove profile") {
                         profiles.removeAll { $0.id == originalVault.id }
                         selectProfile(labProfile ?? profiles.first)
@@ -196,14 +215,24 @@ struct AppearanceView: View {
         }
     }
 
-    private func saveSettings() {
-        guard updateProfile() else {
-            tab = .integrations
-            return
+    private func saveProfiles() -> Bool {
+        guard updateProfile() else { return false }
+        guard profiles != savedProfiles else { return true }
+        guard VaultProfile.profiles() == savedProfiles else {
+            vaultError = "Vault profiles changed elsewhere. Reopen Settings to refresh the list."
+            return false
         }
-        if profiles != VaultProfile.profiles(), !VaultProfile.save(profiles) {
-            tab = .integrations
+        guard VaultProfile.save(profiles) else {
             vaultError = "Could not save Vault profiles in Keychain."
+            return false
+        }
+        savedProfiles = profiles
+        return true
+    }
+
+    private func saveSettings() {
+        guard saveProfiles() else {
+            tab = .integrations
             return
         }
         if openAtLogin != initialLoginSetting {
@@ -279,6 +308,7 @@ struct AppearanceView: View {
         .onAppear {
             readLoginSetting()
             profiles = VaultProfile.profiles()
+            savedProfiles = profiles
             selectProfile(labProfile ?? profiles.first)
             vaultError = nil
             original = themeStore.snapshot
