@@ -249,11 +249,14 @@ struct AppearanceView: View {
                                     placeholder: "developers", font: SBFont.ui(13))
                     }
                 }
-                InsetNote(text: "Allow this redirect URI in Vault and your identity provider. " + VaultOIDC.redirect)
+                InsetNote(text: "Your browser returns to Termstead on this Mac, even when Vault is remote. "
+                          + "Register this redirect URI in the Vault role and your identity provider.\n\n"
+                          + VaultOIDC.redirect)
+                    .textSelection(.enabled)
             } else {
                 if !vault.useToken {
-                    FormField(label: "Username") {
-                        SBTextField(text: $vault.username, placeholder: "Vault username", font: SBFont.ui(13))
+                    FormField(label: "Vault username") {
+                        SBTextField(text: $vault.username, placeholder: "Required", font: SBFont.ui(13))
                     }
                 }
                 FormField(label: vault.useToken ? "Vault token" : "Vault password") {
