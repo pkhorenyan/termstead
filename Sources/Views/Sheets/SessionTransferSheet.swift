@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SessionTransferSheet: View {
-    static let fileType = UTType(exportedAs: "com.pavelkhorenyan.termstead.session-export", conformingTo: .json)
+    static let fileType = UTType(exportedAs: "com.pavelkhorenyan.termstead.session-archive", conformingTo: .json)
     static let legacyFileType = UTType(exportedAs: SessionArchive.format, conformingTo: .json)
     enum Mode {
         case export(groupID: String?), importFile(groupID: String?)
@@ -204,7 +204,7 @@ struct SessionTransferSheet: View {
     private var supportedFormats: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(spacing: 0) {
-                formatRow("Termstead", icon: "terminal", detail: ".tstdsessions")
+                formatRow("Termstead", icon: "terminal", detail: ".\(SessionArchive.fileExtension)")
                 Divider1(theme.border)
                 formatRow("MobaXterm", icon: "rectangle.split.2x1", detail: ".mxtsessions or MobaXterm.ini")
                 Divider1(theme.border)
@@ -261,7 +261,7 @@ struct SessionTransferSheet: View {
     private func chooseSource() {
         guard let window = NSApp.keyWindow else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [Self.fileType, Self.legacyFileType, .json, .commaSeparatedText] +
+        panel.allowedContentTypes = [Self.fileType, Self.legacyFileType, UTType(exportedAs: "com.pavelkhorenyan.termstead.session-export", conformingTo: .json), .json, .commaSeparatedText] +
             ["ini", "mxtsessions", "xsh", "reg"].compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = true

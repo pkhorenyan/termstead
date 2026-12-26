@@ -128,20 +128,5 @@ struct SessionColorTests {
         #expect(legacy.colorID == nil)
     }
 
-    /// Renders the picker off screen and saves it, so its look can be checked
-    /// without opening it by hand. The path is printed.
-    @Test func thePickerRenders() throws {
-        var picked: RGB?
-        let view = ColorPickerView(start: RGB(0xE07BD8), onOK: { picked = $0 }, onCancel: {})
-            .environment(\.theme, .graphite)
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = 2
-        let image = try #require(renderer.nsImage)
-        let tiff = try #require(image.tiffRepresentation)
-        let png = try #require(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("color-picker.png")
-        try png.write(to: url)
-        print("PICKER_PNG \(url.path)")
-        #expect(picked == nil, "nothing is picked until OK")
-    }
+
 }

@@ -121,6 +121,10 @@ group's color and a session's icon are set in them; the sidebar only shows them.
 
 ## Tests
 
+For a focused change, search `Tests/` for the affected symbol and read only
+the matching tests. Use `-only-testing:TermsteadTests/SuiteName` for iteration.
+Keep regression tests that exercise observable behavior or failure paths.
+
 ```sh
 xcodebuild -project Termstead.xcodeproj -scheme Termstead -derivedDataPath build test
 ```
@@ -859,7 +863,7 @@ CC BY 4.0, Apache 2.0, OFL and the like, all listed, with the OFL text, in
 ### Session transfer files
 
 - `SessionArchive` is a versioned interchange format separate from the internal
-  `SessionSnapshot` version. New exports use `.tstdsessions` and older
+  `SessionSnapshot` version. New exports use `.trstdsessions` and older
   `.termstead` files remain readable. Both carry the format identifier
   `com.pavelkhorenyan.termstead.sessions`, version 1, folders, pins and records
   with a string `type` and an open JSON `settings` object. Adding VNC should

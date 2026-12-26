@@ -3,27 +3,8 @@ import SwiftUI
 import Testing
 @testable import Termstead
 
-/// Renders the new-session form as a first launch shows it — no groups, no
-/// sessions — and saves it, so its look can be checked. The path is printed.
 @MainActor
 struct CleanFormRenderTests {
-    @Test func newSessionFormOnAnEmptyTree() throws {
-        let sessions = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
-        let view = SessionSheet(mode: .create(parentGroupID: nil))
-            .environment(sessions)
-            .environment(ConnectionStore())
-            .environment(SnippetStore(url: nil))
-            .environment(\.theme, .graphite)
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = 2
-        let image = try #require(renderer.nsImage)
-        let tiff = try #require(image.tiffRepresentation)
-        let png = try #require(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("clean-session-form.png")
-        try png.write(to: url)
-        print("CLEAN_FORM_PNG \(url.path)")
-    }
-
     /// The first session saved on an empty tree lands in a new "Sessions"
     /// group, and the next one joins it. Typed and saved through the form in
     /// this test's own window; nothing touches the real keyboard or pointer.

@@ -43,12 +43,6 @@ struct TerminalSelectionTests {
         #expect(textPixels > 30, "Selected glyphs must use the dark foreground")
         #expect(redPixels == 0, "Selected ANSI text must use the readable foreground too")
 
-        let png = try #require(bitmap.representation(using: .png, properties: [:]))
-        let preview = FileManager.default.temporaryDirectory
-            .appendingPathComponent("termstead-selection-\(theme.id).png")
-        try png.write(to: preview)
-        print("TERMINAL_SELECTION_PREVIEW \(preview.path)")
-
         // Returning to a dark theme restores ANSI foregrounds and its canvas.
         TerminalStyle.apply(theme: .graphite, font: view.font, to: view)
         #expect(view.selectionActive)

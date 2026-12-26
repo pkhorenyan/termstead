@@ -26,18 +26,6 @@ struct FilePropertiesTests {
             let size = host.fittingSize
             #expect(size.width <= 440)
             #expect(size.height > 150 && size.height < 500)
-            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless],
-                                  backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = host
-            defer { window.close() }
-            host.layoutSubtreeIfNeeded()
-            let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: image)
-            let data = try #require(image.representation(using: .png, properties: [:]))
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("termstead-props-\(index).png")
-            try data.write(to: url)
-            print("PROPERTIES_RENDER \(url.path)")
         }
     }
 }

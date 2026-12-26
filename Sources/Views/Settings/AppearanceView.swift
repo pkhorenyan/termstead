@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 
 struct AppearanceView: View {
@@ -17,6 +18,37 @@ struct AppearanceView: View {
     /// the app; Cancel — or closing the window — puts this back.
     @State private var original: ThemeStore.Snapshot?
     @State private var didSave = false
+    @State private var openAtLogin = false
+    @State private var initialLoginSetting = false
+    @State private var needsLoginApproval = false
+    @State private var loginError: String?
+
+    private func readLoginSetting() {
+        let status = SMAppService.mainApp.status
+        needsLoginApproval = status == .requiresApproval
+        openAtLogin = status == .enabled || needsLoginApproval
+        initialLoginSetting = openAtLogin
+    }
+
+    private func saveSettings() {
+        if openAtLogin != initialLoginSetting {
+            do {
+                if openAtLogin {
+                    try SMAppService.mainApp.register()
+                } else {
+                    try SMAppService.mainApp.unregister()
+                }
+            } catch {
+                loginError = error.localizedDescription
+                return
+            }
+            if openAtLogin && SMAppService.mainApp.status == .requiresApproval {
+                SMAppService.openSystemSettingsLoginItems()
+            }
+        }
+        didSave = true
+        dismiss()
+    }
 
     /// Keep the footer visible while longer settings tabs scroll.
     static let windowHeight: CGFloat = 880
@@ -69,9 +101,17 @@ struct AppearanceView: View {
         // the main window takes no input and cannot be moved.
         .background(ModalWhileOpen { appState.isAppearanceOpen = $0 })
         .onAppear {
+            readLoginSetting()
             original = themeStore.snapshot
             didSave = false
             fontFamilies = ThemeStore.monospacedFamilies()
+        }
+        .alert("Couldn’t update Open at login", isPresented: Binding(
+            get: { loginError != nil }, set: { if !$0 { loginError = nil } }
+        )) {
+            Button("OK") { loginError = nil }
+        } message: {
+            Text(loginError ?? "")
         }
         .onDisappear {
             // The close button is Cancel too.
@@ -155,10 +195,7 @@ struct AppearanceView: View {
                         .opacity(0)
                         .accessibilityHidden(true)
                 }
-            Button("Save") {
-                didSave = true
-                dismiss()
-            }
+            Button("Save", action: saveSettings)
             .keyboardShortcut(.defaultAction)
             .buttonStyle(PrimaryButtonStyle(theme: theme, height: 36,
                                             horizontalPadding: 18, fontSize: 13.5))
@@ -232,6 +269,18 @@ struct AppearanceView: View {
                         segmented(ThemeStore.SidebarSide.allCases, selection: $themeStore.sidebarSide,
                                   label: \.label, title: "Sidebar side")
                             .frame(width: 160)
+                    }
+                    divider
+                    settingsRow("Open at login",
+                                caption: "Start Termstead when you sign in to macOS.") {
+                        settingSwitch($openAtLogin, label: "Open at login")
+                    }
+                    if needsLoginApproval && openAtLogin {
+                        Button("Allow Termstead in Login Items…") {
+                            SMAppService.openSystemSettingsLoginItems()
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 10)
                     }
                     divider
                     settingsRow("Reopen tabs at launch",

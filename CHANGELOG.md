@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Open Termstead at login from Settings → General.
+
 - Duplicate a session folder at any depth, including its subfolders, sessions and internal links.
 
 - Import MobaXterm bookmarks, Xshell sessions and folders, PuTTY registry
@@ -19,7 +21,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Show supported session formats in a compact list with file extensions and CSV requirements.
 
-- Export sessions as `.tstdsessions` files. Older `.termstead` exports remain readable.
+- Export sessions as `.trstdsessions` files. Older `.termstead` exports remain readable.
 
 ### Fixed
 
