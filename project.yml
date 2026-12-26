@@ -24,8 +24,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.18.0"
-    CURRENT_PROJECT_VERSION: "23"
+    MARKETING_VERSION: "0.19.0"
+    CURRENT_PROJECT_VERSION: "24"
 
 targets:
   Termstead:

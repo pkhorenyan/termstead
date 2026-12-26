@@ -5,7 +5,7 @@
 <h1 align="center">Termstead</h1>
 
 <p align="center">
-  <a href="https://github.com/pkhorenyan/termstead/releases/latest"><img src="https://img.shields.io/badge/version-0.18.0-2F6FB5" alt="Version 0.18.0"></a>
+  <a href="https://github.com/pkhorenyan/termstead/releases/latest"><img src="https://img.shields.io/badge/version-0.19.0-2F6FB5" alt="Version 0.19.0"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-2F6FB5?logo=apple&logoColor=white" alt="macOS 14 or later">
   <a href="https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution"><img src="https://img.shields.io/badge/Apple-Notarized-3DA639?logo=apple&logoColor=white" alt="Notarized by Apple"></a>
   <img src="https://img.shields.io/badge/universal-Apple%20Silicon%20%2B%20Intel-2F6FB5" alt="Universal: Apple Silicon and Intel">
@@ -151,79 +151,21 @@
   Before resuming an upload, Termstead checks that the partial file matches
   the start of the local file. If the server cannot calculate a checksum,
   Termstead downloads the partial file to temporary storage for this check.
-- **S3-compatible storage.** Choose **S3** in New Session and enter the HTTPS
-  endpoint, signing region, access key ID and secret. Temporary credentials
-  also need a session token. Secrets and tokens are stored in Keychain.
-  Enter a bucket to open it directly, or leave it blank to list buckets.
-  Choose Anonymous access and enter a public bucket to browse and download
-  without credentials. Anonymous sessions are read-only.
-  From the bucket list, choose **New Bucket** and enter a name and region.
-  The region defaults to the session region. Use a matching endpoint and
-  credentials with permission to list and create buckets. Inside a bucket,
-  the same toolbar button creates a folder.
-  Auto addressing uses virtual hosts for standard AWS endpoints where possible
-  and paths for custom endpoints. Both modes can be selected explicitly.
-  Drag files or folders between the panels, filter by name, search subfolders,
-  or copy an S3 URI. Double-click an object to open a working copy in its
-  Mac app. When you save, choose **Replace** in the S3 panel to upload the
-  changes or **Keep Local** to keep them on your Mac. Termstead checks the
-  object's ETag before replacing it. Use the arrow to download to the Local
-  panel or **Download to Downloads** to save directly to Downloads.
-  For private endpoints, add **Jump hosts** in the S3 session. Use the
-  endpoint name as seen from the last SSH host. Termstead keeps the
-  original host name for HTTPS and request signing.
+- **S3-compatible storage.** Connect to AWS or a custom HTTPS endpoint, optionally
+  through SSH jump hosts. Choose a bucket or list the buckets you can access.
+  Termstead stores credentials in Keychain and supports temporary session tokens.
+  For public buckets, choose **Anonymous** for read-only browsing and downloads.
 
-  Select an object or folder and choose **File → Copy on S3** or
-  **File → Move on S3** to transfer it directly on the server.
-  Enter a full path or end the path
-  with `/` to keep the name. Paths start inside the configured bucket, or
-  with `/bucket/` if the session lists buckets. Moves copy, verify and then
-  delete the originals. If interrupted, check both locations before retrying.
-  Right-click an item to rename it. S3 copies and renames preserve the
-  storage class. Copies between S3 tabs also carry over supported headers
-  such as Content-Type and Cache-Control, plus custom object metadata.
-  **Properties** lets you copy the S3 URI. Opening it for a file requests
-  the object's headers without downloading the file. Depending on the
-  provider, you can see its content type, storage class, server-side
-  encryption, version ID and custom metadata.
+  Create buckets and folders, search subfolders, drag files between panels and
+  copy or move objects on the server. Double-click a file to edit a local copy,
+  then choose **Replace** to upload changes after Termstead checks the ETag.
+  Use **Retry** in the same tab to resume an interrupted large transfer.
 
-  Right-click a file and choose **Version History** to copy a version ID,
-  download an earlier version to Downloads or restore it as the current
-  version. To find deleted files, choose **Show Deleted Objects** in the
-  file panel’s view menu. This includes subfolders. Open an entry to see
-  its history. Restore creates a new version and keeps the existing ones.
-  It requires active bucket versioning and permission to check its status.
-  History requires permission to list versions. Some S3-compatible services
-  do not support versioning.
+  **Properties** shows object metadata. With bucket versioning enabled, use
+  **Version History** to download or restore earlier versions, including deleted
+  files. **Copy Presigned URL** creates a time-limited download link per object.
+  Anyone with a link and network access to the endpoint can download the file.
 
-  Select S3 files or folders, right-click and choose **Copy Presigned URL**
-  or **Copy Presigned URLs**. Choose 15 minutes, 1 hour, 24 hours or 7 days.
-  Termstead signs one download link per object locally and copies the links
-  one per line. For folders, review the count before copying. The count
-  includes hidden files in all subfolders. New objects added later are
-  excluded. Anyone who has a link and can reach the endpoint
-  can use it to download that object. The link can expire early if the
-  credentials expire or access is revoked. Recipients need their own network
-  access to private endpoints, including those you reach through a jump host.
-
-  Termstead automatically retries reads and individual upload parts up to
-  twice after temporary failures. It respects Retry-After delays of up to
-  30 seconds. Longer delays leave the retry to you. If the connection drops
-  during deletion or the final upload request, check the destination before
-  retrying. The server may already have completed the operation.
-
-  After a failed large file transfer, use **Retry** in the same tab to
-  continue from the last completed part. Downloads use ranges and check
-  the object ETag. Uploads over 16 MiB use multipart transfers with part
-  sizes that grow for large files. Closing the tab discards retry state.
-
-  Termstead checks a selected S3 file's ETag and size before deleting it.
-  When you delete an S3 folder, review the number of objects first.
-  This includes hidden files, nested folders and folder markers. Termstead
-  only deletes keys in that list. It checks each object's ETag and size
-  before deletion. If an object has changed or you stop the operation,
-  earlier deletions stay in effect. Termstead does not delete buckets
-  or purge older versions.
 - **Copy between file panels.** In S3 and SFTP, ⌘C remembers the selection
   while the source tab is open. ⌘V starts the copy. S3 copies objects
   on the server, including between tabs and buckets with the same endpoint,

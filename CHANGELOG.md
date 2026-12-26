@@ -7,6 +7,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-26
+
 ### Added
 
 - Sign in to Vault via OIDC in the system browser. Profiles share an in-memory
