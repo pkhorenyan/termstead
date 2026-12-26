@@ -35,7 +35,31 @@ struct SessionSheet: View {
     @State private var keyPath = Session.defaultKeyPath
     @State private var password = ""
     @State private var useVault = false
-    @State private var vaultProfile: VaultProfile.Summary?
+    @State private var profiles: [VaultProfile] = []
+    @State private var profileID: UUID?
+    @State private var testingVault = false
+    @State private var accessResult: String?
+    @State private var removePassword = false
+    private var vaultProfile: VaultProfile? { profiles.first { $0.id == profileID } }
+
+    private enum Authentication: String, Identifiable {
+        case key = "Key", password = "Password", vault = "Vault"
+        var id: Self { self }
+    }
+
+    private var authentication: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            FormLabel("Authentication")
+            SegmentedPicker(options: kind.usesSSHAuthentication ? [.key, .password, .vault] : [.password, .vault],
+                            selection: Binding<Authentication>(get: {
+                if vaultEnabled { return .vault }
+                return kind.usesSSHAuthentication && authMode == .key ? .key : .password
+            }, set: { choice in
+                useVault = choice == .vault
+                authMode = choice == .key ? .key : .password
+            }), label: \.rawValue, title: "Authentication method")
+        }
+    }
     @State private var vaultPath = ""
     @State private var vaultField = "password"
     private var vaultEnabled: Bool {
@@ -425,6 +449,7 @@ struct SessionSheet: View {
             s3Fields
         } else if kind == .vnc {
             VStack(alignment: .leading, spacing: 16) {
+                authentication
                 passwordFields
                 InsetNote(text: "Use the server's VNC password, or a user and password for Apple Remote Desktop or TLS username login. Classic VNC passwords use only the first 8 bytes.")
                 FormField(label: "Keyboard") {
@@ -471,16 +496,8 @@ struct SessionSheet: View {
             telnetColumn
         } else {
             VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
-                    FormLabel("Authentication")
-                    SegmentedPicker(options: SessionAuth.allCases,
-                                    selection: $authMode,
-                                    label: \.label,
-                                    title: "Authentication method")
-                }
-
+                authentication
                 if authMode == .key { keyFields } else { passwordFields }
-
                 jumpHostsSection
             }
         }
@@ -551,6 +568,7 @@ struct SessionSheet: View {
             FormField(label: "Domain (optional)") {
                 SBTextField(text: $rdp.domain, placeholder: "CORP", font: SBFont.mono(13))
             }
+            authentication
             passwordFields
 
             VStack(alignment: .leading, spacing: 10) {
@@ -652,8 +670,14 @@ struct SessionSheet: View {
 
     private var passwordFields: some View {
         VStack(alignment: .leading, spacing: 12) {
-            checkbox("Use Vault", isOn: $useVault)
+
             if useVault {
+                if !profiles.isEmpty {
+                    Picker("Vault profile", selection: $profileID) {
+                        if vaultProfile == nil { Text("Missing Vault profile").tag(profileID) }
+                        ForEach(profiles, id: \.id) { Text($0.title).tag(Optional($0.id)) }
+                    }
+                }
                 if let vaultProfile {
                     Text(vaultProfile.address).font(SBFont.ui(12)).foregroundStyle(theme.textSecondary.color)
                     FormField(label: "KV v2 secret path") {
@@ -662,11 +686,28 @@ struct SessionSheet: View {
                     FormField(label: "Password field") {
                         SBTextField(text: $vaultField, placeholder: "password", font: SBFont.ui(13))
                     }
-                    if !jumps.isEmpty {
-                        InsetNote(text: "Vault supplies the target password. Set each jump host’s authentication separately.")
+                    HStack {
+                        Button("Test Access") {
+                            guard let reference = vaultReference else { return }
+                            testingVault = true
+                            Task {
+                                defer { testingVault = false }
+                                do {
+                                    _ = try await vaultProfile.password(for: reference)
+                                    if reference == vaultReference { accessResult = "Access verified" }
+                                } catch {
+                                    if reference == vaultReference { accessResult = error.localizedDescription }
+                                }
+                            }
+                        }.disabled(testingVault || vaultReference?.valid != true)
+                        if testingVault { ProgressView().controlSize(.small) }
+                    }
+                    if let accessResult { Text(accessResult).font(SBFont.ui(12)) }
+                    if let account = sessionPasswordAccount, storedAccounts.contains(account) {
+                        checkbox("Remove saved password from Keychain", isOn: $removePassword)
                     }
                 } else {
-                    InsetNote(text: "Set up Vault in Settings → Integrations first.")
+                    InsetNote(text: "Choose a Vault profile in Settings → Integrations.")
                 }
             } else {
                 secretField(label: "Password", text: $password, placeholder: "Ask on connect",
@@ -674,6 +715,7 @@ struct SessionSheet: View {
                 keychainToggle
             }
         }
+        .onChange(of: vaultReference) { accessResult = nil }
     }
 
     private var vncFileAccessSection: some View {
@@ -1061,7 +1103,8 @@ struct SessionSheet: View {
     private func load() {
         guard !didLoad else { return }
         didLoad = true
-        vaultProfile = VaultProfile.summary()
+        profiles = VaultProfile.profiles()
+        profileID = profiles.first?.id
 
         switch mode {
         case .create(let parent):
@@ -1092,10 +1135,11 @@ struct SessionSheet: View {
             authMode = session.auth
             if let reference = session.vault {
                 useVault = true
+                profileID = reference.profileID
                 vaultPath = reference.path
                 vaultField = reference.field
                 if let lab = SessionStore.labVaultProfile(for: session) {
-                    vaultProfile = .init(id: lab.id, address: lab.address)
+                    profiles.insert(lab, at: 0)
                 }
             }
             keyPath = session.keyPath
@@ -1151,6 +1195,7 @@ struct SessionSheet: View {
                 keychain.delete(SSHLaunch.hopPasswordAccount(hop.id))
             }
         }
+        if vaultEnabled && removePassword { keychain.delete(SSHLaunch.sessionPasswordAccount(sessionID)) }
         guard saveToKeychain else { return }
 
         if !vaultEnabled, kind != .s3, authMode == .password || (!kind.hasTerminal && !kind.usesSSHAuthentication), !password.isEmpty {

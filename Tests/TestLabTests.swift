@@ -54,7 +54,8 @@ final class TestLabTests {
 
     /// The app's plan, with the test's own known_hosts on top so the real one
     /// is never touched. The agent is left out so only the chosen key is used.
-    private func plan(_ id: String) throws -> SSHLaunchPlan {
+    private func plan(_ id: String, sessions: [String: Session]? = nil) throws -> SSHLaunchPlan {
+        let sessions = sessions ?? self.sessions
         // Tunnels 20000 ports up, so a tab of the same session left open in
         // a running Termstead cannot hold the ports the test reads.
         var session = sessions[id]!
@@ -87,13 +88,14 @@ final class TestLabTests {
     /// input typed while ssh is still authenticating can be discarded.
     /// `then` runs on the live connection before it is closed.
     private func expectShell(on id: String, reaching host: String,
+                             customPlan: SSHLaunchPlan? = nil,
                              then: ((Connection) async throws -> Void)? = nil) async throws {
         let connection = Connection(sessionID: id, title: id, address: "", keyDescription: "",
                                     keychain: keychain)
         if let session = sessions[id], session.vault != nil {
             connection.startVault(session, plan: try plan(id))
         } else {
-            connection.start(try plan(id))
+            connection.start(try customPlan ?? plan(id))
         }
         defer { connection.close() }
 
@@ -114,6 +116,26 @@ final class TestLabTests {
 
     @Test func vaultPasswordOpensAnSSHSession() async throws {
         try await expectShell(on: "lab-vault", reaching: "direct")
+    }
+
+    @Test func vaultProfilesForJumpAndTarget() async throws {
+        let first = SessionStore.vaultLab
+        var second = first
+        second.id = UUID()
+        second.name = "Target"
+        try await first.testConnection()
+        accounts.append(VaultProfile.account)
+        try #require(VaultProfile.save([first, second], in: keychain))
+        var hosts = sessions
+        for (id, profile) in [("lab-bastion", first), ("lab-app-1-jump", second)] {
+            hosts[id]?.auth = .password
+            hosts[id]?.vault = VaultReference(path: "secret/termstead/direct", profileID: profile.id)
+            store("stale", for: SSHLaunch.sessionPasswordAccount(id))
+        }
+        let chain = try plan("lab-app-1-jump", sessions: hosts)
+        #expect(chain.hops.first?.vault?.profileID == first.id)
+        #expect(chain.target.vault?.profileID == second.id)
+        try await expectShell(on: "lab-app-1-jump", reaching: "app", customPlan: chain)
     }
 
     @Test func directWithAKey() async throws {

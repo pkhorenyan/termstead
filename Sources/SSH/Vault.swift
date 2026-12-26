@@ -22,24 +22,27 @@ struct VaultProfile: Codable, Sendable, Equatable {
     var credential = ""
     var useToken = false
 
-    struct Summary: Decodable {
-        let id: UUID
-        let address: String
+    var name: String? = nil
+    var title: String { name ?? address }
+
+    static func profiles(in keychain: KeychainStore = .shared) -> [Self] {
+        guard let value = keychain.secret(for: account) else { return [] }
+        let data = Data(value.utf8)
+        let decoder = JSONDecoder()
+        if let profiles = try? decoder.decode([Self].self, from: data) { return profiles }
+        return (try? decoder.decode(Self.self, from: data)).map { [$0] } ?? []
     }
 
-    static func summary() -> Summary? {
-        guard let value = KeychainStore.shared.secret(for: account) else { return nil }
-        return try? JSONDecoder().decode(Summary.self, from: Data(value.utf8))
+    static func save(_ profiles: [Self], in keychain: KeychainStore = .shared) -> Bool {
+        guard let data = try? JSONEncoder().encode(profiles) else { return false }
+        return keychain.set(String(decoding: data, as: UTF8.self), for: account)
     }
 
-    static func load() -> Self? {
-        guard let value = KeychainStore.shared.secret(for: account) else { return nil }
-        return try? JSONDecoder().decode(Self.self, from: Data(value.utf8))
-    }
-
-    func save() -> Bool {
-        guard let data = try? JSONEncoder().encode(self) else { return false }
-        return KeychainStore.shared.set(String(decoding: data, as: UTF8.self), for: Self.account)
+    static func resolve(_ reference: VaultReference, keychain: KeychainStore, lab: VaultProfile? = nil) async throws -> String {
+        guard let profile = lab ?? profiles(in: keychain).first(where: { $0.id == reference.profileID }) else {
+            throw Failure.profile
+        }
+        return try await profile.password(for: reference)
     }
 
     static func validComponent(_ value: String) -> Bool {
@@ -62,9 +65,14 @@ struct VaultProfile: Codable, Sendable, Equatable {
     }
 
     enum Failure: String, LocalizedError {
+        case profile = "Vault profile missing. Select a profile in Session settings."
+        case tls = "Vault TLS verification failed. Check the server certificate."
+        case login = "Vault rejected the username or password."
+        case token = "Vault token invalid, expired or missing permission."
+        case field = "The password field is missing or invalid."
         case configuration = "Check the Vault profile and secret path in Settings."
         case denied = "Vault denied access. Check your login and the policy for this secret."
-        case missing = "Vault could not find this KV v2 secret or password field."
+        case missing = "Vault could not find this KV v2 secret."
         case unavailable = "Could not reach Vault. Check the address and TLS certificate."
         case invalid = "Vault returned an invalid response."
         var errorDescription: String? { rawValue }
@@ -87,7 +95,16 @@ struct VaultProfile: Codable, Sendable, Equatable {
     }
 
     func password(for reference: VaultReference) async throws -> String {
-        guard valid, reference.valid, reference.profileID == id, let endpoint else { throw Failure.configuration }
+        guard reference.valid, reference.profileID == id else { throw Failure.configuration }
+        return try await read(reference)
+    }
+
+    func testConnection() async throws {
+        _ = try await read(nil)
+    }
+
+    private func read(_ reference: VaultReference?) async throws -> String {
+        guard valid, let endpoint else { throw Failure.configuration }
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpCookieStorage = nil
@@ -109,10 +126,13 @@ struct VaultProfile: Codable, Sendable, Equatable {
             }
             let result: (Data, URLResponse)
             do { result = try await client.data(for: request) }
+            catch let error as URLError where (-1206 ... -1200).contains(error.errorCode) { throw Failure.tls }
             catch { throw Failure.unavailable }
             switch (result.1 as? HTTPURLResponse)?.statusCode {
             case 200: return result.0
-            case 400, 401, 403: throw Failure.denied
+            case 400, 401, 403:
+                if token == nil { throw Failure.login }
+                throw useToken ? Failure.token : Failure.denied
             case 404: throw Failure.missing
             default: throw Failure.invalid
             }
@@ -126,11 +146,15 @@ struct VaultProfile: Codable, Sendable, Equatable {
             guard let login = try? JSONDecoder().decode(Login.self, from: data) else { throw Failure.invalid }
             token = login.auth.client_token
         }
+        guard let reference else {
+            if useToken { _ = try await request("auth/token/lookup-self", token: token) }
+            return ""
+        }
         let parts = reference.path.split(separator: "/", maxSplits: 1)
         let data = try await request("\(parts[0])/data/\(parts[1])", token: token)
-        guard let secret = try? JSONDecoder().decode(Secret.self, from: data),
-              let value = secret.data.data[reference.field]?.string, !value.isEmpty,
-              !value.contains(where: \.isNewline), !value.contains("\0") else { throw Failure.missing }
+        guard let secret = try? JSONDecoder().decode(Secret.self, from: data) else { throw Failure.invalid }
+        guard let value = secret.data.data[reference.field]?.string, !value.isEmpty,
+              !value.contains(where: \.isNewline), !value.contains("\0") else { throw Failure.field }
         return value
     }
 

@@ -185,7 +185,6 @@ final class Connection: Identifiable {
 
     @ObservationIgnored private var vaultTask: Task<Void, Never>?
     @ObservationIgnored private var vaultSession: Session?
-    @ObservationIgnored private var vaultPassword: String?
 
     func startVault(_ session: Session, plan: SSHLaunchPlan?) {
         guard let reference = session.vault, !didClose else { return }
@@ -194,20 +193,17 @@ final class Connection: Identifiable {
         if !session.kind.usesSSHAuthentication { desktopTunnel = plan }
         state = .running
         vaultTask?.cancel()
-        vaultTask = Task { [weak self] in
+        vaultTask = Task { [weak self, keychain] in
             do {
-                guard let profile = SessionStore.labVaultProfile(for: session) ?? VaultProfile.load() else {
-                    throw VaultProfile.Failure.configuration
-                }
+
                 guard session.auth == .password else { throw VaultProfile.Failure.configuration }
-                let password = try await profile.password(for: reference)
+                let password = try await VaultProfile.resolve(reference, keychain: keychain, lab: SessionStore.labVaultProfile(for: session))
                 guard let self, !Task.isCancelled, !didClose else { return }
                 vaultTask = nil
                 switch session.kind {
                 case .ssh, .sftp:
                     guard let plan else { throw VaultProfile.Failure.configuration }
-                    vaultPassword = password
-                    start(plan)
+                    start(plan, targetPassword: password)
                 case .rdp:
                     var launch = RDPLaunch(session: session, password: password)
                     launch.passwordAccount = nil
@@ -342,9 +338,42 @@ final class Connection: Identifiable {
     @ObservationIgnored var onPaste: ((String) -> Void)?
 
     /// Starts ssh with `plan`, or restarts it after it exited.
-    func start(_ plan: SSHLaunchPlan) {
+    func start(_ plan: SSHLaunchPlan, targetPassword: String? = nil) {
         guard !didClose else { return }
         self.plan = plan
+        let endpoints = plan.hops + [plan.target]
+        guard endpoints.contains(where: { $0.vault != nil }) else {
+            launchSSH(plan, passwords: [:])
+            return
+        }
+        state = .running
+        vaultTask?.cancel()
+        vaultTask = Task { [weak self, keychain] in
+            do {
+                var passwords: [String: String] = [:]
+                for endpoint in endpoints {
+                    guard let reference = endpoint.vault else { continue }
+                    guard let account = endpoint.passwordAccount else { throw VaultProfile.Failure.configuration }
+                    if endpoint == plan.target, let targetPassword {
+                        passwords[account] = targetPassword
+                    } else if passwords[account] == nil {
+                        passwords[account] = try await VaultProfile.resolve(reference, keychain: keychain)
+                    }
+                    try Task.checkCancellation()
+                }
+                guard let self, !didClose else { return }
+                vaultTask = nil
+                launchSSH(plan, passwords: passwords)
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                vaultTask = nil
+                fail(error.localizedDescription)
+                onEnded?()
+            }
+        }
+    }
+
+    private func launchSSH(_ plan: SSHLaunchPlan, passwords: [String: String]) {
         isLoggedIn = false
         didLogIn = false
         stopLoadWatch()
@@ -362,12 +391,9 @@ final class Connection: Identifiable {
             // The helper is only brought in when there is something stored to
             // give it; otherwise ssh prompts exactly as it always would.
             var extra: [String: String] = [:]
-            let supplied = vaultPassword
-            vaultPassword = nil
-            if supplied != nil || AskpassServer.hasStoredSecrets(for: plan, keychain: keychain) {
-                let password = supplied.flatMap { value in plan.target.passwordAccount.map { ($0, value) } }
+            if !passwords.isEmpty || AskpassServer.hasStoredSecrets(for: plan, keychain: keychain) {
                 guard let server = AskpassServer(directory: directory, matcher: AskpassMatcher(plan: plan),
-                                                 keychain: keychain, vaultPassword: password) else {
+                                                 keychain: keychain, vaultPasswords: passwords) else {
                     throw VaultProfile.Failure.configuration
                 }
                 askpass = server
@@ -716,7 +742,6 @@ final class Connection: Identifiable {
     func close() {
         didClose = true
         vaultTask?.cancel()
-        vaultPassword = nil
         s3Login?.cancel()
         reconnect?.cancel()
         stopLog()

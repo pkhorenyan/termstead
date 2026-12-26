@@ -121,7 +121,7 @@
   Click the metrics for details, or enable hover previews in Settings → General.
 - **HashiCorp Vault.** Set up a Vault address and a token or Userpass login
   in Settings → Integrations. In SSH, SFTP, RDP or VNC session settings,
-  choose password authentication and enable Use Vault. Enter a KV v2 path
+  choose Vault under Authentication and select a profile. Enter a KV v2 path
   such as `secret/servers/web-01` and the field name, usually `password`.
   Termstead reads the latest value on each connection. The profile lives in
   Keychain. Session files store the profile ID, path and field. Configure

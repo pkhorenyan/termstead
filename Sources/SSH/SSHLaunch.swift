@@ -22,6 +22,7 @@ struct SSHEndpoint: Equatable, Sendable {
     var auth: Auth
     /// The Keychain account holding this endpoint's password, if it may have one.
     var passwordAccount: String?
+    var vault: VaultReference? = nil
 
     /// How ssh names this endpoint in a password prompt: `user@host`.
     var promptName: String? {
@@ -154,9 +155,10 @@ enum SSHLaunch {
                                         ? (targetAuth, targetPassword) : (.automatic, nil),
                                     keyExists: keyExists)
 
-        let target = try endpoint(user: session.user.isEmpty ? nil : session.user,
+        var target = try endpoint(user: session.user.isEmpty ? nil : session.user,
                                   host: session.host, port: session.port,
                                   auth: targetAuth, passwordAccount: targetPassword)
+        target.vault = session.vault
         var plan = assemble(hops: hops, target: target)
         plan.forwards = try session.forwards.enumerated().map { index, forward in
             SSHLaunchPlan.Forward(forward: forward, arguments: try forwardArguments(forward, index: index))
@@ -202,9 +204,11 @@ enum SSHLaunch {
                     hopAuth = .password
                     account = hopPasswordAccount(hop.id)
                 }
-                hops.append(try endpoint(user: explicitUser ?? saved.user, host: saved.host,
+                var jump = try endpoint(user: explicitUser ?? saved.user, host: saved.host,
                                          port: hop.port ?? saved.port,
-                                         auth: hopAuth, passwordAccount: account))
+                                         auth: hopAuth, passwordAccount: account)
+                if hop.auth == .session { jump.vault = saved.vault }
+                hops.append(jump)
                 continue
             }
 

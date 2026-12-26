@@ -31,17 +31,67 @@ struct AppearanceView: View {
     }
 
     @State private var vault = VaultProfile()
+    @State private var profiles: [VaultProfile] = []
+    @State private var testingVault = false
+    @State private var testResult: String?
     @State private var originalVault: VaultProfile?
-    @State private var vaultDirty = false
+
+    private func selectProfile(_ profile: VaultProfile?) {
+        originalVault = profile
+        vault = profile ?? VaultProfile()
+        vaultError = nil
+        testResult = nil
+    }
+
+    private func updateProfile() -> Bool {
+        guard vaultDirty else { return true }
+        guard vault.valid, let name = vault.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+            vaultError = "Enter a name, HTTPS address and valid Vault credentials."
+            return false
+        }
+        guard !profiles.contains(where: { $0.id != originalVault?.id && $0.title.caseInsensitiveCompare(name) == .orderedSame }) else {
+            vaultError = "Choose a unique profile name."
+            return false
+        }
+        if let originalVault, originalVault.address != vault.address { vault.id = UUID() }
+        vault.name = name
+        profiles.removeAll { $0.id == originalVault?.id }
+        profiles.append(vault)
+        originalVault = vault
+        return true
+    }
+    private var vaultDirty: Bool { vault != (originalVault ?? VaultProfile(id: vault.id)) }
     @State private var vaultError: String?
 
     private var integrationsTab: some View {
         section("HashiCorp Vault") {
+            HStack {
+                Picker("Profile", selection: Binding(get: { originalVault?.id }, set: { id in
+                    guard updateProfile() else { return }
+                    selectProfile(profiles.first { $0.id == id })
+                })) {
+                    ForEach(profiles, id: \.id) { Text($0.title).tag(Optional($0.id)) }
+                    if originalVault == nil { Text("New profile").tag(nil as UUID?) }
+                }
+                Button("Add profile") {
+                    if updateProfile() { selectProfile(nil) }
+                }
+            }
+            FormField(label: "Name") {
+                SBTextField(text: Binding(get: { vault.title }, set: { vault.name = $0 }),
+                            placeholder: "Production", font: SBFont.ui(13))
+            }
             FormField(label: "Vault address") {
-                SBTextField(text: $vault.address, placeholder: "https://vault.example.com", font: SBFont.mono(13))
+                SBTextField(text: Binding(get: { vault.address }, set: { address in
+                    if address != vault.address { vault.credential = "" }
+                    vault.address = address
+                }), placeholder: "https://vault.example.com", font: SBFont.mono(13))
             }
             FormField(label: "Sign in with") {
-                Picker("Sign in with", selection: $vault.useToken) {
+                Picker("Sign in with", selection: Binding(get: { vault.useToken }, set: { mode in
+                    if mode != vault.useToken { vault.credential = "" }
+                    vault.useToken = mode
+                })) {
                     Text("Username and password").tag(false)
                     Text("Token").tag(true)
                 }.labelsHidden()
@@ -54,40 +104,50 @@ struct AppearanceView: View {
             FormField(label: vault.useToken ? "Vault token" : "Vault password") {
                 SBTextField(text: $vault.credential, placeholder: "Required", font: SBFont.ui(13), isSecure: true)
             }
-            InsetNote(text: "Termstead stores this profile in Keychain. In Session settings, choose Password and enable Use Vault. Termstead reads the latest KV v2 password on each connection.")
-            if let originalVault, originalVault.address != vault.address {
-                InsetNote(text: "Changing the address creates a new profile. Re-select Vault in each affected session.")
-            }
-            if let vaultError { Text(vaultError).foregroundStyle(theme.ansiRed.color) }
-            if originalVault != nil {
-                Button("Remove Vault profile") {
-                    vault = VaultProfile()
-                    vaultDirty = true
+            HStack {
+                Button("Test Connection") {
+                    let profile = vault
+                    testingVault = true
+                    Task {
+                        defer { testingVault = false }
+                        do {
+                            try await profile.testConnection()
+                            if vault == profile { testResult = "Connected" }
+                        } catch {
+                            if vault == profile { vaultError = error.localizedDescription }
+                        }
+                    }
+                }.disabled(!vault.valid || testingVault)
+                if testingVault { ProgressView().controlSize(.small) }
+                if let testResult { Text(testResult).foregroundStyle(theme.text.color) }
+                Spacer()
+                if let originalVault {
+                    Button("Remove profile") {
+                        profiles.removeAll { $0.id == originalVault.id }
+                        selectProfile(profiles.first)
+                    }
                 }
             }
+            if let originalVault, originalVault.address != vault.address {
+                InsetNote(text: "Select the new profile in each affected session.")
+            }
+            if let vaultError { Text(vaultError).foregroundStyle(theme.ansiRed.color) }
         }
-        .onChange(of: vault) { vaultDirty = true; vaultError = nil }
+        .onChange(of: vault) {
+            vaultError = nil
+            testResult = nil
+        }
     }
 
     private func saveSettings() {
-        if vaultDirty {
-            if vault.address.isEmpty && vault.credential.isEmpty && vault.username.isEmpty {
-                KeychainStore.shared.delete(VaultProfile.account)
-            } else {
-                guard vault.valid else {
-                    tab = .integrations
-                    vaultError = "Enter an HTTPS address and valid Vault credentials."
-                    return
-                }
-                if let originalVault, originalVault.address != vault.address { vault.id = UUID() }
-                guard vault.save() else {
-                    tab = .integrations
-                    vaultError = "Could not save the Vault profile in Keychain."
-                    return
-                }
-            }
-            vaultDirty = false
-            originalVault = vault.address.isEmpty ? nil : vault
+        guard updateProfile() else {
+            tab = .integrations
+            return
+        }
+        if profiles != VaultProfile.profiles(), !VaultProfile.save(profiles) {
+            tab = .integrations
+            vaultError = "Could not save Vault profiles in Keychain."
+            return
         }
         if openAtLogin != initialLoginSetting {
             do {
@@ -161,9 +221,8 @@ struct AppearanceView: View {
         .background(ModalWhileOpen { appState.isAppearanceOpen = $0 })
         .onAppear {
             readLoginSetting()
-            originalVault = VaultProfile.load()
-            vault = originalVault ?? VaultProfile()
-            vaultDirty = false
+            profiles = VaultProfile.profiles()
+            selectProfile(profiles.first)
             vaultError = nil
             original = themeStore.snapshot
             didSave = false
