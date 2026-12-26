@@ -38,7 +38,7 @@ struct SessionSheet: View {
     @State private var profiles: [VaultProfile] = []
     @State private var profileID: UUID?
     @State private var testingVault = false
-    @State private var accessResult: String?
+    @State private var accessResult: Result<Void, Error>?
     @State private var removePassword = false
     private var vaultProfile: VaultProfile? { profiles.first { $0.id == profileID } }
 
@@ -694,15 +694,22 @@ struct SessionSheet: View {
                                 defer { testingVault = false }
                                 do {
                                     _ = try await vaultProfile.password(for: reference)
-                                    if reference == vaultReference { accessResult = "Access verified" }
+                                    if reference == vaultReference { accessResult = .success(()) }
                                 } catch {
-                                    if reference == vaultReference { accessResult = error.localizedDescription }
+                                    if reference == vaultReference { accessResult = .failure(error) }
                                 }
                             }
                         }.disabled(testingVault || vaultReference?.valid != true)
                         if testingVault { ProgressView().controlSize(.small) }
                     }
-                    if let accessResult { Text(accessResult).font(SBFont.ui(12)) }
+                    switch accessResult {
+                    case .success:
+                        Text("Access verified").font(SBFont.ui(12)).foregroundStyle(theme.ansiGreen.color)
+                    case .failure(let error):
+                        Text(error.localizedDescription).font(SBFont.ui(12)).foregroundStyle(theme.ansiRed.color)
+                    case nil:
+                        EmptyView()
+                    }
                     if let account = sessionPasswordAccount, storedAccounts.contains(account) {
                         checkbox("Remove saved password from Keychain", isOn: $removePassword)
                     }

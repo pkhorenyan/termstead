@@ -189,6 +189,8 @@ struct AppearanceView: View {
             HStack {
                 Button("Test Connection") {
                     let profile = vault
+                    vaultError = nil
+                    testResult = nil
                     testingVault = true
                     Task {
                         defer { testingVault = false }
@@ -201,7 +203,7 @@ struct AppearanceView: View {
                     }
                 }.disabled(!vault.valid || testingVault)
                 if testingVault { ProgressView().controlSize(.small) }
-                if let testResult { Text(testResult).foregroundStyle(theme.text.color) }
+                if let testResult { Text(testResult).foregroundStyle(theme.ansiGreen.color) }
                 Spacer()
                 if originalVault == nil {
                     if !profiles.isEmpty || labProfile != nil {
