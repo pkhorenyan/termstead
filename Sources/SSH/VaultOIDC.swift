@@ -5,35 +5,106 @@ import Network
 /// configuration is persisted. An expired token is discarded before reuse.
 actor VaultOIDC {
     static let shared = VaultOIDC()
-    private struct Access: Sendable {
+    struct Access: Sendable {
         let value: String
         let expires: Date
     }
 
-    private var tokens: [VaultProfile: Access] = [:]
-    private var pending: [VaultProfile: Task<Access, any Error>] = [:]
+    // Display names and the spelling of an implicit HTTPS URL can change
+    // when a draft is saved. Only share a login within the same trust context.
+    private struct Key: Hashable, Sendable {
+        let id: UUID
+        let endpoint: URL?
+        let mount: String
+        let role: String?
+        let ca: Data?
+
+        init(_ profile: VaultProfile) {
+            id = profile.id
+            endpoint = profile.endpoint
+            mount = profile.mount
+            role = profile.oidcRole
+            ca = profile.caCertificate
+        }
+    }
+
+    private typealias Waiter = CheckedContinuation<String, any Error>
+    private var tokens: [Key: Access] = [:]
+    private var waiters: [Key: [UUID: Waiter]] = [:]
+    private var queue: [VaultProfile] = []
+    private var active: (key: Key, task: Task<Void, Never>)?
+    private let login: @Sendable (VaultProfile) async throws -> Access
+
+    init(login: @escaping @Sendable (VaultProfile) async throws -> Access = VaultOIDC.authenticate) {
+        self.login = login
+    }
+
+    func expiration(for profile: VaultProfile) -> Date? {
+        tokens = tokens.filter { $0.value.expires > Date() }
+        return tokens[Key(profile)]?.expires
+    }
 
     func token(for profile: VaultProfile) async throws -> String {
-        tokens = tokens.filter { $0.value.expires > Date() }
-        if let access = tokens[profile] { return access.value }
-        tokens[profile] = nil
-        if let task = pending[profile] { return try await task.value.value }
-        let task = Task { try await Self.authenticate(profile) }
-        pending[profile] = task
-        defer { pending[profile] = nil }
-        let access = try await task.value
-        guard !task.isCancelled else { throw CancellationError() }
-        tokens[profile] = access
-        return access.value
+        try Task.checkCancellation()
+        let key = Key(profile)
+        if expiration(for: profile) != nil, let access = tokens[key] { return access.value }
+        let id = UUID()
+        let token = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (waiter: Waiter) in
+                if waiters[key] == nil { queue.append(profile) }
+                waiters[key, default: [:]][id] = waiter
+                startNext()
+            }
+        } onCancel: {
+            Task { await self.cancel(key, id: id) }
+        }
+        try Task.checkCancellation()
+        return token
+    }
+
+    // Only one browser flow can own the registered callback port. Even
+    // after cancellation, wait for the listener to unwind before advancing.
+    private func startNext() {
+        guard active == nil, !queue.isEmpty else { return }
+        let profile = queue.removeFirst()
+        let key = Key(profile)
+        let task = Task {
+            let result: Result<Access, any Error>
+            do { result = .success(try await login(profile)) }
+            catch { result = .failure(error) }
+            if !Task.isCancelled, let listeners = waiters.removeValue(forKey: key) {
+                if case .success(let access) = result { tokens[key] = access }
+                for waiter in listeners.values { waiter.resume(with: result.map(\.value)) }
+            }
+            active = nil
+            startNext()
+        }
+        active = (key, task)
+    }
+
+    private func cancel(_ key: Key, id: UUID) {
+        guard let waiter = waiters[key]?.removeValue(forKey: id) else { return }
+        waiter.resume(throwing: CancellationError())
+        if waiters[key]?.isEmpty == true { stop(key) }
+    }
+
+    private func stop(_ key: Key) {
+        queue.removeAll { Key($0) == key }
+        if active?.key == key { active?.task.cancel() }
+        if let listeners = waiters.removeValue(forKey: key) {
+            for waiter in listeners.values { waiter.resume(throwing: CancellationError()) }
+        }
     }
 
     func invalidate(_ profile: VaultProfile, token: String) {
-        if tokens[profile]?.value == token { tokens[profile] = nil }
+        let key = Key(profile)
+        if tokens[key]?.value == token { tokens[key] = nil }
     }
 
     func signOut(_ profile: VaultProfile) {
-        tokens[profile] = nil
-        pending[profile]?.cancel()
+        let key = Key(profile)
+        tokens[key] = nil
+        stop(key)
     }
 
     private struct Authorization: Decodable {

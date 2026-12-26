@@ -275,6 +275,34 @@ struct VNCLabTests {
         await wait { painted && visiblePixels() > 100 }
         #expect(visiblePixels() > 100)
     }
+    @Test func reconnectRefreshesVaultBeforeOpeningAnotherSocket() async throws {
+        let desktop = VNCDesktop()
+        defer { desktop.stop() }
+        desktop.reconnectDelays = [0, 0]
+        var socket: FileHandle?
+        var passwords: [String] = []
+        var refreshes = 0
+        desktop.refreshLogin = {
+            refreshes += 1
+            if refreshes > 1 { throw VaultProfile.Failure.denied }
+            return .init(password: "rotated")
+        }
+        desktop.start(launch()) {
+            passwords.append(desktop.lastLaunch?.password ?? "")
+            guard passwords.count == 1 else { throw CocoaError(.fileReadUnknown) }
+            let made = try await RDPSocket.connect(host: "127.0.0.1", port: 5901)
+            socket = made
+            return made
+        }
+        await wait { desktop.phase == .showing }
+        try #require(desktop.phase == .showing)
+        shutdown(try #require(socket).fileDescriptor, SHUT_RDWR)
+        await wait { desktop.phase == .ended(VaultProfile.Failure.denied.localizedDescription) }
+        #expect(refreshes == 2)
+        #expect(passwords == ["lab", "rotated"])
+        #expect(desktop.phase == .ended(VaultProfile.Failure.denied.localizedDescription))
+    }
+
     @Test func lostTransportReconnectsButRepeatedFailuresAreBounded() async throws {
         let desktop = VNCDesktop()
         defer { desktop.stop() }

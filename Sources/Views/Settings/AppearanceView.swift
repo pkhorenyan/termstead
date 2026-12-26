@@ -45,11 +45,28 @@ struct AppearanceView: View {
         profilesLocked = false
         selectProfile(profiles.first ?? labProfile)
     }
-    @State private var testingVault = false
+    @Environment(SessionStore.self) private var sessionStore
+    @State private var removingProfile: VaultProfile?
+    @State private var testTask: Task<Void, Never>?
+    private var testingVault: Bool { testTask != nil }
+    @State private var oidcExpiration: Date?
+    @State private var minutesLeft: Int?
+
+    private func cancelTest() {
+        testTask?.cancel()
+        testTask = nil
+    }
+
+    private func remove(_ profile: VaultProfile) {
+        profiles.removeAll { $0.id == profile.id }
+        selectProfile(labProfile ?? profiles.first)
+    }
+
     @State private var testResult: String?
     @State private var originalVault: VaultProfile?
 
     private func selectProfile(_ profile: VaultProfile?) {
+        cancelTest()
         originalVault = profile
         vault = profile ?? VaultProfile()
         vaultError = nil
@@ -167,6 +184,7 @@ struct AppearanceView: View {
             }
         }
         .onChange(of: vault) {
+            cancelTest()
             vaultError = nil
             if vaultDirty { testResult = nil }
         }
@@ -275,14 +293,13 @@ struct AppearanceView: View {
                     let profile = vault
                     vaultError = nil
                     testResult = nil
-                    testingVault = true
-                    Task {
-                        defer { testingVault = false }
+                    testTask = Task {
+                        defer { if !Task.isCancelled { testTask = nil } }
                         do {
                             try await profile.testConnection()
-                            if vault == profile { testResult = "Connected" }
+                            if !Task.isCancelled && vault == profile { testResult = "Connected" }
                         } catch {
-                            if vault == profile && !(error is CancellationError) { vaultError = error.localizedDescription }
+                            if !Task.isCancelled && vault == profile && !(error is CancellationError) { vaultError = error.localizedDescription }
                         }
                     }
                 }.disabled(!vault.valid || testingVault)
@@ -302,19 +319,47 @@ struct AppearanceView: View {
                     .disabled(!vault.valid || vault.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false)
                 } else if let originalVault, !labProfiles.contains(where: { $0.id == originalVault.id }) {
                     Button("Remove profile") {
-                        profiles.removeAll { $0.id == originalVault.id }
-                        selectProfile(labProfile ?? profiles.first)
+                        if sessionStore.sessions.values.contains(where: { $0.vault?.profileID == originalVault.id }) {
+                            removingProfile = originalVault
+                        } else {
+                            remove(originalVault)
+                        }
                     }
                 }
             }
             if vault.usesOIDC {
                 HStack {
-                    if let testResult { Text(testResult).foregroundStyle(theme.ansiGreen.color) }
+                    if oidcExpiration != nil {
+                        Text(minutesLeft.map { "Signed in · Expires in \($0) min" } ?? "Signed in")
+                            .foregroundStyle(theme.ansiGreen.color)
+                    } else {
+                        Text(testingVault ? "Signing in…" : "Signed out")
+                            .foregroundStyle(theme.textSecondary.color)
+                    }
                     Spacer()
-                    Button(testingVault ? "Cancel sign-in" : "Sign out") {
-                        let profile = vault
-                        Task { await VaultOIDC.shared.signOut(profile) }
-                        testResult = nil
+                    if testingVault {
+                        Button("Cancel sign-in", action: cancelTest)
+                    } else if oidcExpiration != nil {
+                        Button("Sign out") {
+                            let profile = vault
+                            Task { await VaultOIDC.shared.signOut(profile) }
+                            oidcExpiration = nil
+                            testResult = nil
+                        }
+                    }
+                }
+                .task(id: vault) {
+                    let profile = vault
+                    oidcExpiration = nil
+                    while !Task.isCancelled {
+                        let expiry = await VaultOIDC.shared.expiration(for: profile)
+                        guard !Task.isCancelled else { return }
+                        let minutes = expiry.flatMap { date in
+                            date == .distantFuture ? nil : max(1, Int(ceil(date.timeIntervalSinceNow / 60)))
+                        }
+                        if minutesLeft != minutes { minutesLeft = minutes }
+                        if oidcExpiration != expiry { oidcExpiration = expiry }
+                        try? await Task.sleep(for: .seconds(2))
                     }
                 }
             }
@@ -431,6 +476,16 @@ struct AppearanceView: View {
             didSave = false
             fontFamilies = ThemeStore.monospacedFamilies()
         }
+        .alert("Remove Vault profile?", isPresented: Binding(
+            get: { removingProfile != nil }, set: { if !$0 { removingProfile = nil } }
+        ), presenting: removingProfile) { profile in
+            Button("Remove", role: .destructive) { remove(profile) }
+            Button("Cancel", role: .cancel) {}
+        } message: { profile in
+            let count = sessionStore.sessions.values.filter { $0.vault?.profileID == profile.id }.count
+            let usage = count == 1 ? "1 saved session uses" : "\(count) saved sessions use"
+            Text("\(usage) “\(profile.title)”. To reconnect after removal, choose another profile in Session settings.")
+        }
         .alert("Couldn’t update Open at login", isPresented: Binding(
             get: { loginError != nil }, set: { if !$0 { loginError = nil } }
         )) {
@@ -439,6 +494,7 @@ struct AppearanceView: View {
             Text(loginError ?? "")
         }
         .onDisappear {
+            cancelTest()
             // The close button is Cancel too.
             if !didSave, let original { themeStore.restore(original) }
         }

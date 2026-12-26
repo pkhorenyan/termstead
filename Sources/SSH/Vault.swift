@@ -148,7 +148,7 @@ struct VaultProfile: Codable, Sendable, Hashable {
         struct Payload: Decodable { let data: [String: Value] }
         struct Value: Decodable {
             let string: String?
-            init(from decoder: Decoder) throws {
+            init(from decoder: any Decoder) throws {
                 string = try? decoder.singleValueContainer().decode(String.self)
             }
         }

@@ -82,6 +82,7 @@ final class VNCDesktop {
     @ObservationIgnored private var seenChange = -1
     @ObservationIgnored private var pendingClipboard: String?
     @ObservationIgnored private var remoteCopyRevision: Int?
+    @ObservationIgnored var refreshLogin: (@MainActor () async throws -> VaultProfile.LoginValues)?
     @ObservationIgnored private var openSocket: (@MainActor () async throws -> FileHandle)?
     @ObservationIgnored private(set) var lastLaunch: VNCLaunch?
     @ObservationIgnored private var certificateAnswer: ((Bool) -> Void)?
@@ -292,6 +293,19 @@ final class VNCDesktop {
         reconnectTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled, let self, current == attempt else { return }
+            if let refreshLogin {
+                do {
+                    let values = try await refreshLogin()
+                    guard !Task.isCancelled, current == attempt else { return }
+                    lastLaunch?.password = values.password
+                    if let user = values.username { lastLaunch?.user = user }
+                } catch {
+                    guard !Task.isCancelled, current == attempt else { return }
+                    reconnectTask = nil
+                    failed(error.localizedDescription, retry: false)
+                    return
+                }
+            }
             reconnectTask = nil
             connect()
         }

@@ -10,7 +10,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Sign in to Vault via OIDC in the system browser. Profiles share an in-memory
-  token across sessions and request a new login after expiry.
+  token across sessions and request a new login after expiry. Settings shows
+  the remaining lifetime and warns before removing a profile used by saved sessions.
 
 - Review hosts from ~/.ssh/config alongside session files in the Import dialog.
   The empty sidebar opens this dialog from a single Import button.
@@ -40,6 +41,9 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Export sessions as `.trstdsessions` files. Older `.termstead` exports remain readable.
 
 ### Fixed
+
+- Queue browser logins across Vault profiles and cancel pending sign-in when the last waiting tab closes.
+- Refresh Vault credentials on automatic VNC reconnect and clear stale access checks after SSH username or key changes.
 
 - Extend the S3 version history row to the full available width when the list does not scroll.
 

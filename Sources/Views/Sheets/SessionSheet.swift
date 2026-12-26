@@ -46,7 +46,13 @@ struct SessionSheet: View {
         if profileID == nil { profileID = profiles.first?.id }
     }
     @State private var profileID: UUID?
-    @State private var testingVault = false
+    @State private var accessTask: Task<Void, Never>?
+
+    private func resetAccessTest() {
+        accessTask?.cancel()
+        accessTask = nil
+        accessResult = nil
+    }
     @State private var accessResult: Result<Void, any Error>?
     @State private var removePassword = false
     private var vaultProfile: VaultProfile? { profiles.first { $0.id == profileID } }
@@ -743,18 +749,20 @@ struct SessionSheet: View {
                     HStack {
                         Button(vaultProfile.usesOIDC ? "Sign in & Test Access" : "Test Access") {
                             guard let reference = vaultReference else { return }
-                            testingVault = true
-                            Task {
-                                defer { testingVault = false }
+                            let keyPath = self.keyPath
+                            let user = self.user
+                            accessResult = nil
+                            accessTask = Task {
+                                defer { if !Task.isCancelled { accessTask = nil } }
                                 do {
                                     _ = try await vaultProfile.credentials(for: reference, keyPath: keyPath, user: user)
-                                    if reference == vaultReference { accessResult = .success(()) }
+                                    if !Task.isCancelled && reference == vaultReference { accessResult = .success(()) }
                                 } catch {
-                                    if reference == vaultReference { accessResult = .failure(error) }
+                                    if !Task.isCancelled && reference == vaultReference { accessResult = .failure(error) }
                                 }
                             }
-                        }.disabled(testingVault || vaultReference?.valid != true)
-                        if testingVault { ProgressView().controlSize(.small) }
+                        }.disabled(accessTask != nil || vaultReference?.valid != true)
+                        if accessTask != nil { ProgressView().controlSize(.small) }
                     }
                     switch accessResult {
                     case .success:
@@ -776,7 +784,10 @@ struct SessionSheet: View {
                 keychainToggle
             }
         }
-        .onChange(of: vaultReference) { accessResult = nil }
+        .onChange(of: vaultReference) { resetAccessTest() }
+        .onChange(of: keyPath) { resetAccessTest() }
+        .onChange(of: user) { resetAccessTest() }
+        .onDisappear { resetAccessTest() }
     }
 
     private var vncFileAccessSection: some View {

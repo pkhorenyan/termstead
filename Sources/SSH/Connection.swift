@@ -216,6 +216,10 @@ final class Connection: Identifiable {
                     launch.passwordAccount = nil
                     start(launch, tunnel: plan)
                 case .vnc:
+                    vnc?.refreshLogin = {
+                        try await VaultProfile.resolve(reference, keychain: keychain,
+                                                       lab: SessionStore.labVaultProfile(for: session))
+                    }
                     var launch = VNCLaunch(session: session, password: values.password)
                     launch.passwordAccount = nil
                     start(launch, tunnel: plan)

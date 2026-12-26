@@ -74,6 +74,7 @@ struct TermsteadApp: App {
         // look. The id keeps its old name so saved frames still apply.
         Window("Settings", id: Self.appearanceWindowID) {
             AppearanceView()
+                .environment(sessionStore)
                 .environment(themeStore)
                 .environment(appState)
                 .environment(\.theme, themeStore.current)
