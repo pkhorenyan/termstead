@@ -71,6 +71,8 @@
   Include saved passwords in an encrypted export for a move to another
   Mac, or leave them out when sharing connection settings. SSH key files are
   not included; check their paths on the destination Mac.
+- **Import SSH hosts.** From an empty sidebar, choose Import → Review SSH Hosts
+  to preview named hosts in `~/.ssh/config` before adding them.
 - **Switch from another client.** Choose File → Import Sessions and select
   a MobaXterm export (.mxtsessions or MobaXterm.ini), an Xshell .xsh file
   or folder, a PuTTY Sessions registry export (.reg), or a CSV file.

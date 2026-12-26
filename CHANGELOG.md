@@ -9,6 +9,9 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Review hosts from ~/.ssh/config alongside session files in the Import dialog.
+  The empty sidebar opens this dialog from a single Import button.
+
 - Sign SSH and SFTP keys through Vault using short-lived OpenSSH certificates.
   Read an optional username from KV v2 and configure custom CA certificates
   and Userpass mounts. The test lab includes a certificate-only key and the

@@ -979,10 +979,10 @@ final class SessionStore {
     /// their own. A name that is already a session is left alone, so importing
     /// again only brings in hosts added since.
     @discardableResult
-    func importSessions(_ imported: [Session], groupName: String = "SSH config") -> (added: Int, skipped: Int) {
+    func importSessions(_ imported: [Session], groupName: String = "SSH config", destination: String? = nil) -> (added: Int, skipped: Int) {
         let new = imported.filter { sessions[$0.id] == nil }
         guard !new.isEmpty else { return (0, imported.count) }
-        let groupID = tree.first { $0.name == groupName }?.id
+        let groupID = destination ?? tree.first { $0.name == groupName }?.id
             ?? createGroup(name: groupName, parentID: nil, colorID: nil)
         var added = 0
         for session in new where createSession(session, parentID: groupID) != nil { added += 1 }

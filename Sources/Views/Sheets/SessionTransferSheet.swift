@@ -30,6 +30,10 @@ struct SessionTransferSheet: View {
     @State private var fileData: Data?
     @State private var encrypted = false
     @State private var contents: SessionArchive.Contents?
+    @State private var sshHosts: [SSHConfigImport.ResolvedHost]?
+    private var newHosts: [SSHConfigImport.ResolvedHost] {
+        (sshHosts ?? []).filter { store.sessions[$0.alias] == nil }
+    }
     @State private var busy = false
     @State private var problem: String?
     @State private var result: String?
@@ -43,6 +47,7 @@ struct SessionTransferSheet: View {
     private var ready: Bool {
         if busy || result != nil { return false }
         if mode.isExport { return !snapshot.sessions.isEmpty && (!includePasswords || (!password.isEmpty && password == confirmation)) }
+        if sshHosts != nil { return !newHosts.isEmpty }
         return contents != nil && (plan?.added.isEmpty == false)
     }
 
@@ -50,7 +55,7 @@ struct SessionTransferSheet: View {
         VStack(spacing: 0) {
             SheetHeader(title: mode.title,
                 subtitle: mode.isExport ? "Move your connections to another Mac, or keep a backup."
-                    : "Review the file before adding anything to your sidebar.", horizontalPadding: 24)
+                    : "Choose a source and review the sessions before importing.", horizontalPadding: 24)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if mode.isExport { exportOptions } else { importOptions }
@@ -73,6 +78,7 @@ struct SessionTransferSheet: View {
                     }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(PrimaryButtonStyle(theme: theme, height: 36, horizontalPadding: 18, fontSize: 13.5))
+                    .opacity(ready ? 1 : 0.45)
                     .disabled(!ready)
                 }
             }
@@ -120,32 +126,37 @@ struct SessionTransferSheet: View {
 
     private var importOptions: some View {
         VStack(alignment: .leading, spacing: 14) {
-            FormField(label: "Import into") {
-                Picker("Import into", selection: $groupID) {
-                    Text("Top level").tag(String?.none)
-                    ForEach(store.groupOptions(), id: \.id) { group in
-                        Text(store.groupPath(group.id).joined(separator: " / ")).tag(Optional(group.id))
+            if !store.groupOptions().isEmpty {
+                FormField(label: "Import into") {
+                    Picker("Import into", selection: $groupID) {
+                        Text("Top level").tag(String?.none)
+                        ForEach(store.groupOptions(), id: \.id) { group in
+                            Text(store.groupPath(group.id).joined(separator: " / ")).tag(Optional(group.id))
+                        }
                     }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .labelsHidden()
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if groupID != nil {
+            if groupID != nil && sshHosts == nil && !fileName.isEmpty {
                 Toggle("Keep folders from file", isOn: $keepFolders)
                     .toggleStyle(.checkbox).tint(theme.accent.color)
                 InsetNote(text: keepFolders
                     ? "Folders from the file will be added inside the selected group."
                     : "All imported sessions will be added directly to the selected group.")
             }
+            if fileName.isEmpty || sshHosts != nil {
+                sshSource
+            }
             HStack {
-                Text(fileName.isEmpty ? "Supported formats" : fileName)
+                Text(fileName.isEmpty ? "Session files" : fileName)
                     .font(SBFont.ui(13, .semibold))
                     .lineLimit(1).truncationMode(.middle)
                 Spacer()
                 Button("Choose File or Folder…", action: chooseSource)
                     .buttonStyle(SecondaryButtonStyle(theme: theme, height: 30, horizontalPadding: 12, fontSize: 12.5))
             }
-            if fileName.isEmpty {
+            if fileName.isEmpty && sshHosts == nil {
                 supportedFormats
             }
             if encrypted && contents == nil {
@@ -199,6 +210,48 @@ struct SessionTransferSheet: View {
         }
         .font(SBFont.ui(13)).foregroundStyle(theme.text.color)
         .disabled(busy || result != nil)
+    }
+
+    private var sshSource: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("~/.ssh/config", systemImage: "terminal")
+                    .font(SBFont.mono(13))
+                Spacer()
+                Button(sshHosts == nil ? "Review SSH Hosts" : "Refresh", action: reviewSSH)
+                    .buttonStyle(SecondaryButtonStyle(theme: theme, height: 30, horizontalPadding: 12, fontSize: 12.5))
+            }
+            if let sshHosts {
+                if sshHosts.isEmpty {
+                    InsetNote(text: "No named hosts found. Add a Host entry to ~/.ssh/config and refresh.")
+                } else {
+                    let destination = groupID.map { store.groupPath($0).joined(separator: " / ") } ?? "SSH config"
+                    InsetNote(text: "\(newHosts.count) new hosts in “\(destination)”. \(sshHosts.count - newHosts.count) already in the sidebar.")
+                    ForEach(newHosts.prefix(12), id: \.alias) { host in
+                        Text("\(host.alias) · \(host.user)@\(host.hostName):\(host.port)")
+                            .font(SBFont.ui(12, .medium)).lineLimit(1).truncationMode(.middle)
+                    }
+                    if newHosts.count > 12 { Text("…and \(newHosts.count - 12) more") }
+                }
+            } else {
+                Text("Import named hosts from your OpenSSH configuration.")
+                    .font(SBFont.ui(12)).foregroundStyle(theme.textSecondary.color)
+            }
+        }
+        .padding(14)
+        .background(theme.inset.color, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.border.color))
+    }
+
+    private func reviewSSH() {
+        busy = true
+        problem = nil
+        Task { @MainActor in
+            defer { busy = false }
+            sshHosts = await BlockingWork.wait {
+                SSHConfigImport.resolve(SSHConfigImport.aliases())
+            }
+        }
     }
 
     private var supportedFormats: some View {
@@ -267,6 +320,7 @@ struct SessionTransferSheet: View {
         panel.canChooseDirectories = true
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
+            sshHosts = nil
             fileName = url.lastPathComponent
             contents = nil; fileData = nil; encrypted = false; password = ""; problem = nil; busy = true
             Task { @MainActor in
@@ -326,6 +380,12 @@ struct SessionTransferSheet: View {
     }
 
     private func importSessions() {
+        if let sshHosts {
+            let count = store.importSessions(sshHosts.map(\.session), destination: groupID)
+            self.sshHosts = nil
+            result = "Imported \(count.added) SSH hosts. \(count.skipped) skipped."
+            return
+        }
         guard let contents else { return }
         busy = true; problem = nil
         Task { @MainActor in

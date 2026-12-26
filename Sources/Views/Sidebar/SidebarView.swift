@@ -215,8 +215,8 @@ struct SidebarView: View {
                 .foregroundStyle(theme.textMuted.color)
                 .lineSpacing(6)
                 .multilineTextAlignment(.center)
-            Button("Import from ~/.ssh/config") {
-                Task { await appState.importSSHConfig(into: sessionStore) }
+            Button("Import…") {
+                appState.route = .sessionTransfer(.importFile(groupID: nil))
             }
             .buttonStyle(SecondaryButtonStyle(theme: theme, height: 30, fontSize: 12.5, filled: true))
             .disabled(appState.isImporting)
