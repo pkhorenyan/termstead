@@ -63,20 +63,73 @@ struct AppearanceView: View {
     private var vaultDirty: Bool { vault != (originalVault ?? VaultProfile(id: vault.id)) }
     @State private var vaultError: String?
 
+    private var labProfile: VaultProfile? {
+        DevelopmentLaunch.isActive && UserDefaults.standard.bool(forKey: "sb-sample")
+            ? SessionStore.vaultLab : nil
+    }
+
     private var integrationsTab: some View {
         section("HashiCorp Vault") {
-            HStack {
-                Picker("Profile", selection: Binding(get: { originalVault?.id }, set: { id in
-                    guard updateProfile() else { return }
-                    selectProfile(profiles.first { $0.id == id })
-                })) {
-                    ForEach(profiles, id: \.id) { Text($0.title).tag(Optional($0.id)) }
-                    if originalVault == nil { Text("New profile").tag(nil as UUID?) }
+            HStack(alignment: .top, spacing: 22) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach((labProfile.map { [$0] } ?? []) + profiles, id: \.id) { profile in
+                        Button {
+                            if updateProfile() { selectProfile(profile) }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "lock.shield")
+                                    .foregroundStyle(theme.accent.color)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(profile.title).font(SBFont.ui(13))
+                                    Text(profile.endpoint?.host ?? profile.address)
+                                        .font(SBFont.ui(11.5))
+                                        .foregroundStyle(theme.textSecondary.color)
+                                }
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(10)
+                            .background(originalVault?.id == profile.id ? theme.elevated.color : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Button {
+                        if updateProfile() { selectProfile(nil) }
+                    } label: {
+                        Label("Add profile", systemImage: "plus")
+                    }
+                    .disabled(originalVault == nil)
+                    .padding(8)
                 }
-                Button("Add profile") {
-                    if updateProfile() { selectProfile(nil) }
+                .frame(width: 196)
+                VStack(alignment: .leading, spacing: 16) {
+                    if let labProfile, originalVault?.id == labProfile.id {
+                        Text(labProfile.title).font(SBFont.ui(16).weight(.semibold))
+                        Text(labProfile.address).font(SBFont.mono(13))
+                        Divider1(theme.border)
+                        Text("Userpass · " + labProfile.username).font(SBFont.ui(13))
+                        InsetNote(text: "This profile is available in the test lab for this run only.")
+                    } else {
+                        profileEditor
+                    }
+                    connectionControls
                 }
+                .padding(18)
+                .background(theme.elevated.color.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.border.color))
             }
+        }
+        .onChange(of: vault) {
+            vaultError = nil
+            testResult = nil
+        }
+    }
+
+    private var profileEditor: some View {
+        VStack(alignment: .leading, spacing: 14) {
             FormField(label: "Name") {
                 SBTextField(text: Binding(get: { vault.title }, set: { vault.name = $0 }),
                             placeholder: "Production", font: SBFont.ui(13))
@@ -88,13 +141,11 @@ struct AppearanceView: View {
                 }), placeholder: "https://vault.example.com", font: SBFont.mono(13))
             }
             FormField(label: "Sign in with") {
-                Picker("Sign in with", selection: Binding(get: { vault.useToken }, set: { mode in
+                SegmentedPicker(options: [LoginMethod.userpass, .token], selection: Binding(get: { vault.useToken ? .token : .userpass }, set: { method in
+                    let mode = method == .token
                     if mode != vault.useToken { vault.credential = "" }
                     vault.useToken = mode
-                })) {
-                    Text("Username and password").tag(false)
-                    Text("Token").tag(true)
-                }.labelsHidden()
+                }), label: \.rawValue, title: "Sign in with")
             }
             if !vault.useToken {
                 FormField(label: "Username") {
@@ -104,6 +155,16 @@ struct AppearanceView: View {
             FormField(label: vault.useToken ? "Vault token" : "Vault password") {
                 SBTextField(text: $vault.credential, placeholder: "Required", font: SBFont.ui(13), isSecure: true)
             }
+        }
+    }
+
+    private enum LoginMethod: String, Identifiable {
+        case userpass = "Username and password", token = "Token"
+        var id: Self { self }
+    }
+
+    private var connectionControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Button("Test Connection") {
                     let profile = vault
@@ -121,10 +182,10 @@ struct AppearanceView: View {
                 if testingVault { ProgressView().controlSize(.small) }
                 if let testResult { Text(testResult).foregroundStyle(theme.text.color) }
                 Spacer()
-                if let originalVault {
+                if let originalVault, originalVault.id != labProfile?.id {
                     Button("Remove profile") {
                         profiles.removeAll { $0.id == originalVault.id }
-                        selectProfile(profiles.first)
+                        selectProfile(labProfile ?? profiles.first)
                     }
                 }
             }
@@ -132,10 +193,6 @@ struct AppearanceView: View {
                 InsetNote(text: "Select the new profile in each affected session.")
             }
             if let vaultError { Text(vaultError).foregroundStyle(theme.ansiRed.color) }
-        }
-        .onChange(of: vault) {
-            vaultError = nil
-            testResult = nil
         }
     }
 
@@ -222,7 +279,7 @@ struct AppearanceView: View {
         .onAppear {
             readLoginSetting()
             profiles = VaultProfile.profiles()
-            selectProfile(profiles.first)
+            selectProfile(labProfile ?? profiles.first)
             vaultError = nil
             original = themeStore.snapshot
             didSave = false

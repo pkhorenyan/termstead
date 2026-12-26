@@ -109,7 +109,7 @@ extension SessionStore {
     ///     127.0.0.1:3390 ─▶ rdp                        (lab-rdp; RDP)
     ///                     bastion ─▶ rdp:3389         (lab-rdp-via-bastion)
     static let vaultLab = VaultProfile(id: sampleID("vault-profile"), address: "http://127.0.0.1:8200",
-                                       username: "termstead", credential: "lab")
+                                       username: "termstead", credential: "lab", name: "Lab Vault")
     private static let vaultSession = Session(id: "lab-vault", user: "lab", host: "127.0.0.1", port: 2201,
         icon: .shield, auth: .password, persistentID: sampleID("lab-vault"),
         vault: VaultReference(path: "secret/termstead/direct", profileID: vaultLab.id))
