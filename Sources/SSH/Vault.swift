@@ -22,7 +22,7 @@ struct VaultReference: Codable, Hashable, Sendable {
     }
 }
 
-struct VaultProfile: Codable, Sendable, Equatable {
+struct VaultProfile: Codable, Sendable, Hashable {
     static let account = "vault:profile"
     var id = UUID()
     var address = ""
@@ -32,6 +32,9 @@ struct VaultProfile: Codable, Sendable, Equatable {
 
     var name: String? = nil
     var authMount: String? = nil
+    var oidcRole: String? = nil
+    var usesOIDC: Bool { oidcRole != nil }
+    var mount: String { authMount ?? (usesOIDC ? "oidc" : "userpass") }
     var caCertificate: Data? = nil
     var title: String { name ?? address }
 
@@ -48,7 +51,12 @@ struct VaultProfile: Codable, Sendable, Equatable {
     }
 
     static func save(_ profiles: [Self], in keychain: KeychainStore = .shared) -> Bool {
-        guard let data = try? JSONEncoder().encode(profiles) else { return false }
+        let safe = profiles.map { profile in
+            var profile = profile
+            if profile.usesOIDC { profile.credential = "" }
+            return profile
+        }
+        guard let data = try? JSONEncoder().encode(safe) else { return false }
         return keychain.set(String(decoding: data, as: UTF8.self), for: account)
     }
 
@@ -97,10 +105,16 @@ struct VaultProfile: Codable, Sendable, Equatable {
     }
 
     var valid: Bool {
-        endpoint != nil && Self.validComponent(authMount ?? "userpass") && !credential.isEmpty && (useToken || Self.validComponent(username))
+        guard endpoint != nil, Self.validComponent(mount) else { return false }
+        if let oidcRole { return !useToken && Self.validComponent(oidcRole) }
+        return !credential.isEmpty && (useToken || Self.validComponent(username))
     }
 
     enum Failure: String, LocalizedError {
+        case oidc = "Vault OIDC sign-in failed. Check the role, mount and redirect URI."
+        case callback = "Cannot listen on localhost:8250. Close other Vault sign-in windows and try again."
+        case timeout = "Vault sign-in timed out. Try again."
+        case browser = "Could not open the sign-in page in your browser."
         case profile = "Vault profile missing. Select a profile in Session settings."
         case tls = "Vault TLS verification failed. Check the server certificate."
         case login = "Vault rejected the username or password."
@@ -117,8 +131,11 @@ struct VaultProfile: Codable, Sendable, Equatable {
         var errorDescription: String? { rawValue }
     }
 
-    private struct Login: Decodable {
-        struct Auth: Decodable { let client_token: String }
+    struct Login: Decodable {
+        struct Auth: Decodable {
+            let client_token: String
+            let lease_duration: Int?
+        }
         let auth: Auth
     }
 
@@ -150,14 +167,35 @@ struct VaultProfile: Codable, Sendable, Equatable {
 
     private func read(_ reference: VaultReference?, keyPath: String? = nil,
                       user: String? = nil) async throws -> LoginValues {
+        if usesOIDC {
+            guard valid else { throw Failure.configuration }
+            let token = try await VaultOIDC.shared.token(for: self)
+            try Task.checkCancellation()
+            var authenticated = self
+            authenticated.oidcRole = nil
+            authenticated.useToken = true
+            authenticated.credential = token
+            do {
+                return try await authenticated.readWithToken(reference, keyPath: keyPath, user: user)
+            } catch Failure.token {
+                if reference != nil {
+                    do { _ = try await authenticated.readWithToken(nil, keyPath: nil, user: nil) }
+                    catch Failure.token {
+                        await VaultOIDC.shared.invalidate(self, token: token)
+                        throw Failure.token
+                    }
+                    throw Failure.denied
+                }
+                await VaultOIDC.shared.invalidate(self, token: token)
+                throw Failure.token
+            }
+        }
+        return try await readWithToken(reference, keyPath: keyPath, user: user)
+    }
+
+    private func readWithToken(_ reference: VaultReference?, keyPath: String?, user: String?) async throws -> LoginValues {
         guard valid, let endpoint else { throw Failure.configuration }
-        let config = URLSessionConfiguration.ephemeral
-        config.urlCache = nil
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 15
-        let client = URLSession(configuration: config, delegate: NoRedirect(caCertificate: caCertificate), delegateQueue: nil)
+        let client = makeClient()
         defer { client.finishTasksAndInvalidate() }
 
         func request(_ path: String, token: String? = nil, payload: [String: String]? = nil) async throws -> Data {
@@ -174,15 +212,12 @@ struct VaultProfile: Codable, Sendable, Equatable {
                 request.httpMethod = "POST"
                 request.httpBody = try JSONEncoder().encode(payload)
             }
-            let result: (Data, URLResponse)
-            do { result = try await client.data(for: request) }
-            catch let error as URLError where (-1206 ... -1200).contains(error.errorCode) { throw Failure.tls }
-            catch { throw Failure.unavailable }
+            let result = try await Self.send(request, client: client)
             switch (result.1 as? HTTPURLResponse)?.statusCode {
             case 200: return result.0
             case 400, 401, 403:
                 if token == nil { throw Failure.login }
-                if payload != nil { throw Failure.signing }
+                if payload != nil && (result.1 as? HTTPURLResponse)?.statusCode == 400 { throw Failure.signing }
                 throw useToken ? Failure.token : Failure.denied
             case 404: throw Failure.missing
             default: throw Failure.invalid
@@ -193,7 +228,7 @@ struct VaultProfile: Codable, Sendable, Equatable {
         if useToken {
             token = credential
         } else {
-            let data = try await request("auth/" + (authMount ?? "userpass") + "/login/" + username)
+            let data = try await request("auth/" + mount + "/login/" + username)
             guard let login = try? JSONDecoder().decode(Login.self, from: data) else { throw Failure.invalid }
             token = login.auth.client_token
         }
@@ -232,6 +267,22 @@ struct VaultProfile: Codable, Sendable, Equatable {
             login.username = name
         }
         return login
+    }
+
+    func makeClient() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 15
+        return URLSession(configuration: config, delegate: NoRedirect(caCertificate: caCertificate), delegateQueue: nil)
+    }
+
+    static func send(_ request: URLRequest, client: URLSession) async throws -> (Data, URLResponse) {
+        do { return try await client.data(for: request) }
+        catch let error as URLError where (-1206 ... -1200).contains(error.errorCode) { throw Failure.tls }
+        catch { throw Failure.unavailable }
     }
 
     private final class NoRedirect: NSObject, URLSessionTaskDelegate {

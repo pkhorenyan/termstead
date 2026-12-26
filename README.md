@@ -121,7 +121,7 @@
 - **Server load at a glance.** The status bar shows the CPU, memory, disk and
   network of the Linux server in front, read over the connection already open.
   Click the metrics for details, or enable hover previews in Settings → General.
-- **HashiCorp Vault.** Set up a Vault address and a token or Userpass login
+- **HashiCorp Vault.** Set up a Vault address and a token, Userpass or OIDC login
   in Settings → Integrations. In SSH, SFTP, RDP or VNC session settings,
   choose Vault under Authentication and select a profile. Enter a KV v2 path
   such as `secret/servers/web-01` and the field name, usually `password`.
@@ -129,6 +129,13 @@
   and SFTP, choose **Vault → SSH Certificate** to sign the public key alongside your
   private key. Set the SSH mount and signing role. The server must trust the
   Vault SSH CA. Termstead requests a fresh certificate on each connection.
+  For OIDC, enter the mount and role and use **Sign in with Browser**.
+  Register `http://localhost:8250/oidc/callback` with Vault and the identity
+  provider. Termstead shares the token in memory across the profile’s tabs
+  and opens the browser for the next login after expiry.
+  To try the sample session `lab-vault-oidc`, run `TestLab/lab.sh up` and
+  then `TestLab/oidc.sh`. The optional local provider signs in a synthetic
+  user automatically and runs until you stop the script.
   Advanced profile settings allow a custom Userpass mount and CA certificate.
   Profiles live in Keychain. Use HTTPS outside the local test lab.
 - **Passwords and key passphrases in the Keychain**, entered for you when ssh

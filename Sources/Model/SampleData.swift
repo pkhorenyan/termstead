@@ -110,6 +110,10 @@ extension SessionStore {
     ///                     bastion ─▶ rdp:3389         (lab-rdp-via-bastion)
     static let vaultLab = VaultProfile(id: sampleID("vault-profile"), address: "http://127.0.0.1:8200",
                                        username: "termstead", credential: "lab", name: "Lab Vault")
+    static let oidcLab = VaultProfile(id: sampleID("vault-oidc-profile"), address: "http://127.0.0.1:8200",
+                                      name: "Lab Vault OIDC", oidcRole: "termstead")
+    static let labVaultProfiles = [vaultLab, oidcLab]
+
     private static let vaultSession = Session(id: "lab-vault", user: "lab", host: "127.0.0.1", port: 2201,
         icon: .shield, auth: .password, persistentID: sampleID("lab-vault"),
         vault: VaultReference(path: "secret/termstead/direct", profileID: vaultLab.id))
@@ -120,12 +124,13 @@ extension SessionStore {
         vault: VaultReference(path: "ssh", profileID: vaultLab.id, signingRole: "termstead"))
 
     static func labVaultProfile(for session: Session) -> VaultProfile? {
-        guard DevelopmentLaunch.isActive, session.vault?.profileID == vaultLab.id,
+        guard DevelopmentLaunch.isActive,
+              let lab = labVaultProfiles.first(where: { $0.id == session.vault?.profileID }),
               session.host == "127.0.0.1" else { return nil }
         switch session.kind {
-        case .ssh, .sftp: return session.port == 2201 ? vaultLab : nil
-        case .rdp: return session.port == 3390 ? vaultLab : nil
-        case .vnc: return session.port == 5901 ? vaultLab : nil
+        case .ssh, .sftp: return session.port == 2201 ? lab : nil
+        case .rdp: return session.port == 3390 ? lab : nil
+        case .vnc: return session.port == 5901 ? lab : nil
         default: return nil
         }
     }
@@ -140,8 +145,12 @@ extension SessionStore {
         signedSFTP.id = "lab-vault-sftp"
         signedSFTP.persistentID = sampleID(signedSFTP.id)
         signedSFTP.icon = .drive
+        var oidc = vaultCertificate
+        oidc.id = "lab-vault-oidc"
+        oidc.persistentID = sampleID(oidc.id)
+        oidc.vault?.profileID = oidcLab.id
         let sessions = [
-            sftp, signedSFTP,
+            sftp, signedSFTP, oidc,
             labS3, labBuckets, vaultSession, vaultCertificate,
             Session(id: "lab-direct", user: "lab", host: "127.0.0.1", port: 2201,
                     icon: .server, auth: .key, keyPath: key),
@@ -206,7 +215,7 @@ extension SessionStore {
         ]
         let group = SessionGroup(id: "testlab", name: "Test lab", colorID: nil, children: [
             .group(SessionGroup(id: "testlab-direct", name: "Direct", colorID: "mint", children: [
-                .session("lab-direct"), .session("lab-vault"), .session("lab-vault-cert"), .session("lab-vault-sftp"), .session("lab-direct-password"), .session("lab-direct-passphrase"), .session("lab-sftp"),
+                .session("lab-direct"), .session("lab-vault"), .session("lab-vault-cert"), .session("lab-vault-oidc"), .session("lab-vault-sftp"), .session("lab-direct-password"), .session("lab-direct-passphrase"), .session("lab-sftp"),
                 .session("lab-s3"), .session("lab-s3-buckets"),
                 .session("lab-rdp"), .session("lab-vnc"), .session("lab-vnc-ssh"), .session("lab-vnc-tls"), .session("lab-telnet"), .session("lab-telnet-via-bastion"),
             ])),

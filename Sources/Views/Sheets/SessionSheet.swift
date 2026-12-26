@@ -47,7 +47,7 @@ struct SessionSheet: View {
     }
     @State private var profileID: UUID?
     @State private var testingVault = false
-    @State private var accessResult: Result<Void, Error>?
+    @State private var accessResult: Result<Void, any Error>?
     @State private var removePassword = false
     private var vaultProfile: VaultProfile? { profiles.first { $0.id == profileID } }
 
@@ -704,7 +704,7 @@ struct SessionSheet: View {
                 }
                 if let vaultProfile {
                     Text(vaultProfile.address).font(SBFont.ui(12)).foregroundStyle(theme.textSecondary.color)
-                    if vaultProfile.id == SessionStore.vaultLab.id {
+                    if SessionStore.labVaultProfiles.contains(where: { $0.id == vaultProfile.id }) {
                         InsetNote(text: "Lab Vault is available only for local test servers.")
                     }
                     if kind.usesSSHAuthentication {
@@ -741,7 +741,7 @@ struct SessionSheet: View {
                         }
                     }
                     HStack {
-                        Button("Test Access") {
+                        Button(vaultProfile.usesOIDC ? "Sign in & Test Access" : "Test Access") {
                             guard let reference = vaultReference else { return }
                             testingVault = true
                             Task {
@@ -1154,7 +1154,7 @@ struct SessionSheet: View {
                 (saved || !s3Secret.isEmpty))) && s3.valid
         }
         if vaultReference?.signsKey == true && (user.isEmpty || keyPath.isEmpty) { return false }
-        if vaultEnabled && profileID == SessionStore.vaultLab.id {
+        if vaultEnabled && SessionStore.labVaultProfiles.contains(where: { $0.id == profileID }) {
             let expectedPort = kind == .rdp ? 3390 : kind == .vnc ? 5901 : 2201
             if host != "127.0.0.1" || Int(port) != expectedPort { return false }
         }
@@ -1170,7 +1170,7 @@ struct SessionSheet: View {
         guard !didLoad else { return }
         didLoad = true
         if DevelopmentLaunch.isActive && UserDefaults.standard.bool(forKey: "sb-sample") {
-            profiles.insert(SessionStore.vaultLab, at: 0)
+            profiles = SessionStore.labVaultProfiles
         }
         profileID = profiles.first?.id
 
@@ -1204,7 +1204,7 @@ struct SessionSheet: View {
             if let reference = session.vault {
                 useVault = true
                 profileID = reference.profileID
-                if reference.profileID != SessionStore.vaultLab.id { loadVaultProfiles() }
+                if !SessionStore.labVaultProfiles.contains(where: { $0.id == reference.profileID }) { loadVaultProfiles() }
                 signing = reference.signsKey
                 signingMount = signing ? reference.path : "ssh"
                 signingRole = reference.signingRole ?? ""

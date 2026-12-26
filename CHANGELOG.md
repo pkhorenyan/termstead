@@ -9,6 +9,9 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Sign in to Vault via OIDC in the system browser. Profiles share an in-memory
+  token across sessions and request a new login after expiry.
+
 - Review hosts from ~/.ssh/config alongside session files in the Import dialog.
   The empty sidebar opens this dialog from a single Import button.
 

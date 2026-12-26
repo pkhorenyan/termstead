@@ -81,10 +81,11 @@ struct AppearanceView: View {
     private var vaultDirty: Bool { vault != (originalVault ?? VaultProfile(id: vault.id)) }
     @State private var vaultError: String?
 
-    private var labProfile: VaultProfile? {
+    private var labProfiles: [VaultProfile] {
         DevelopmentLaunch.isActive && UserDefaults.standard.bool(forKey: "sb-sample")
-            ? SessionStore.vaultLab : nil
+            ? SessionStore.labVaultProfiles : []
     }
+    private var labProfile: VaultProfile? { labProfiles.first }
 
     private var integrationsTab: some View {
         section("HashiCorp Vault") {
@@ -96,6 +97,7 @@ struct AppearanceView: View {
                     Button("Load profiles", action: unlockProfiles)
                 }
                 if let vaultError { Text(vaultError).foregroundStyle(theme.ansiRed.color) }
+                if !labProfiles.isEmpty { vaultProfiles }
             } else {
                 vaultProfiles
             }
@@ -106,7 +108,7 @@ struct AppearanceView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 22) {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach((labProfile.map { [$0] } ?? []) + profiles, id: \.id) { profile in
+                    ForEach(labProfiles + profiles, id: \.id) { profile in
                         Button {
                             if updateProfile() { selectProfile(profile) }
                         } label: {
@@ -137,7 +139,7 @@ struct AppearanceView: View {
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(theme.elevated.color, in: RoundedRectangle(cornerRadius: 8))
-                    } else {
+                    } else if !profilesLocked {
                         Button {
                             if updateProfile() { selectProfile(nil) }
                         } label: {
@@ -148,11 +150,11 @@ struct AppearanceView: View {
                 }
                 .frame(width: 196)
                 VStack(alignment: .leading, spacing: 16) {
-                    if let labProfile, originalVault?.id == labProfile.id {
+                    if let labProfile = labProfiles.first(where: { $0.id == originalVault?.id }) {
                         Text(labProfile.title).font(SBFont.ui(16).weight(.semibold))
                         Text(labProfile.address).font(SBFont.mono(13))
                         Divider1(theme.border)
-                        Text("Userpass · " + labProfile.username).font(SBFont.ui(13))
+                        Text(labProfile.usesOIDC ? "OIDC · " + (labProfile.oidcRole ?? "") : "Userpass · " + labProfile.username).font(SBFont.ui(13))
                         InsetNote(text: "This profile is available in the test lab for this run only.")
                     } else {
                         profileEditor
@@ -205,23 +207,42 @@ struct AppearanceView: View {
                 }
             }
             FormField(label: "Sign in with") {
-                SegmentedPicker(options: [LoginMethod.userpass, .token], selection: Binding(get: { vault.useToken ? .token : .userpass }, set: { method in
-                    let mode = method == .token
-                    if mode != vault.useToken { vault.credential = "" }
-                    vault.useToken = mode
+                SegmentedPicker(options: LoginMethod.allCases, selection: Binding<LoginMethod>(get: {
+                    if vault.usesOIDC { return .oidc }
+                    return vault.useToken ? .token : .userpass
+                }, set: { method in
+                    vault.credential = ""
+                    vault.authMount = nil
+                    vault.useToken = method == .token
+                    vault.oidcRole = method == .oidc ? "" : nil
                 }), label: \.rawValue, title: "Sign in with")
             }
-            if !vault.useToken {
-                FormField(label: "Username") {
-                    SBTextField(text: $vault.username, placeholder: "Vault username", font: SBFont.ui(13))
+            if vault.usesOIDC {
+                HStack {
+                    FormField(label: "OIDC mount") {
+                        SBTextField(text: Binding(get: { vault.authMount ?? "" },
+                                                 set: { vault.authMount = $0.isEmpty ? nil : $0 }),
+                                    placeholder: "oidc", font: SBFont.mono(13))
+                    }
+                    FormField(label: "Role") {
+                        SBTextField(text: Binding(get: { vault.oidcRole ?? "" }, set: { vault.oidcRole = $0 }),
+                                    placeholder: "developers", font: SBFont.ui(13))
+                    }
                 }
-            }
-            FormField(label: vault.useToken ? "Vault token" : "Vault password") {
-                SBTextField(text: $vault.credential, placeholder: "Required", font: SBFont.ui(13), isSecure: true)
+                InsetNote(text: "Allow this redirect URI in Vault and your identity provider. " + VaultOIDC.redirect)
+            } else {
+                if !vault.useToken {
+                    FormField(label: "Username") {
+                        SBTextField(text: $vault.username, placeholder: "Vault username", font: SBFont.ui(13))
+                    }
+                }
+                FormField(label: vault.useToken ? "Vault token" : "Vault password") {
+                    SBTextField(text: $vault.credential, placeholder: "Required", font: SBFont.ui(13), isSecure: true)
+                }
             }
             DisclosureGroup("Advanced") {
                 VStack(alignment: .leading, spacing: 12) {
-                    if !vault.useToken {
+                    if !vault.useToken && !vault.usesOIDC {
                         FormField(label: "Userpass mount") {
                             SBTextField(text: Binding(get: { vault.authMount ?? "" },
                                                      set: { vault.authMount = $0.isEmpty ? nil : $0 }),
@@ -242,15 +263,15 @@ struct AppearanceView: View {
         }
     }
 
-    private enum LoginMethod: String, Identifiable {
-        case userpass = "Username and password", token = "Token"
+    private enum LoginMethod: String, Identifiable, CaseIterable {
+        case userpass = "Username and password", token = "Token", oidc = "OIDC"
         var id: Self { self }
     }
 
     private var connectionControls: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Button("Test Connection") {
+                Button(vault.usesOIDC ? "Sign in with Browser" : "Test Connection") {
                     let profile = vault
                     vaultError = nil
                     testResult = nil
@@ -261,12 +282,12 @@ struct AppearanceView: View {
                             try await profile.testConnection()
                             if vault == profile { testResult = "Connected" }
                         } catch {
-                            if vault == profile { vaultError = error.localizedDescription }
+                            if vault == profile && !(error is CancellationError) { vaultError = error.localizedDescription }
                         }
                     }
                 }.disabled(!vault.valid || testingVault)
                 if testingVault { ProgressView().controlSize(.small) }
-                if let testResult { Text(testResult).foregroundStyle(theme.ansiGreen.color) }
+                if let testResult, !vault.usesOIDC { Text(testResult).foregroundStyle(theme.ansiGreen.color) }
                 Spacer()
                 if originalVault == nil {
                     if !profiles.isEmpty || labProfile != nil {
@@ -279,10 +300,21 @@ struct AppearanceView: View {
                                                     horizontalPadding: 14, fontSize: 13))
                     .opacity(vault.valid && vault.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? 1 : 0.45)
                     .disabled(!vault.valid || vault.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false)
-                } else if let originalVault, originalVault.id != labProfile?.id {
+                } else if let originalVault, !labProfiles.contains(where: { $0.id == originalVault.id }) {
                     Button("Remove profile") {
                         profiles.removeAll { $0.id == originalVault.id }
                         selectProfile(labProfile ?? profiles.first)
+                    }
+                }
+            }
+            if vault.usesOIDC {
+                HStack {
+                    if let testResult { Text(testResult).foregroundStyle(theme.ansiGreen.color) }
+                    Spacer()
+                    Button(testingVault ? "Cancel sign-in" : "Sign out") {
+                        let profile = vault
+                        Task { await VaultOIDC.shared.signOut(profile) }
+                        testResult = nil
                     }
                 }
             }
@@ -305,6 +337,9 @@ struct AppearanceView: View {
         guard VaultProfile.save(profiles) else {
             vaultError = "Could not save Vault profiles in Keychain."
             return false
+        }
+        for old in savedProfiles where old.usesOIDC && !profiles.contains(old) {
+            Task { await VaultOIDC.shared.signOut(old) }
         }
         savedProfiles = profiles
         return true
