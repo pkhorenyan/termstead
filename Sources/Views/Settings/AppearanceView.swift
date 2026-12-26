@@ -35,15 +35,17 @@ struct AppearanceView: View {
     @State private var savedProfiles: [VaultProfile] = []
     @State private var profilesLocked = false
 
-    private func unlockProfiles() {
+    private func unlockProfiles() -> Bool {
+        guard profilesLocked else { return true }
         guard let stored = VaultProfile.readProfiles() else {
             vaultError = "Could not read Vault profiles from Keychain."
-            return
+            return false
         }
         profiles = stored
         savedProfiles = stored
         profilesLocked = false
-        selectProfile(profiles.first ?? labProfile)
+        vaultError = nil
+        return true
     }
     @Environment(SessionStore.self) private var sessionStore
     @State private var removingProfile: VaultProfile?
@@ -83,6 +85,7 @@ struct AppearanceView: View {
             vaultError = "Enter a name, HTTPS address and valid Vault credentials."
             return false
         }
+        guard unlockProfiles() else { return false }
         guard !profiles.contains(where: { $0.id != originalVault?.id && $0.title.caseInsensitiveCompare(name) == .orderedSame }) else {
             vaultError = "Choose a unique profile name."
             return false
@@ -111,13 +114,12 @@ struct AppearanceView: View {
                     Text("Saved profiles are stored in Keychain.")
                         .font(SBFont.ui(13)).foregroundStyle(theme.textSecondary.color)
                     Spacer()
-                    Button("Load profiles", action: unlockProfiles)
+                    Button("Load profiles") {
+                        if unlockProfiles(), !vaultDirty { selectProfile(profiles.first ?? labProfile) }
+                    }
                 }
-                if let vaultError { Text(vaultError).foregroundStyle(theme.ansiRed.color) }
-                if !labProfiles.isEmpty { vaultProfiles }
-            } else {
-                vaultProfiles
             }
+            vaultProfiles
         }
     }
 
@@ -156,7 +158,7 @@ struct AppearanceView: View {
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(theme.elevated.color, in: RoundedRectangle(cornerRadius: 8))
-                    } else if !profilesLocked {
+                    } else {
                         Button {
                             if updateProfile() { selectProfile(nil) }
                         } label: {
@@ -371,13 +373,17 @@ struct AppearanceView: View {
     }
 
     private func saveProfiles() -> Bool {
-        guard !profilesLocked else { return true }
+        // A fresh draft may be the first action that needs the saved list.
+        // updateProfile loads it before checking names, preserving the draft on failure.
+        let alreadyLoaded = !profilesLocked
         guard updateProfile() else { return false }
         guard profiles != savedProfiles else { return true }
-        let current = KeychainStore.shared.contains(VaultProfile.account) ? VaultProfile.readProfiles() : []
-        guard current == savedProfiles else {
-            vaultError = "Vault profiles changed elsewhere. Reopen Settings to refresh the list."
-            return false
+        if alreadyLoaded {
+            let current = KeychainStore.shared.contains(VaultProfile.account) ? VaultProfile.readProfiles() : []
+            guard current == savedProfiles else {
+                vaultError = "Vault profiles changed elsewhere. Reopen Settings to refresh the list."
+                return false
+            }
         }
         guard VaultProfile.save(profiles) else {
             vaultError = "Could not save Vault profiles in Keychain."

@@ -42,6 +42,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Create a Vault profile without first clicking Load profiles in Settings.
+
 - Queue browser logins across Vault profiles and cancel pending sign-in when the last waiting tab closes.
 - Refresh Vault credentials on automatic VNC reconnect and clear stale access checks after SSH username or key changes.
 
