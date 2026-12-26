@@ -36,11 +36,15 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Show Password, Key and Vault in that order for SSH and SFTP sessions.
+
 - Show supported session formats in a compact list with file extensions and CSV requirements.
 
 - Export sessions as `.trstdsessions` files. Older `.termstead` exports remain readable.
 
 ### Fixed
+
+- Use the entered SSH or SFTP password immediately on Save & connect and Save & reconnect, even with Keychain saving disabled. Report password storage failures.
 
 - Create a Vault profile without first clicking Load profiles in Settings.
 

@@ -58,14 +58,14 @@ struct SessionSheet: View {
     private var vaultProfile: VaultProfile? { profiles.first { $0.id == profileID } }
 
     private enum Authentication: String, Identifiable {
-        case key = "Key", password = "Password", vault = "Vault"
+        case password = "Password", key = "Key", vault = "Vault"
         var id: Self { self }
     }
 
     private var authentication: some View {
         VStack(alignment: .leading, spacing: 6) {
             FormLabel("Authentication")
-            SegmentedPicker(options: kind.usesSSHAuthentication ? [.key, .password, .vault] : [.password, .vault],
+            SegmentedPicker(options: kind.usesSSHAuthentication ? [.password, .key, .vault] : [.password, .vault],
                             selection: Binding<Authentication>(get: {
                 if vaultEnabled { return .vault }
                 return kind.usesSSHAuthentication && authMode == .key ? .key : .password
@@ -224,7 +224,7 @@ struct SessionSheet: View {
         .frame(width: 820, height: 648)
         .background(theme.chrome.color)
         .onAppear(perform: load)
-        .alert("Could not save S3 credentials in Keychain.", isPresented: $keychainFailure) {
+        .alert("Could not save credentials in Keychain.", isPresented: $keychainFailure) {
             Button("OK") {}
         }
         .alert("Reconnect open tabs?", isPresented: $confirmsReconnect) {
@@ -782,6 +782,11 @@ struct SessionSheet: View {
                 secretField(label: "Password", text: $password, placeholder: "Ask on connect",
                             account: sessionPasswordAccount)
                 keychainToggle
+                if kind.usesSSHAuthentication && !saveToKeychain && !password.isEmpty {
+                    InsetNote(text: isEditing
+                        ? "Save & reconnect uses this password once. Save alone discards it."
+                        : "Save & connect uses this password once. Save alone discards it.")
+                }
             }
         }
         .onChange(of: vaultReference) { resetAccessTest() }
@@ -1269,22 +1274,27 @@ struct SessionSheet: View {
 
     /// Writes what was typed; leaves alone what was not. Also keeps the
     /// Keychain in step with a rename and with hops that were removed.
-    private func storeSecrets(for sessionID: String, identity: UUID) {
+    private func storeSecrets(for sessionID: String, identity: UUID) -> Bool {
         let keychain = KeychainStore.shared
+        let replacing = saveToKeychain && !vaultEnabled && kind != .s3 && !password.isEmpty &&
+            (authMode == .password || (!kind.hasTerminal && !kind.usesSSHAuthentication))
+        let account = SSHLaunch.sessionPasswordAccount(sessionID)
+        if replacing && !keychain.set(password, for: account) { return false }
         if let editingSessionID {
-            keychain.move(SSHLaunch.sessionPasswordAccount(editingSessionID),
-                          to: SSHLaunch.sessionPasswordAccount(sessionID))
+            let previous = SSHLaunch.sessionPasswordAccount(editingSessionID)
+            if replacing {
+                if previous != account { keychain.delete(previous) }
+            } else {
+                keychain.move(previous, to: account)
+            }
             let kept = Set(jumps.map(\.id))
             for hop in sessionStore.session(editingSessionID)?.jumps ?? [] where !kept.contains(hop.id) {
                 keychain.delete(SSHLaunch.hopPasswordAccount(hop.id))
             }
         }
         if vaultEnabled && removePassword { keychain.delete(SSHLaunch.sessionPasswordAccount(sessionID)) }
-        guard saveToKeychain else { return }
+        guard saveToKeychain else { return true }
 
-        if !vaultEnabled, kind != .s3, authMode == .password || (!kind.hasTerminal && !kind.usesSSHAuthentication), !password.isEmpty {
-            keychain.set(password, for: SSHLaunch.sessionPasswordAccount(sessionID))
-        }
         if kind.usesSSHAuthentication, authMode == .key, !passphrase.isEmpty, let passphraseAccount {
             keychain.set(passphrase, for: passphraseAccount)
         }
@@ -1301,6 +1311,7 @@ struct SessionSheet: View {
                 keychain.set(secret, for: SSHLaunch.hopPasswordAccount(hop.id))
             }
         }
+        return true
     }
 
     private func save(thenConnect: Bool) {
@@ -1379,7 +1390,10 @@ struct SessionSheet: View {
                 KeychainStore.shared.delete(S3Options.tokenAccount(identity))
             }
         }
-        storeSecrets(for: trimmedName, identity: identity)
+        guard storeSecrets(for: trimmedName, identity: identity) else {
+            keychainFailure = true
+            return
+        }
         if let editingSessionID {
             sessionStore.applySessionEdits(originalID: editingSessionID,
                                            updated: session, parentID: parentID)
@@ -1398,10 +1412,13 @@ struct SessionSheet: View {
         close()
 
         guard thenConnect, let savedID else { return }
+        // Use the form value for this login even if Keychain just saved it.
+        let oneTimePassword = kind.usesSSHAuthentication && !vaultEnabled && authMode == .password &&
+            !password.isEmpty ? password : nil
         if isEditing {
-            connectionStore.reconnect(sessionID: savedID, in: sessionStore)
+            connectionStore.reconnect(sessionID: savedID, in: sessionStore, oneTimePassword: oneTimePassword)
         } else {
-            connectionStore.connect(sessionID: savedID, in: sessionStore, newTab: true)
+            connectionStore.connect(sessionID: savedID, in: sessionStore, newTab: true, oneTimePassword: oneTimePassword)
         }
     }
 

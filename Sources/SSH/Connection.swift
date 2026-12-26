@@ -349,12 +349,20 @@ final class Connection: Identifiable {
     @ObservationIgnored var onPaste: ((String) -> Void)?
 
     /// Starts ssh with `plan`, or restarts it after it exited.
-    func start(_ plan: SSHLaunchPlan) {
+    func start(_ plan: SSHLaunchPlan, oneTimePassword: String? = nil) {
         guard !didClose else { return }
         self.plan = plan
+        // Keep one-time input out of the saved plan and subsequent retries.
+        let supplied: [String: String]
+        if let oneTimePassword, plan.target.auth == .password, plan.target.vault == nil,
+           let account = plan.target.passwordAccount {
+            supplied = [account: oneTimePassword]
+        } else {
+            supplied = [:]
+        }
         let endpoints = plan.hops + [plan.target]
         guard endpoints.contains(where: { $0.vault != nil }) else {
-            launchSSH(plan, passwords: [:])
+            launchSSH(plan, passwords: supplied)
             return
         }
         state = .running
@@ -364,7 +372,7 @@ final class Connection: Identifiable {
             do {
                 var resolved = plan
                 var certificates: [String: String] = [:]
-                var passwords: [String: String] = [:]
+                var passwords = supplied
                 for (index, endpoint) in endpoints.enumerated() {
                     guard let reference = endpoint.vault else { continue }
                     let keyPath: String?
@@ -434,7 +442,7 @@ final class Connection: Identifiable {
             var extra: [String: String] = [:]
             if !passwords.isEmpty || AskpassServer.hasStoredSecrets(for: plan, keychain: keychain) {
                 guard let server = AskpassServer(directory: directory, matcher: AskpassMatcher(plan: plan),
-                                                 keychain: keychain, vaultPasswords: passwords) else {
+                                                 keychain: keychain, suppliedPasswords: passwords) else {
                     throw VaultProfile.Failure.configuration
                 }
                 askpass = server

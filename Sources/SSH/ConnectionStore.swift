@@ -430,7 +430,7 @@ final class ConnectionStore {
     /// Double-click, Return, "Connect": brings the session's running tab to the
     /// front if there is one, and only otherwise opens another. `newTab` always
     /// opens another — a second shell on the same server is a normal thing to want.
-    func connect(sessionID: String, in store: SessionStore, newTab: Bool = false) {
+    func connect(sessionID: String, in store: SessionStore, newTab: Bool = false, oneTimePassword: String? = nil) {
         guard let session = store.session(sessionID) else { return }
         if !newTab, let existing = liveTab(for: session) {
             activeID = existing.id
@@ -438,7 +438,7 @@ final class ConnectionStore {
         }
         let connection = makeConnection(for: session)
         add(connection)
-        start(connection, session: session, in: store)
+        start(connection, session: session, in: store, oneTimePassword: oneTimePassword)
     }
 
     private func makeConnection(for session: Session) -> Connection {
@@ -447,7 +447,7 @@ final class ConnectionStore {
                    sessionIdentity: session.persistentID)
     }
 
-    private func start(_ connection: Connection, session: Session, in store: SessionStore) {
+    private func start(_ connection: Connection, session: Session, in store: SessionStore, oneTimePassword: String?) {
         // Before it starts, so the log has the login too.
         if session.kind == .s3 {
             do {
@@ -496,7 +496,7 @@ final class ConnectionStore {
             return
         }
         do {
-            connection.start(try Self.launchPlan(for: session, in: store))
+            connection.start(try Self.launchPlan(for: session, in: store), oneTimePassword: oneTimePassword)
         } catch {
             connection.fail(String(describing: error))
         }
@@ -585,11 +585,11 @@ final class ConnectionStore {
     }
 
     /// Replace each tab in its existing slot and retain the selection in every pane.
-    func reconnect(sessionID: String, in store: SessionStore) {
+    func reconnect(sessionID: String, in store: SessionStore, oneTimePassword: String? = nil) {
         guard let session = store.session(sessionID) else { return }
         let old = reconnectableTabs(for: session)
         guard !old.isEmpty else {
-            connect(sessionID: sessionID, in: store, newTab: true)
+            connect(sessionID: sessionID, in: store, newTab: true, oneTimePassword: oneTimePassword)
             return
         }
         var replacements: [UUID: Connection] = [:]
@@ -615,7 +615,9 @@ final class ConnectionStore {
             parkedWorkspaces[key] = parked
         }
         for previous in old {
-            if let fresh = replacements[previous.id] { start(fresh, session: session, in: store) }
+            if let fresh = replacements[previous.id] {
+                start(fresh, session: session, in: store, oneTimePassword: oneTimePassword)
+            }
         }
         updateLoadWatches()
     }

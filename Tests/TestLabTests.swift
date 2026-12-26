@@ -88,14 +88,14 @@ final class TestLabTests {
     /// input typed while ssh is still authenticating can be discarded.
     /// `then` runs on the live connection before it is closed.
     private func expectShell(on id: String, reaching host: String,
-                             customPlan: SSHLaunchPlan? = nil,
+                             customPlan: SSHLaunchPlan? = nil, oneTimePassword: String? = nil,
                              then: ((Connection) async throws -> Void)? = nil) async throws {
         let connection = Connection(sessionID: id, title: id, address: "", keyDescription: "",
                                     keychain: keychain)
         if let session = sessions[id], session.vault != nil {
             connection.startVault(session, plan: try plan(id))
         } else {
-            connection.start(try customPlan ?? plan(id))
+            connection.start(try customPlan ?? plan(id), oneTimePassword: oneTimePassword)
         }
         defer { connection.close() }
 
@@ -184,6 +184,12 @@ final class TestLabTests {
 
     @Test func twoJumpsTypedOut() async throws {
         try await expectShell(on: "lab-db-2-jumps-typed", reaching: "db")
+    }
+
+    @Test func oneTimePasswordWorksWithoutSaving() async throws {
+        let id = "lab-direct-password"
+        try await expectShell(on: id, reaching: "direct", oneTimePassword: "lab")
+        #expect(!keychain.contains(SSHLaunch.sessionPasswordAccount(id)))
     }
 
     @Test func passwordFromTheKeychain() async throws {
