@@ -46,6 +46,10 @@ struct AppearanceView: View {
 
     private func updateProfile() -> Bool {
         guard vaultDirty else { return true }
+        guard vault.endpoint != nil else {
+            vaultError = "Enter a hostname or IP address, optionally with a port. Use HTTPS."
+            return false
+        }
         guard vault.valid, let name = vault.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
             vaultError = "Enter a name, HTTPS address and valid Vault credentials."
             return false
@@ -55,6 +59,7 @@ struct AppearanceView: View {
             return false
         }
         if let originalVault, originalVault.address != vault.address { vault.id = UUID() }
+        vault.address = vault.endpoint?.absoluteString ?? vault.address
         vault.name = name
         profiles.removeAll { $0.id == originalVault?.id }
         profiles.append(vault)
@@ -145,9 +150,16 @@ struct AppearanceView: View {
             }
             FormField(label: "Vault address") {
                 SBTextField(text: Binding(get: { vault.address }, set: { address in
-                    if address != vault.address { vault.credential = "" }
+                    if originalVault != nil && address != vault.address { vault.credential = "" }
                     vault.address = address
-                }), placeholder: "https://vault.example.com", font: SBFont.mono(13))
+                }), placeholder: "vault.example.com:8200", font: SBFont.mono(13))
+                if !vault.address.isEmpty && vault.endpoint == nil {
+                    Text("Enter a hostname or IP address with an optional port. Use HTTPS.")
+                        .font(SBFont.ui(12)).foregroundStyle(theme.ansiRed.color)
+                } else if let endpoint = vault.endpoint, !vault.address.contains("://") {
+                    Text(endpoint.absoluteString).font(SBFont.mono(12))
+                        .foregroundStyle(theme.textSecondary.color)
+                }
             }
             FormField(label: "Sign in with") {
                 SegmentedPicker(options: [LoginMethod.userpass, .token], selection: Binding(get: { vault.useToken ? .token : .userpass }, set: { method in
@@ -200,6 +212,7 @@ struct AppearanceView: View {
                     }
                     .buttonStyle(PrimaryButtonStyle(theme: theme, height: 32,
                                                     horizontalPadding: 14, fontSize: 13))
+                    .opacity(vault.valid && vault.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? 1 : 0.45)
                     .disabled(!vault.valid || vault.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false)
                 } else if let originalVault, originalVault.id != labProfile?.id {
                     Button("Remove profile") {
