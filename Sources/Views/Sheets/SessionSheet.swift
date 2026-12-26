@@ -34,6 +34,17 @@ struct SessionSheet: View {
     @State private var authMode: SessionAuth = .password
     @State private var keyPath = Session.defaultKeyPath
     @State private var password = ""
+    @State private var useVault = false
+    @State private var vaultProfile: VaultProfile.Summary?
+    @State private var vaultPath = ""
+    @State private var vaultField = "password"
+    private var vaultEnabled: Bool {
+        useVault && (kind == .rdp || kind == .vnc || (kind.usesSSHAuthentication && authMode == .password))
+    }
+    private var vaultReference: VaultReference? {
+        guard vaultEnabled, let vaultProfile else { return nil }
+        return VaultReference(path: vaultPath, field: vaultField, profileID: vaultProfile.id)
+    }
     @State private var passphrase = ""
     @State private var saveToKeychain = true
     @State private var pinToTop = false
@@ -641,9 +652,27 @@ struct SessionSheet: View {
 
     private var passwordFields: some View {
         VStack(alignment: .leading, spacing: 12) {
-            secretField(label: "Password", text: $password, placeholder: "Ask on connect",
-                        account: sessionPasswordAccount)
-            keychainToggle
+            checkbox("Use Vault", isOn: $useVault)
+            if useVault {
+                if let vaultProfile {
+                    Text(vaultProfile.address).font(SBFont.ui(12)).foregroundStyle(theme.textSecondary.color)
+                    FormField(label: "KV v2 secret path") {
+                        SBTextField(text: $vaultPath, placeholder: "secret/servers/web-01", font: SBFont.mono(13))
+                    }
+                    FormField(label: "Password field") {
+                        SBTextField(text: $vaultField, placeholder: "password", font: SBFont.ui(13))
+                    }
+                    if !jumps.isEmpty {
+                        InsetNote(text: "Vault supplies the target password. Set each jump host’s authentication separately.")
+                    }
+                } else {
+                    InsetNote(text: "Set up Vault in Settings → Integrations first.")
+                }
+            } else {
+                secretField(label: "Password", text: $password, placeholder: "Ask on connect",
+                            account: sessionPasswordAccount)
+                keychainToggle
+            }
         }
     }
 
@@ -1021,7 +1050,7 @@ struct SessionSheet: View {
                 (s3.isAnonymous || (!accessKey.trimmingCharacters(in: .whitespaces).isEmpty &&
                 (saved || !s3Secret.isEmpty))) && s3.valid
         }
-        return !host.trimmingCharacters(in: .whitespaces).isEmpty
+        return (!vaultEnabled || vaultReference?.valid == true) && !host.trimmingCharacters(in: .whitespaces).isEmpty
             && (!vncFileAccessEnabled || kind != .vnc ||
                 ((1...65535).contains(Int(vncFilePort) ?? 0)
                  && !vncFileAccess.user.trimmingCharacters(in: .whitespaces).isEmpty))
@@ -1032,6 +1061,7 @@ struct SessionSheet: View {
     private func load() {
         guard !didLoad else { return }
         didLoad = true
+        vaultProfile = VaultProfile.summary()
 
         switch mode {
         case .create(let parent):
@@ -1060,6 +1090,14 @@ struct SessionSheet: View {
             pinToTop = sessionStore.isPinned(id)
             logs = session.logs
             authMode = session.auth
+            if let reference = session.vault {
+                useVault = true
+                vaultPath = reference.path
+                vaultField = reference.field
+                if let lab = SessionStore.labVaultProfile(for: session) {
+                    vaultProfile = .init(id: lab.id, address: lab.address)
+                }
+            }
             keyPath = session.keyPath
             jumps = session.jumps
             forwards = session.forwards
@@ -1115,7 +1153,7 @@ struct SessionSheet: View {
         }
         guard saveToKeychain else { return }
 
-        if kind != .s3, authMode == .password || (!kind.hasTerminal && !kind.usesSSHAuthentication), !password.isEmpty {
+        if !vaultEnabled, kind != .s3, authMode == .password || (!kind.hasTerminal && !kind.usesSSHAuthentication), !password.isEmpty {
             keychain.set(password, for: SSHLaunch.sessionPasswordAccount(sessionID))
         }
         if kind.usesSSHAuthentication, authMode == .key, !passphrase.isEmpty, let passphraseAccount {
@@ -1156,6 +1194,7 @@ struct SessionSheet: View {
             colorID: colorID
         )
         session.kind = kind
+        session.vault = vaultReference
         session.persistentID = editingSessionID.flatMap { sessionStore.session($0)?.persistentID } ?? UUID()
         session.logs = kind.hasTerminal && logs
         switch kind {

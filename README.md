@@ -119,6 +119,13 @@
 - **Server load at a glance.** The status bar shows the CPU, memory, disk and
   network of the Linux server in front, read over the connection already open.
   Click the metrics for details, or enable hover previews in Settings → General.
+- **HashiCorp Vault.** Set up a Vault address and a token or Userpass login
+  in Settings → Integrations. In SSH, SFTP, RDP or VNC session settings,
+  choose password authentication and enable Use Vault. Enter a KV v2 path
+  such as `secret/servers/web-01` and the field name, usually `password`.
+  Termstead reads the latest value on each connection. The profile lives in
+  Keychain. Session files store the profile ID, path and field. Configure
+  jump hosts separately. Use HTTPS for Vault outside the local test lab.
 - **Passwords and key passphrases in the Keychain**, entered for you when ssh
   asks — and only for the host they were saved for.
 - **Standalone SFTP sessions.** Choose SFTP when setting up a session. Your

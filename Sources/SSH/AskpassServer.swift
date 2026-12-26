@@ -100,9 +100,12 @@ final class AskpassServer: @unchecked Sendable {
     private var listener: Int32 = -1
     private var source: (any DispatchSourceRead)?
     /// Touched only on `queue`.
+    private var vaultPassword: (account: String, value: String)?
     private var answered: [String: Int] = [:]
 
-    init?(directory: URL, matcher: AskpassMatcher, keychain: KeychainStore = .shared) {
+    init?(directory: URL, matcher: AskpassMatcher, keychain: KeychainStore = .shared,
+          vaultPassword: (account: String, value: String)? = nil) {
+        self.vaultPassword = vaultPassword
         socketPath = directory.appendingPathComponent("askpass").path
         self.matcher = matcher
         self.keychain = keychain
@@ -167,7 +170,12 @@ final class AskpassServer: @unchecked Sendable {
         var secret: String?
         if let account = matcher.account(for: request.prompt),
            answered[account, default: 0] < matcher.uses(of: account) {
-            secret = keychain.secret(for: account)
+            if let vaultPassword, vaultPassword.account == account {
+                secret = vaultPassword.value
+                self.vaultPassword = nil
+            } else {
+                secret = keychain.secret(for: account)
+            }
             if secret != nil { answered[account, default: 0] += 1 }
         }
 

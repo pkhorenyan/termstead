@@ -108,6 +108,16 @@ extension SessionStore {
     ///     127.0.0.1:2202 ─▶ bastion ─▶ app, Telnet      (lab-telnet-via-bastion)
     ///     127.0.0.1:3390 ─▶ rdp                        (lab-rdp; RDP)
     ///                     bastion ─▶ rdp:3389         (lab-rdp-via-bastion)
+    static let vaultLab = VaultProfile(id: sampleID("vault-profile"), address: "http://127.0.0.1:8200",
+                                       username: "termstead", credential: "lab")
+    private static let vaultSession = Session(id: "lab-vault", user: "lab", host: "127.0.0.1", port: 2201,
+        icon: .shield, auth: .password, persistentID: sampleID("lab-vault"),
+        vault: VaultReference(path: "secret/termstead/direct", profileID: vaultLab.id))
+
+    static func labVaultProfile(for session: Session) -> VaultProfile? {
+        DevelopmentLaunch.isActive && session == vaultSession ? vaultLab : nil
+    }
+
     static func testLab() -> (group: SessionGroup, sessions: [Session]) {
         let key = "~/.ssh/termstead-lab"
         var sftp = Session(id: "lab-sftp", user: "lab", host: "127.0.0.1", port: 2201,
@@ -115,7 +125,7 @@ extension SessionStore {
         sftp.kind = .sftp
         let sessions = [
             sftp,
-            labS3, labBuckets,
+            labS3, labBuckets, vaultSession,
             Session(id: "lab-direct", user: "lab", host: "127.0.0.1", port: 2201,
                     icon: .server, auth: .key, keyPath: key),
             Session(id: "lab-direct-password", user: "lab", host: "127.0.0.1", port: 2201,
@@ -179,7 +189,7 @@ extension SessionStore {
         ]
         let group = SessionGroup(id: "testlab", name: "Test lab", colorID: nil, children: [
             .group(SessionGroup(id: "testlab-direct", name: "Direct", colorID: "mint", children: [
-                .session("lab-direct"), .session("lab-direct-password"), .session("lab-direct-passphrase"), .session("lab-sftp"),
+                .session("lab-direct"), .session("lab-vault"), .session("lab-direct-password"), .session("lab-direct-passphrase"), .session("lab-sftp"),
                 .session("lab-s3"), .session("lab-s3-buckets"),
                 .session("lab-rdp"), .session("lab-vnc"), .session("lab-vnc-ssh"), .session("lab-vnc-tls"), .session("lab-telnet"), .session("lab-telnet-via-bastion"),
             ])),

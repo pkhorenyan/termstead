@@ -16,6 +16,21 @@ x-host: &host
   restart: unless-stopped
 
 services:
+  vault:
+    image: hashicorp/vault:1.21.4
+    ports: ["127.0.0.1:8200:8200"]
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: termstead-lab-only
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+      VAULT_ADDR: http://127.0.0.1:8200
+      VAULT_TOKEN: termstead-lab-only
+    networks: [vault]
+    healthcheck:
+      test: ["CMD", "vault", "status"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
   direct:
     <<: *host
     hostname: direct
@@ -93,5 +108,6 @@ services:
     networks: [default, dmz]
 
 networks:
+  vault: {}
   dmz: { internal: true }
   core: { internal: true }

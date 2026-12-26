@@ -113,7 +113,7 @@ enum SessionTransfer {
             if session.kind == .s3 {
                 wanted.append(.init(sessionID: identity, role: "s3Secret", value: ""))
                 wanted.append(.init(sessionID: identity, role: "s3Token", value: ""))
-            } else if session.kind != .telnet {
+            } else if session.kind != .telnet && session.vault == nil {
                 wanted.append(.init(sessionID: identity, role: "password", value: ""))
             }
             if session.kind.usesSSHAuthentication && session.auth == .key && !session.keyPath.isEmpty {

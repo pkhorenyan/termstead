@@ -61,6 +61,7 @@ struct KeychainStore: Sendable {
     /// so the copy already shares it.
     func copySecrets(of original: Session, to copy: Session) {
         var pairs = [(SSHLaunch.sessionPasswordAccount(original.id), SSHLaunch.sessionPasswordAccount(copy.id))]
+        if original.vault != nil { pairs.removeAll() }
         if original.kind == .s3, let from = original.persistentID, let to = copy.persistentID {
             pairs = [(S3Options.secretAccount(from), S3Options.secretAccount(to)),
                      (S3Options.tokenAccount(from), S3Options.tokenAccount(to))]

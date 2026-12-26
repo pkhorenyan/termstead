@@ -182,7 +182,8 @@ extension ConnectionStore {
         }
         tunnels.append(connection)
         forwardStates[sessionID]?[forward.id] = .opening
-        connection.start(plan)
+        if launch.session.vault != nil { connection.startVault(launch.session, plan: plan) }
+        else { connection.start(plan) }
         // Long enough for a key or a stored password through two jump hosts;
         // anything slower is most likely a question on the terminal.
         Task { [weak self, weak connection] in

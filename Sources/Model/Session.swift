@@ -319,6 +319,7 @@ struct Session: Identifiable, Hashable, Codable, Sendable {
     /// `id` remains the display name and the tree/Keychain key for compatibility.
     /// Assigned on admission to SessionStore, including files from version 1.
     var persistentID: UUID? = nil
+    var vault: VaultReference? = nil
 
     var forwards: [PortForward] {
         get { portForwards ?? [] }

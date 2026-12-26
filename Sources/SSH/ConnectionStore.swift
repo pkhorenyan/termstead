@@ -469,6 +469,17 @@ final class ConnectionStore {
             }
             return
         }
+        if session.vault != nil {
+            do {
+                let plan = session.kind.usesSSHAuthentication ? try Self.launchPlan(for: session, in: store)
+                    : session.jumps.isEmpty ? nil : try Self.tunnelPlan(for: session, in: store)
+                connection.startVault(session, plan: plan)
+                if session.kind == .vnc { configureVNCFileAccess(connection, session: session, in: store) }
+            } catch {
+                connection.fail(String(describing: error))
+            }
+            return
+        }
         if session.kind == .rdp || session.kind == .vnc {
             let password = KeychainStore.shared.secret(for: SSHLaunch.sessionPasswordAccount(session.id)) ?? ""
             do {
@@ -800,7 +811,8 @@ final class ConnectionStore {
     /// How the tab logs in, for the status bar. The bare file name read as
     /// just another word ("termstead-lab" — a host? a user?), so it says "key".
     static func keyDescription(for session: Session) -> String {
-        switch (session.kind, session.auth) {
+        if session.vault != nil { return session.kind.label + " · Vault" }
+        return switch (session.kind, session.auth) {
         case (.s3, _): "S3 · " + (session.s3Options?.region ?? "us-east-1")
         case (.rdp, _): "RDP"
         case (.vnc, _): "VNC"

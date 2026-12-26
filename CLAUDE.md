@@ -860,6 +860,19 @@ CC BY 4.0, Apache 2.0, OFL and the like, all listed, with the OFL text, in
 
 ## Session references and persistence
 
+### Vault
+
+- `TestLab/vault.sh` starts the local Vault container and seeds the KV v2
+  path for `lab-vault`. The lab uses a disposable dev server on loopback.
+  The sample session signs in with a read-only Userpass identity. The
+  production profile is local to Keychain and its ID binds session references
+  to that profile. A new endpoint gets a new ID. On a different Mac, review
+  the reference and save the session with the local profile.
+- `Connection.startVault` reads the password on each connection. SSH uses
+  the exact prompt matcher and a one-use in-memory answer. Desktop logins
+  disable saving the retrieved password. Keep the profile credentials out
+  of session files, exports and logs.
+
 ### Session transfer files
 
 - `SessionArchive` is a versioned interchange format separate from the internal

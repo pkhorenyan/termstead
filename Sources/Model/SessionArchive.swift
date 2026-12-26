@@ -272,7 +272,7 @@ enum SessionArchive {
             return session.persistentID.map(S3Options.secretAccount)
         case "s3Token" where credential.hopID == nil && session.kind == .s3:
             return session.persistentID.map(S3Options.tokenAccount)
-        case "password" where credential.hopID == nil && session.kind != .s3:
+        case "password" where credential.hopID == nil && session.kind != .s3 && session.vault == nil:
             return SSHLaunch.sessionPasswordAccount(session.id)
         case "vncFilePassword" where credential.hopID == nil && session.kind == .vnc &&
             session.vnc.fileAccess?.auth == .password:

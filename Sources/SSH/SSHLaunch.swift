@@ -150,7 +150,7 @@ enum SSHLaunch {
         let targetAuth = try auth(session.auth, keyPath: session.keyPath, keyExists: keyExists)
         let targetPassword = sessionPasswordAccount(session.id)
         let hops = try hopEndpoints(of: session, sessions: sessions,
-                                    sameAsSession: reuseTargetAuthForJumps
+                                    sameAsSession: reuseTargetAuthForJumps && session.vault == nil
                                         ? (targetAuth, targetPassword) : (.automatic, nil),
                                     keyExists: keyExists)
 

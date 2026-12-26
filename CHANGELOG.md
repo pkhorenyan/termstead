@@ -9,6 +9,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Retrieve SSH, SFTP, RDP and VNC passwords from HashiCorp Vault KV v2 on
+  connection and reconnect. Configure a token or Userpass login in Settings
+  → Integrations and select Use Vault in the session.
+
 - Open Termstead at login from Settings → General.
 
 - Duplicate a session folder at any depth, including its subfolders, sessions and internal links.

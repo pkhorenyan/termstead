@@ -183,6 +183,50 @@ final class Connection: Identifiable {
         }
     }
 
+    @ObservationIgnored private var vaultTask: Task<Void, Never>?
+    @ObservationIgnored private var vaultSession: Session?
+    @ObservationIgnored private var vaultPassword: String?
+
+    func startVault(_ session: Session, plan: SSHLaunchPlan?) {
+        guard let reference = session.vault, !didClose else { return }
+        vaultSession = session
+        self.plan = plan
+        if !session.kind.usesSSHAuthentication { desktopTunnel = plan }
+        state = .running
+        vaultTask?.cancel()
+        vaultTask = Task { [weak self] in
+            do {
+                guard let profile = SessionStore.labVaultProfile(for: session) ?? VaultProfile.load() else {
+                    throw VaultProfile.Failure.configuration
+                }
+                guard session.auth == .password else { throw VaultProfile.Failure.configuration }
+                let password = try await profile.password(for: reference)
+                guard let self, !Task.isCancelled, !didClose else { return }
+                vaultTask = nil
+                switch session.kind {
+                case .ssh, .sftp:
+                    guard let plan else { throw VaultProfile.Failure.configuration }
+                    vaultPassword = password
+                    start(plan)
+                case .rdp:
+                    var launch = RDPLaunch(session: session, password: password)
+                    launch.passwordAccount = nil
+                    start(launch, tunnel: plan)
+                case .vnc:
+                    var launch = VNCLaunch(session: session, password: password)
+                    launch.passwordAccount = nil
+                    start(launch, tunnel: plan)
+                default: throw VaultProfile.Failure.configuration
+                }
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                vaultTask = nil
+                fail(error.localizedDescription)
+                onEnded?()
+            }
+        }
+    }
+
     /// Opens the remote desktop: straight to the server, or through the jump
     /// hosts. Then ssh runs in the terminal first — host keys, passwords and
     /// errors as in any tab — and once it has logged in to the last hop the
@@ -318,9 +362,14 @@ final class Connection: Identifiable {
             // The helper is only brought in when there is something stored to
             // give it; otherwise ssh prompts exactly as it always would.
             var extra: [String: String] = [:]
-            if AskpassServer.hasStoredSecrets(for: plan, keychain: keychain),
-               let server = AskpassServer(directory: directory, matcher: AskpassMatcher(plan: plan),
-                                          keychain: keychain) {
+            let supplied = vaultPassword
+            vaultPassword = nil
+            if supplied != nil || AskpassServer.hasStoredSecrets(for: plan, keychain: keychain) {
+                let password = supplied.flatMap { value in plan.target.passwordAccount.map { ($0, value) } }
+                guard let server = AskpassServer(directory: directory, matcher: AskpassMatcher(plan: plan),
+                                                 keychain: keychain, vaultPassword: password) else {
+                    throw VaultProfile.Failure.configuration
+                }
                 askpass = server
                 extra = server.environment
             }
@@ -607,6 +656,11 @@ final class Connection: Identifiable {
     func restart(automatically: Bool = false) {
         reconnect?.cancel()
         reconnect = nil
+        if let vaultSession, !state.isRunning {
+            if !automatically { reconnectAttempts = 0 }
+            startVault(vaultSession, plan: vaultSession.kind.usesSSHAuthentication ? plan : desktopTunnel)
+            return
+        }
         if let s3Session, !state.isRunning { startS3(s3Session, tunnel: s3Tunnel); return }
         if let vncLaunch, !state.isRunning {
             if !automatically { reconnectAttempts = 0 }
@@ -641,6 +695,7 @@ final class Connection: Identifiable {
     }
 
     func renameSessionAccount(from oldID: String, to newID: String) {
+        vaultSession?.id = newID
         plan?.renameSessionAccount(from: oldID, to: newID)
         s3Tunnel?.renameSessionAccount(from: oldID, to: newID)
         desktopTunnel?.renameSessionAccount(from: oldID, to: newID)
@@ -660,6 +715,8 @@ final class Connection: Identifiable {
     /// Ends the process and cleans up; the tab is going away.
     func close() {
         didClose = true
+        vaultTask?.cancel()
+        vaultPassword = nil
         s3Login?.cancel()
         reconnect?.cancel()
         stopLog()

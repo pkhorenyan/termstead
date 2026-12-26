@@ -90,7 +90,11 @@ final class TestLabTests {
                              then: ((Connection) async throws -> Void)? = nil) async throws {
         let connection = Connection(sessionID: id, title: id, address: "", keyDescription: "",
                                     keychain: keychain)
-        connection.start(try plan(id))
+        if let session = sessions[id], session.vault != nil {
+            connection.startVault(session, plan: try plan(id))
+        } else {
+            connection.start(try plan(id))
+        }
         defer { connection.close() }
 
         let marker = "SB_\(host)_OK"
@@ -106,6 +110,10 @@ final class TestLabTests {
                 "\(id) did not reach \(host). state=\(connection.state)\n\(screen(connection))")
         #expect(!screen(connection).contains("password:"), "\(id) asked for something on the terminal")
         if screen(connection).contains(marker), let then { try await then(connection) }
+    }
+
+    @Test func vaultPasswordOpensAnSSHSession() async throws {
+        try await expectShell(on: "lab-vault", reaching: "direct")
     }
 
     @Test func directWithAKey() async throws {

@@ -30,7 +30,65 @@ struct AppearanceView: View {
         initialLoginSetting = openAtLogin
     }
 
+    @State private var vault = VaultProfile()
+    @State private var originalVault: VaultProfile?
+    @State private var vaultDirty = false
+    @State private var vaultError: String?
+
+    private var integrationsTab: some View {
+        section("HashiCorp Vault") {
+            FormField(label: "Vault address") {
+                SBTextField(text: $vault.address, placeholder: "https://vault.example.com", font: SBFont.mono(13))
+            }
+            FormField(label: "Sign in with") {
+                Picker("Sign in with", selection: $vault.useToken) {
+                    Text("Username and password").tag(false)
+                    Text("Token").tag(true)
+                }.labelsHidden()
+            }
+            if !vault.useToken {
+                FormField(label: "Username") {
+                    SBTextField(text: $vault.username, placeholder: "Vault username", font: SBFont.ui(13))
+                }
+            }
+            FormField(label: vault.useToken ? "Vault token" : "Vault password") {
+                SBTextField(text: $vault.credential, placeholder: "Required", font: SBFont.ui(13), isSecure: true)
+            }
+            InsetNote(text: "Termstead stores this profile in Keychain. In Session settings, choose Password and enable Use Vault. Termstead reads the latest KV v2 password on each connection.")
+            if let originalVault, originalVault.address != vault.address {
+                InsetNote(text: "Changing the address creates a new profile. Re-select Vault in each affected session.")
+            }
+            if let vaultError { Text(vaultError).foregroundStyle(theme.ansiRed.color) }
+            if originalVault != nil {
+                Button("Remove Vault profile") {
+                    vault = VaultProfile()
+                    vaultDirty = true
+                }
+            }
+        }
+        .onChange(of: vault) { vaultDirty = true; vaultError = nil }
+    }
+
     private func saveSettings() {
+        if vaultDirty {
+            if vault.address.isEmpty && vault.credential.isEmpty && vault.username.isEmpty {
+                KeychainStore.shared.delete(VaultProfile.account)
+            } else {
+                guard vault.valid else {
+                    tab = .integrations
+                    vaultError = "Enter an HTTPS address and valid Vault credentials."
+                    return
+                }
+                if let originalVault, originalVault.address != vault.address { vault.id = UUID() }
+                guard vault.save() else {
+                    tab = .integrations
+                    vaultError = "Could not save the Vault profile in Keychain."
+                    return
+                }
+            }
+            vaultDirty = false
+            originalVault = vault.address.isEmpty ? nil : vault
+        }
         if openAtLogin != initialLoginSetting {
             do {
                 if openAtLogin {
@@ -54,7 +112,7 @@ struct AppearanceView: View {
     static let windowHeight: CGFloat = 880
 
     enum SettingsTab: String, CaseIterable, Identifiable {
-        case general, appearance, terminal, files
+        case general, appearance, terminal, files, integrations
         var id: String { rawValue }
         var label: String { rawValue.capitalized }
         var symbol: String {
@@ -63,6 +121,7 @@ struct AppearanceView: View {
             case .appearance: "paintpalette"
             case .terminal: "terminal"
             case .files: "folder"
+            case .integrations: "lock.shield"
             }
         }
     }
@@ -102,6 +161,10 @@ struct AppearanceView: View {
         .background(ModalWhileOpen { appState.isAppearanceOpen = $0 })
         .onAppear {
             readLoginSetting()
+            originalVault = VaultProfile.load()
+            vault = originalVault ?? VaultProfile()
+            vaultDirty = false
+            vaultError = nil
             original = themeStore.snapshot
             didSave = false
             fontFamilies = ThemeStore.monospacedFamilies()
@@ -212,6 +275,7 @@ struct AppearanceView: View {
             case .appearance: appearanceTab
             case .terminal: terminalTab
             case .files: filesTab
+            case .integrations: integrationsTab
             }
         }
         .padding(.horizontal, 24)

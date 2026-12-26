@@ -43,6 +43,7 @@ case "${1:-}" in
     up)
         prepare
         docker compose up -d --build
+        ./vault.sh
         wait_for 2201
         wait_for 2202
         wait_for 3390
@@ -50,6 +51,7 @@ case "${1:-}" in
         wait_for 2203
         echo
         echo "Lab is up. In Termstead: Debug ▸ Add Test Lab Sessions, or launch with -sb-sample YES."
+        echo "  vault    http://127.0.0.1:8200 (lab-vault)"
         echo "  direct   127.0.0.1:2201"
         echo "  bastion  127.0.0.1:2202 ─▶ app"
         echo "  bastion  ─▶ middle ─▶ db"
