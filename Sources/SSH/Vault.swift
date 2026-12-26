@@ -36,11 +36,15 @@ struct VaultProfile: Codable, Sendable, Equatable {
     var title: String { name ?? address }
 
     static func profiles(in keychain: KeychainStore = .shared) -> [Self] {
-        guard let value = keychain.secret(for: account) else { return [] }
+        readProfiles(in: keychain) ?? []
+    }
+
+    static func readProfiles(in keychain: KeychainStore = .shared) -> [Self]? {
+        guard let value = keychain.secret(for: account) else { return nil }
         let data = Data(value.utf8)
         let decoder = JSONDecoder()
         if let profiles = try? decoder.decode([Self].self, from: data) { return profiles }
-        return (try? decoder.decode(Self.self, from: data)).map { [$0] } ?? []
+        return (try? decoder.decode(Self.self, from: data)).map { [$0] }
     }
 
     static func save(_ profiles: [Self], in keychain: KeychainStore = .shared) -> Bool {

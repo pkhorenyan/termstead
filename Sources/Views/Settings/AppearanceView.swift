@@ -33,6 +33,18 @@ struct AppearanceView: View {
     @State private var vault = VaultProfile()
     @State private var profiles: [VaultProfile] = []
     @State private var savedProfiles: [VaultProfile] = []
+    @State private var profilesLocked = false
+
+    private func unlockProfiles() {
+        guard let stored = VaultProfile.readProfiles() else {
+            vaultError = "Could not read Vault profiles from Keychain."
+            return
+        }
+        profiles = stored
+        savedProfiles = stored
+        profilesLocked = false
+        selectProfile(profiles.first ?? labProfile)
+    }
     @State private var testingVault = false
     @State private var testResult: String?
     @State private var originalVault: VaultProfile?
@@ -76,6 +88,22 @@ struct AppearanceView: View {
 
     private var integrationsTab: some View {
         section("HashiCorp Vault") {
+            if profilesLocked {
+                HStack {
+                    Text("Saved profiles are stored in Keychain.")
+                        .font(SBFont.ui(13)).foregroundStyle(theme.textSecondary.color)
+                    Spacer()
+                    Button("Load profiles", action: unlockProfiles)
+                }
+                if let vaultError { Text(vaultError).foregroundStyle(theme.ansiRed.color) }
+            } else {
+                vaultProfiles
+            }
+        }
+    }
+
+    private var vaultProfiles: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 22) {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach((labProfile.map { [$0] } ?? []) + profiles, id: \.id) { profile in
@@ -266,9 +294,11 @@ struct AppearanceView: View {
     }
 
     private func saveProfiles() -> Bool {
+        guard !profilesLocked else { return true }
         guard updateProfile() else { return false }
         guard profiles != savedProfiles else { return true }
-        guard VaultProfile.profiles() == savedProfiles else {
+        let current = KeychainStore.shared.contains(VaultProfile.account) ? VaultProfile.readProfiles() : []
+        guard current == savedProfiles else {
             vaultError = "Vault profiles changed elsewhere. Reopen Settings to refresh the list."
             return false
         }
@@ -357,9 +387,10 @@ struct AppearanceView: View {
         .background(ModalWhileOpen { appState.isAppearanceOpen = $0 })
         .onAppear {
             readLoginSetting()
-            profiles = VaultProfile.profiles()
-            savedProfiles = profiles
-            selectProfile(labProfile ?? profiles.first)
+            profilesLocked = KeychainStore.shared.contains(VaultProfile.account)
+            profiles = []
+            savedProfiles = []
+            selectProfile(labProfile)
             vaultError = nil
             original = themeStore.snapshot
             didSave = false

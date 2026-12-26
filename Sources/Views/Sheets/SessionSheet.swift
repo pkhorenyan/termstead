@@ -36,6 +36,15 @@ struct SessionSheet: View {
     @State private var password = ""
     @State private var useVault = false
     @State private var profiles: [VaultProfile] = []
+    @State private var profilesLoaded = false
+
+    private func loadVaultProfiles() {
+        guard !profilesLoaded else { return }
+        profilesLoaded = true
+        let saved = VaultProfile.profiles()
+        profiles.append(contentsOf: saved.filter { profile in !profiles.contains { $0.id == profile.id } })
+        if profileID == nil { profileID = profiles.first?.id }
+    }
     @State private var profileID: UUID?
     @State private var testingVault = false
     @State private var accessResult: Result<Void, Error>?
@@ -56,6 +65,7 @@ struct SessionSheet: View {
                 return kind.usesSSHAuthentication && authMode == .key ? .key : .password
             }, set: { choice in
                 useVault = choice == .vault
+                if useVault { loadVaultProfiles() }
                 authMode = choice == .key || (useVault && signing && kind.usesSSHAuthentication) ? .key : .password
             }), label: \.rawValue, title: "Authentication method")
         }
@@ -1159,7 +1169,6 @@ struct SessionSheet: View {
     private func load() {
         guard !didLoad else { return }
         didLoad = true
-        profiles = VaultProfile.profiles()
         if DevelopmentLaunch.isActive && UserDefaults.standard.bool(forKey: "sb-sample") {
             profiles.insert(SessionStore.vaultLab, at: 0)
         }
@@ -1195,6 +1204,7 @@ struct SessionSheet: View {
             if let reference = session.vault {
                 useVault = true
                 profileID = reference.profileID
+                if reference.profileID != SessionStore.vaultLab.id { loadVaultProfiles() }
                 signing = reference.signsKey
                 signingMount = signing ? reference.path : "ssh"
                 signingRole = reference.signingRole ?? ""
