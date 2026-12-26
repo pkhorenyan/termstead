@@ -284,7 +284,7 @@ struct AppearanceView: View {
     }
 
     private enum LoginMethod: String, Identifiable, CaseIterable {
-        case userpass = "Username and password", token = "Token", oidc = "OIDC"
+        case userpass = "Password", token = "Token", oidc = "OIDC"
         var id: Self { self }
     }
 
