@@ -156,7 +156,7 @@ struct SessionTransferSheet: View {
                 Button("Choose File or Folder…", action: chooseSource)
                     .buttonStyle(SecondaryButtonStyle(theme: theme, height: 30, horizontalPadding: 12, fontSize: 12.5))
             }
-            if fileName.isEmpty && sshHosts == nil {
+            if fileName.isEmpty {
                 supportedFormats
             }
             if encrypted && contents == nil {
