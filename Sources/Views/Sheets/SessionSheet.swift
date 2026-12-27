@@ -948,11 +948,15 @@ struct SessionSheet: View {
                         FormField(label: "KV v2 secret path") {
                             SBTextField(text: $vaultPath, placeholder: "secret/servers/web-01", font: SBFont.mono(13))
                         }
+                        Text("Enter the key names from the Vault secret. Leave the username key blank to use the session user.")
+                            .font(SBFont.ui(12))
+                            .foregroundStyle(theme.textMuted.color)
+                            .fixedSize(horizontal: false, vertical: true)
                         HStack {
-                            FormField(label: "Username field") {
+                            FormField(label: "Username key") {
                                 SBTextField(text: $usernameField, placeholder: "Use session user", font: SBFont.ui(13))
                             }
-                            FormField(label: "Password field") {
+                            FormField(label: "Password key") {
                                 SBTextField(text: $vaultField, placeholder: "password", font: SBFont.ui(13))
                             }
                         }
