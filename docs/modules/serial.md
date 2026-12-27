@@ -16,5 +16,6 @@ hostname Demo and end. Stop the simulator with Ctrl-C. The configuration
 lasts only for the simulator process.
 
 Run make test-serial for bidirectional traffic, line endings and exclusive
-access. A PTY cannot validate baud timing, electrical flow control or Break
+access. The hosted test also checks saved settings, tab reconnect and hangup.
+A PTY cannot validate baud timing, electrical flow control or Break
 on a physical adapter.

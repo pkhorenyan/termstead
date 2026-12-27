@@ -95,5 +95,6 @@ release-check: build test-all ## Check Release and run local tests without signi
 run-serial: build ## Open the simulated switch console until Ctrl-C
 	@$(PYTHON) TestLab/serial.py
 
-test-serial: build ## Check serial I/O, Return modes and exclusive access
+test-serial: build ## Check serial I/O, exclusive access and tab reconnects
 	@$(PYTHON) TestLab/serial.py --test
+	@SUITE=SerialTests $(PYTHON) scripts/test.py local

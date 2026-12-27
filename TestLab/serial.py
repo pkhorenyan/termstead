@@ -14,8 +14,14 @@ def console(master):
     name = "Switch"
     config = False
     line = bytearray()
+    previous_cr = False
     while data := os.read(master, 4096):
         for byte in data:
+            # A CRLF pair is one Return, even across separate reads.
+            skip_lf = byte == 10 and previous_cr
+            previous_cr = byte == 13
+            if skip_lf:
+                continue
             if byte in (8, 127):
                 if line:
                     line.pop()
