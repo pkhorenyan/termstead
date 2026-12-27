@@ -12,6 +12,7 @@ struct SessionSheet: View {
         case edit(sessionID: String)
     }
 
+    static let contentSize = CGSize(width: 820, height: 648)
     private static let columnWidth: CGFloat = 330
     /// The fields' width. Their scroll view is a lane wider, for the bar.
     private static let rightColumnWidth: CGFloat = 406
@@ -228,7 +229,7 @@ struct SessionSheet: View {
 
             footer
         }
-        .frame(width: 820, height: 648)
+        .frame(width: Self.contentSize.width, height: Self.contentSize.height)
         .background(theme.chrome.color)
         .onAppear(perform: load)
         .alert("Could not save credentials in Keychain.", isPresented: $keychainFailure) {

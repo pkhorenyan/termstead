@@ -151,6 +151,14 @@ final class FormWindowHost: NSObject, NSWindowDelegate {
                 .environment(snippetStore)
         )
         let controller = NSHostingController(rootView: content)
+        let fixedSessionSize: Bool
+        switch route {
+        case .newSession, .sessionSettings:
+            fixedSessionSize = true
+            controller.sizingOptions = []
+        default:
+            fixedSessionSize = false
+        }
         let window = FormWindow(contentViewController: controller)
         // Properties starts with a selectable file name and a copy button.
         // Give it a dedicated draggable titlebar above those controls.
@@ -171,7 +179,15 @@ final class FormWindowHost: NSObject, NSWindowDelegate {
         window.standardWindowButton(.zoomButton)?.isHidden = true
         window.delegate = self
         window.onCancel = { [weak self] in self?.requestClose() }
-        window.setContentSize(controller.view.fittingSize)
+        if fixedSessionSize {
+            // The full-size content view extends under the title bar. Keep
+            // that inset independent of the selected protocol's fitted height.
+            let titleHeight = window.frame.height - window.contentLayoutRect.height
+            let size = SessionSheet.contentSize
+            window.setContentSize(NSSize(width: size.width, height: size.height + titleHeight))
+        } else {
+            window.setContentSize(controller.view.fittingSize)
+        }
 
         self.window = window
         shownRoute = route.id

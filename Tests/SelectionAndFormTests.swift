@@ -55,6 +55,43 @@ struct FormModalityTests {
         for _ in 0..<60 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
     }
 
+    @Test func sessionWindowKeepsItsFrameWhenSwitchingProtocols() async throws {
+        let host = FormWindowHost()
+        defer { host.dismiss() }
+        host.present(route: .newSession(parentGroupID: nil), theme: .graphite, themeStore: ThemeStore(),
+                     sessionStore: .sample(), connectionStore: ConnectionStore())
+        try await settle { NSApp.modalWindow != nil }
+        let window = try #require(NSApp.modalWindow)
+        let content = try #require(window.contentView)
+        try await Task.sleep(for: .milliseconds(150))
+        let initial = window.frame
+        #expect(window.contentLayoutRect.size == SessionSheet.contentSize)
+        let protocols = SessionKind.allCases
+        for index in protocols.indices.reversed() {
+            let x = content.bounds.width - 28 - 406 + (CGFloat(index) + 0.5) * 406 / CGFloat(protocols.count)
+            let y = window.contentLayoutRect.maxY - 24
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(try #require(NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: x, y: y), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(window.frame == initial, "Window moved or resized for \(protocols[index])")
+            content.layoutSubtreeIfNeeded()
+            let image = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+            content.cacheDisplay(in: content.bounds, to: image)
+            let scale = CGFloat(image.pixelsWide) / content.bounds.width
+            // Sample the selected segment's fill outside the text.
+            let row = Int((content.bounds.height - y - 10) * scale)
+            let selected = try #require(image.colorAt(x: Int(x * scale), y: row))
+            let other = index == 0 ? 1 : 0
+            let otherX = content.bounds.width - 28 - 406 + (CGFloat(other) + 0.5) * 406 / CGFloat(protocols.count)
+            #expect(selected != image.colorAt(x: Int(otherX * scale), y: row),
+                    "Protocol selector did not change for \(protocols[index])")
+        }
+    }
+
     @Test func snippetFormsKeepTheFooterInsideTheWindow() async throws {
         let snippet = Snippet(name: "Find large files", text: "du -ah . | sort -rh | head -20", pressReturn: false)
         let store = SnippetStore(url: nil, snippets: [snippet])
