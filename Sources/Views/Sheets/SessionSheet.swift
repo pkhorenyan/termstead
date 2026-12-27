@@ -13,6 +13,9 @@ struct SessionSheet: View {
     }
 
     static let contentSize = CGSize(width: 820, height: 648)
+    private static let headerHeight: CGFloat = 60
+    private static let footerHeight: CGFloat = 74
+    private static let verticalInset: CGFloat = 20
     private static let columnWidth: CGFloat = 330
     /// The fields' width. Their scroll view is a lane wider, for the bar.
     private static let rightColumnWidth: CGFloat = 406
@@ -199,7 +202,7 @@ struct SessionSheet: View {
                                 label: \.label, title: "Session type")
                     .frame(width: 406)
             }
-
+            .frame(height: Self.headerHeight)
             HStack(alignment: .top, spacing: 28) {
                 connectionColumn.frame(width: Self.columnWidth)
 
@@ -222,12 +225,15 @@ struct SessionSheet: View {
                 }
                 .frame(width: Self.rightColumnWidth + SlimScroller.lane)
             }
-            .frame(maxHeight: .infinity, alignment: .top)
+            // A short protocol must not change the vertical position of the
+            // entire stack. Only the settings column scrolls when it grows.
+            .frame(height: Self.contentSize.height - Self.headerHeight - Self.footerHeight
+                   - 2 * Self.verticalInset, alignment: .top)
             .padding(.leading, Self.margin)
             .padding(.trailing, Self.margin - SlimScroller.lane)
-            .padding(.vertical, 20)
+            .padding(.vertical, Self.verticalInset)
 
-            footer
+            footer.frame(height: Self.footerHeight)
         }
         .frame(width: Self.contentSize.width, height: Self.contentSize.height)
         .background(theme.chrome.color)

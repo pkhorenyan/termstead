@@ -67,6 +67,7 @@ struct FormModalityTests {
         let initial = window.frame
         #expect(window.contentLayoutRect.size == SessionSheet.contentSize)
         let protocols = SessionKind.allCases
+        var reference: [NSColor]?
         for index in protocols.indices.reversed() {
             let x = content.bounds.width - 28 - 406 + (CGFloat(index) + 0.5) * 406 / CGFloat(protocols.count)
             let y = window.contentLayoutRect.maxY - 24
@@ -82,8 +83,26 @@ struct FormModalityTests {
             let image = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
             content.cacheDisplay(in: content.bounds, to: image)
             let scale = CGFloat(image.pixelsWide) / content.bounds.width
+            // Compare the rendered header, first field and footer, including
+            // their edges, independently of the outer window frame.
+            let edges = try (0..<image.pixelsHigh).compactMap { row -> NSColor? in
+                let y = CGFloat(row) / scale
+                if y < 74 || y > content.bounds.height - 90 {
+                    return try #require(image.colorAt(x: Int(12 * scale), y: row))
+                }
+                if y > 105 && y < 165 {
+                    return try #require(image.colorAt(x: Int(290 * scale), y: row))
+                }
+                return nil
+            }
+            if let reference {
+                let changed = edges.indices.filter { edges[$0] != reference[$0] }
+                #expect(changed.isEmpty, "Shift for \(protocols[index]) at \(changed.prefix(8))")
+            } else {
+                reference = edges
+            }
             // Sample the selected segment's fill outside the text.
-            let row = Int((content.bounds.height - y - 10) * scale)
+            let row = Int((content.bounds.height - y + 10) * scale)
             let selected = try #require(image.colorAt(x: Int(x * scale), y: row))
             let other = index == 0 ? 1 : 0
             let otherX = content.bounds.width - 28 - 406 + (CGFloat(other) + 0.5) * 406 / CGFloat(protocols.count)
