@@ -229,6 +229,19 @@ struct SessionSheet: View {
             footer
         }
         .frame(width: 820, height: 648)
+        .overlayPreferenceValue(BaudAnchor.self) { anchor in
+            if baudPickerOpen, let anchor {
+                GeometryReader { proxy in
+                    let field = proxy[anchor]
+                    ZStack(alignment: .topLeading) {
+                        Color.clear.contentShape(Rectangle()).onTapGesture { baudPickerOpen = false }
+                        baudMenu.frame(width: field.width)
+                            .offset(x: field.minX, y: field.maxY + 12)
+                    }
+                    .onExitCommand { baudPickerOpen = false }
+                }
+            }
+        }
         .background(theme.chrome.color)
         .onAppear(perform: load)
         .alert("Could not save credentials in Keychain.", isPresented: $keychainFailure) {
@@ -610,6 +623,59 @@ struct SessionSheet: View {
         })
     }
 
+    private struct BaudAnchor: PreferenceKey {
+        static var defaultValue: Anchor<CGRect>? { nil }
+        static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+            value = nextValue() ?? value
+        }
+    }
+
+    private struct BaudPointer: Shape {
+        func path(in rect: CGRect) -> Path {
+            Path { path in
+                path.move(to: CGPoint(x: 0, y: rect.maxY))
+                path.addLine(to: CGPoint(x: rect.midX, y: 1))
+                path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            }
+        }
+    }
+
+    private var baudMenu: some View {
+        VStack(spacing: 2) {
+            ForEach(SerialOptions.rates, id: \.self) { rate in
+                Button {
+                    serial.baud = rate
+                    baudPickerOpen = false
+                } label: {
+                    HStack {
+                        Text(String(rate)).font(SBFont.mono(13))
+                        Spacer()
+                        if serial.baud == rate { Image(systemName: "checkmark") }
+                    }
+                    .foregroundStyle(theme.text.color)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .modifier(SerialMenuHighlight(selected: serial.baud == rate))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(serial.baud == rate ? .isSelected : [])
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 12).fill(theme.elevated.color)
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.border.color)))
+        .overlay(alignment: .topTrailing) {
+            BaudPointer()
+                .fill(theme.elevated.color)
+                .overlay(BaudPointer().stroke(theme.border.color))
+                .frame(width: 19, height: 11)
+                .padding(.trailing, 8.5)
+                .offset(y: -10)
+        }
+        .shadow(color: .black.opacity(0.23), radius: 8, y: 4)
+    }
+
     private var serialColumn: some View {
         VStack(alignment: .leading, spacing: 16) {
             FormField(label: "Baud rate") {
@@ -630,35 +696,7 @@ struct SessionSheet: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Baud rate")
                 .accessibilityValue(String(serial.baud))
-                .popover(isPresented: $baudPickerOpen,
-                         attachmentAnchor: .point(UnitPoint(x: 1 - 18 / Self.rightColumnWidth, y: 1)),
-                         arrowEdge: .bottom) {
-                    VStack(spacing: 2) {
-                        ForEach(SerialOptions.rates, id: \.self) { rate in
-                            Button {
-                                serial.baud = rate
-                                baudPickerOpen = false
-                            } label: {
-                                HStack {
-                                    Text(String(rate)).font(SBFont.mono(13))
-                                    Spacer()
-                                    if serial.baud == rate { Image(systemName: "checkmark") }
-                                }
-                                .foregroundStyle(theme.text.color)
-                                .padding(.horizontal, 10)
-                                .frame(height: 30)
-                                .modifier(SerialMenuHighlight(selected: serial.baud == rate))
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(serial.baud == rate ? .isSelected : [])
-                        }
-                    }
-                    .padding(8)
-                    .frame(width: 174)
-                    .background(theme.elevated.color)
-                    .environment(\.theme, theme)
-                }
+                .anchorPreference(key: BaudAnchor.self, value: .bounds) { $0 }
             }
             FormField(label: "Line format") {
                 SegmentedPicker(options: LineFormat.allCases, selection: lineFormat,
