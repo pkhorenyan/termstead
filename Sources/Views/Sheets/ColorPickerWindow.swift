@@ -58,7 +58,7 @@ enum ColorPickerWindow {
         panel.contentViewController = controller
         // The system's own centred title, as on a macOS dialog. Drawing one in
         // SwiftUI would sit below the titlebar, or not paint at all at the
-        // titlebar's height (see CLAUDE.md, the ignored safe-area inset).
+        // titlebar's height.
         panel.title = "Color Picker"
         panel.titleVisibility = .visible
         panel.titlebarAppearsTransparent = true

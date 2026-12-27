@@ -13,7 +13,7 @@ struct ReadChainTests {
         String(decoding: view.getTerminal().getBufferAsData(), as: UTF8.self)
     }
 
-    /// Suspends, so SwiftTerm's main-queue deliveries can run (see CLAUDE.md).
+    /// Suspends, so SwiftTerm's main-queue deliveries can run.
     private func wait(timeout: TimeInterval = 20, _ condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() {

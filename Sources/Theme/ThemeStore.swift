@@ -84,7 +84,7 @@ final class ThemeStore {
     /// The terminal's font family, by the name the font menu shows.
     /// The font's ligatures (`->`, `!=` drawn as one sign). Off unless turned
     /// on, as in iTerm2: shaping them is most of the cost of redrawing fast
-    /// output (see CLAUDE.md, Performance).
+    /// output.
     var fontLigatures: Bool {
         didSet { UserDefaults.standard.set(fontLigatures, forKey: Key.ligatures) }
     }

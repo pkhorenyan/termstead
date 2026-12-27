@@ -103,7 +103,7 @@ struct SnippetsPanel: View {
         SnippetRow(snippet: snippet, isSelected: selection == snippet.id, theme: theme)
             .overlay(ContextClickDetector { selection = snippet.id })
             // Both taps, simultaneously: selection must not wait out the
-            // double-click interval (see CLAUDE.md, the 357 ms lesson).
+            // double-click interval.
             .onTapGesture(count: 2) { send(snippet) }
             .simultaneousGesture(TapGesture().onEnded { selection = snippet.id })
             .onDrag { NSItemProvider(object: snippet.id.uuidString as NSString) }
