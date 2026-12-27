@@ -125,7 +125,10 @@
 - **Server load at a glance.** The status bar shows the CPU, memory, disk and
   network of the Linux server in front, read over the connection already open.
   Click the metrics for details, or enable hover previews in Settings → General.
-- **HashiCorp Vault.** Set up a Vault address and a token, Userpass or OIDC login
+- **HashiCorp Vault and compatible secret stores.** Termstead uses the Vault HTTP API.
+  Other stores, such as OpenBao, may work if they expose the same authentication
+  and secret engine endpoints. The test lab uses HashiCorp Vault.
+  Set up a Vault address and a token, Userpass or OIDC login
   in Settings → Integrations. In SSH, SFTP, RDP or VNC session settings,
   choose Vault under Authentication and select a profile. Enter a KV v2 path
   such as `secret/servers/web-01` and the **Password key**, usually `password`.
@@ -225,7 +228,7 @@
 
 <p align="center">
   <img src="docs/images/sftp.png" alt="Standalone SFTP with Mac files on the left and server files in the connected tab" width="56%">
-  <img src="docs/images/session-settings.png" alt="Session settings with S3 selected, including anonymous access and custom endpoints" width="42%">
+  <img src="docs/images/session-settings.png" alt="SSH session settings with password authentication, Keychain storage and jump hosts" width="42%">
 </p>
 
 ## Install
