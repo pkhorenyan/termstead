@@ -28,6 +28,9 @@ struct SessionSheet: View {
     @State private var name = ""
     @State private var serial = SerialOptions()
     @State private var devices: [String] = []
+    @State private var devicePickerOpen = false
+    @State private var deviceStatus = ""
+    @State private var refreshCount = 0
     @State private var host = ""
     @State private var port = "22"
     @State private var user = ""
@@ -250,15 +253,22 @@ struct SessionSheet: View {
                 FormField(label: "Serial device") {
                     SBTextField(text: $host, placeholder: "/dev/cu.usbserial…", font: SBFont.mono(13))
                 }
-                HStack {
-                    Menu("Choose device") {
-                        if devices.isEmpty { Text("No serial devices found") }
-                        ForEach(devices, id: \.self) { path in
-                            Button(path) { host = path }
-                        }
+                HStack(spacing: 8) {
+                    Button("Choose device") {
+                        refreshDevices()
+                        devicePickerOpen = true
+                    }
+                    .popover(isPresented: $devicePickerOpen, arrowEdge: .bottom) {
+                        deviceList
                     }
                     Button("Refresh") { refreshDevices() }
-                }.onAppear { refreshDevices() }
+                }
+                .buttonStyle(SecondaryButtonStyle(theme: theme, height: 34,
+                                                  horizontalPadding: 14, fontSize: 13, filled: true))
+                Text(deviceStatus)
+                    .font(SBFont.ui(12))
+                    .foregroundStyle(theme.textMuted.color)
+                .onAppear { refreshDevices() }
             } else if kind == .s3 {
                 FormField(label: "Endpoint") {
                     SBTextField(text: $endpoint, placeholder: "https://storage.example.com", font: SBFont.mono(13))
@@ -488,32 +498,112 @@ struct SessionSheet: View {
 
     // MARK: - Right column
 
+    private var labDevice: String? {
+        guard UserDefaults.standard.bool(forKey: "sb-sample"),
+              let path = UserDefaults.standard.string(forKey: "sb-serial-device"),
+              path.hasPrefix("/dev/ttys"), SerialOptions.validPath(path) else { return nil }
+        return path
+    }
+
     private func refreshDevices() {
-        devices = ((try? FileManager.default.contentsOfDirectory(atPath: "/dev")) ?? [])
-            .filter { $0.hasPrefix("cu.") }.sorted().map { "/dev/" + $0 }
+        refreshCount += 1
+        do {
+            devices = try FileManager.default.contentsOfDirectory(atPath: "/dev")
+                .filter { $0.hasPrefix("cu.") }.sorted().map { "/dev/" + $0 }
+            if let labDevice, FileManager.default.fileExists(atPath: labDevice) {
+                devices.insert(labDevice, at: 0)
+            }
+            let count = devices.count
+            let result = count == 0 ? "No devices found" : "\(count) device" + (count == 1 ? "" : "s") + " found"
+            deviceStatus = refreshCount == 1 ? result : result + " · Updated " + Date().formatted(date: .omitted, time: .standard)
+            if !host.isEmpty && !devices.contains(host) { deviceStatus += " · Check path" }
+        } catch {
+            devices = []
+            deviceStatus = "Could not read /dev. Enter a device path manually."
+        }
+    }
+
+    private var deviceList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                if devices.isEmpty { FormLabel(deviceStatus) }
+                ForEach(devices, id: \.self) { path in
+                    Button {
+                        host = path
+                        devicePickerOpen = false
+                        refreshDevices()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: path == labDevice ? "network" : "cable.connector")
+                            VStack(alignment: .leading, spacing: 3) {
+                                if path == labDevice { Text("Lab switch").font(SBFont.ui(13, .medium)) }
+                                Text(path).font(SBFont.mono(12)).lineLimit(1).truncationMode(.middle)
+                            }
+                            Spacer(minLength: 0)
+                            if path == host { Image(systemName: "checkmark") }
+                        }
+                        .foregroundStyle(theme.text.color)
+                        .padding(9)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(path == host ? theme.selectedStrong.color : Color.clear))
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }.padding(10)
+        }
+        .frame(width: 330, height: min(280, CGFloat(max(1, devices.count)) * 46 + 30))
+        .background(theme.elevated.color)
+        .environment(\.theme, theme)
     }
 
     private func serialPicker<Value: Hashable>(_ title: String, _ values: [Value],
                                                _ selection: Binding<Value>) -> some View {
-        Picker(title, selection: selection) {
-            ForEach(values, id: \.self) { value in
-                Text(String(describing: value)).tag(value)
+        FormField(label: title) {
+            SegmentedPicker(options: values.map { SerialChoice(value: $0) },
+                            selection: Binding(get: { SerialChoice(value: selection.wrappedValue) },
+                                               set: { selection.wrappedValue = $0.value }),
+                            label: { String(describing: $0.value) }, title: title)
+        }
+    }
+
+    private struct SerialChoice<Value: Hashable>: Identifiable, Hashable {
+        let value: Value
+        var id: Value { value }
+    }
+
+    private var serialColumn: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            FormField(label: "Baud rate") {
+                HStack(spacing: 10) {
+                    serialPickerRate
+                    Picker("Baud rate", selection: $serial.baud) {
+                        ForEach(SerialOptions.rates, id: \.self) { rate in
+                            Text(String(rate)).tag(rate)
+                        }
+                    }.labelsHidden().frame(width: 110)
+                }
             }
-        }.pickerStyle(.menu)
+            HStack(spacing: 16) {
+                serialPicker("Data bits", [7, 8], $serial.bits)
+                serialPicker("Stop bits", [1, 2], $serial.stop)
+            }
+            serialPicker("Parity", ["None", "Even", "Odd"], $serial.parity)
+            serialPicker("Flow control", ["None", "RTS/CTS", "XON/XOFF"], $serial.flow)
+            serialPicker("Return sends", ["CR", "LF", "CRLF"], $serial.ending)
+            InsetNote(text: "Match the device settings. Press Return after connecting to wake the console.")
+        }
+    }
+
+    private var serialPickerRate: some View {
+        SegmentedPicker(options: [9600, 115200].map { SerialChoice(value: $0) },
+                        selection: Binding(get: { SerialChoice(value: serial.baud) },
+                                           set: { serial.baud = $0.value }),
+                        label: { String($0.value) }, title: "Common rates")
     }
 
     @ViewBuilder
     private var authenticationColumn: some View {
         if kind == .serial {
-            VStack(alignment: .leading, spacing: 16) {
-                serialPicker("Baud rate", SerialOptions.rates, $serial.baud)
-                serialPicker("Data bits", [7, 8], $serial.bits)
-                serialPicker("Parity", ["None", "Even", "Odd"], $serial.parity)
-                serialPicker("Stop bits", [1, 2], $serial.stop)
-                serialPicker("Flow control", ["None", "RTS/CTS", "XON/XOFF"], $serial.flow)
-                serialPicker("Return sends", ["CR", "LF", "CRLF"], $serial.ending)
-                InsetNote(text: "Match the settings of your device. Press Return after connecting to wake the console.")
-            }
+            serialColumn
         } else if kind == .s3 {
             s3Fields
         } else if kind == .vnc {
