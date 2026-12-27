@@ -7,6 +7,11 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Split the contributor guide by feature and added Make commands for builds,
+  isolated session trees, integration tests, screenshot staging and release checks.
+
 ## [0.19.0] - 2026-12-26
 
 ### Added

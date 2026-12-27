@@ -3,6 +3,8 @@
 Credentials and the SSH master are disposable. Never reads the user's clipboard.
 """
 import argparse
+import json
+import platform
 from pathlib import Path
 import plistlib
 import shutil
@@ -25,11 +27,12 @@ def main():
     args = parser.parse_args()
     suites = args.test or ['VNCLinuxFileValidationTests', 'VNCLinuxFilesTests']
     selection = [f'-only-testing:TermsteadTests/{test}' for test in suites]
-    run('xcodegen', 'generate')
+    destination = f'platform=macOS,arch={platform.machine()}'
+    run('xcodegen', 'generate', '--use-cache', '--cache-path', 'build/xcodegen.cache')
     run('xcodebuild', '-project', 'Termstead.xcodeproj', '-scheme', 'Termstead',
-        '-derivedDataPath', 'build', *selection, 'build-for-testing')
+        '-derivedDataPath', 'build', '-destination', destination, *selection, 'build-for-testing')
     products = REPO / 'build/Build/Products'
-    source = max(products.glob('Termstead_macosx*-arm64.xctestrun'), key=lambda p: p.stat().st_mtime)
+    source = max(products.glob(f'Termstead_macosx*-{platform.machine()}.xctestrun'), key=lambda p: p.stat().st_mtime)
 
     def relocate(value):
         if isinstance(value, str):
@@ -80,8 +83,15 @@ def main():
                 time.sleep(.05)
             if not control.exists():
                 raise RuntimeError('SSH lab did not connect. Run TestLab/lab.sh up first.')
+            result = root / 'clipboard.xcresult'
             run('xcodebuild', 'test-without-building', '-xctestrun', target,
-                '-destination', 'platform=macOS,arch=arm64', *selection)
+                '-destination', destination, '-resultBundlePath', result, *selection)
+            summary = json.loads(subprocess.check_output([
+                'xcrun', 'xcresulttool', 'get', 'test-results', 'summary', '--path', result
+            ]))
+            if not summary['passedTests'] or summary['skippedTests']:
+                raise RuntimeError('Check the test selection and Linux clipboard fixture')
+            print(f"Linux clipboard tests passed: {summary['passedTests']}")
         finally:
             # Fixture files may have been copied into the real X11 clipboard.
             # Clear only dead selections owned by this suite before handing

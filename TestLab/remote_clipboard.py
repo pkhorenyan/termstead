@@ -1,13 +1,15 @@
 """Run RemoteClipboardTests against TestLab and a loopback SFTP server without copy-data.
 
 Start lab.sh and s3.py first. Install asyncssh in the S3 lab environment,
-then run python TestLab/remote_clipboard.py from the project root.
+then run python TestLab/remote_clipboard.py from the project root. With command
+arguments, keep the same fixtures alive for that command instead of the default suite.
 """
 import asyncio
 from contextlib import contextmanager
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 import asyncssh
@@ -63,12 +65,15 @@ async def main():
                     with master(folder, "legacy", server.get_port(), key.export_public_key()):
                         env = dict(os.environ, TEST_RUNNER_TERMSTEAD_SFTP_FIXTURE=directory,
                                    TEST_RUNNER_TERMSTEAD_SFTP_LEGACY=directory, TEST_RUNNER_TERMSTEAD_S3_LAB="1")
-                        subprocess.run(["xcodebuild", "-project", "Termstead.xcodeproj", "-scheme", "Termstead",
-                                        "-configuration", "Debug", "-derivedDataPath", "build",
-                                        "-destination", "platform=macOS", "test",
-                                        "-only-testing:TermsteadTests/RemoteClipboardTests"], env=env, check=True)
-                await asyncio.to_thread(test)
+                        command = sys.argv[1:] or [
+                            "xcodebuild", "-project", "Termstead.xcodeproj", "-scheme", "Termstead",
+                            "-configuration", "Debug", "-derivedDataPath", "build",
+                            "-destination", "platform=macOS", "test",
+                            "-only-testing:TermsteadTests/RemoteClipboardTests",
+                        ]
+                        return subprocess.run(command, env=env).returncode
+                return await asyncio.to_thread(test)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    sys.exit(asyncio.run(main()))
