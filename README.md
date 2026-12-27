@@ -5,7 +5,7 @@
 <h1 align="center">Termstead</h1>
 
 <p align="center">
-  <a href="https://github.com/pkhorenyan/termstead/releases/latest"><img src="https://img.shields.io/badge/version-0.19.0-2F6FB5" alt="Version 0.19.0"></a>
+  <a href="https://github.com/pkhorenyan/termstead/releases/latest"><img src="https://img.shields.io/badge/version-0.20.0-2F6FB5" alt="Version 0.20.0"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-2F6FB5?logo=apple&logoColor=white" alt="macOS 14 or later">
   <a href="https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution"><img src="https://img.shields.io/badge/Apple-Notarized-3DA639?logo=apple&logoColor=white" alt="Notarized by Apple"></a>
   <img src="https://img.shields.io/badge/universal-Apple%20Silicon%20%2B%20Intel-2F6FB5" alt="Universal: Apple Silicon and Intel">
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  A native macOS SSH, SFTP, S3, RDP, VNC and Telnet client for people who keep a lot of servers
+  A native macOS SSH, SFTP, S3, RDP, VNC, Telnet and Serial client for people who keep a lot of servers
   in their head — sessions in a tree, jump hosts, SFTP next to the terminal,
   remote desktops in tabs, your Mac's own shell beside them, and passwords in
   the macOS Keychain. Built for anyone coming
@@ -53,7 +53,7 @@
   Sessions and SFTP and sent with a double-click or ⌃⌥1–⌃⌥9 to the tab in
   front — or to every pane with broadcast input. A snippet can stop short
   of Return, to finish the command by hand.
-- **Terminal session logs.** An SSH, Telnet or local terminal's output to a
+- **Terminal session logs.** An SSH, Telnet, Serial or local terminal's output to a
   plain-text file with the time on each line — no colors or control codes —
   for a session always, or for any terminal tab when you choose.
 - **Tabs come back by themselves.** A connection dropped by sleep, Wi-Fi or
@@ -88,6 +88,10 @@
   into Explorer and back — a Mac folder can be shared as a drive, and
   Ctrl+Alt+Del and the Windows key are in the Session menu. The server's certificate is checked as a browser would, and
   one you have not seen before is asked about in the tab.
+- **Serial consoles.** Choose **Serial** and select a device such as
+  `/dev/cu.usbserial…`. Match the baud rate, line format and flow control
+  to your device. Choose CR, LF or CRLF for Enter. The tab menu includes
+  **Send Break**. Run `make run-serial` from source to try a simulated switch.
 - **Telnet** for switches, routers and older gear, in a tab like the rest,
   through your jump hosts if need be, with logs, snippets and broadcast input
   — macOS ships no telnet of its own any more, so Termstead brings one.
@@ -124,8 +128,8 @@
 - **HashiCorp Vault.** Set up a Vault address and a token, Userpass or OIDC login
   in Settings → Integrations. In SSH, SFTP, RDP or VNC session settings,
   choose Vault under Authentication and select a profile. Enter a KV v2 path
-  such as `secret/servers/web-01` and the field name, usually `password`.
-  An optional username field reads the login from the same secret. For SSH
+  such as `secret/servers/web-01` and the **Password key**, usually `password`.
+  The optional **Username key** reads the login from the same secret. For SSH
   and SFTP, choose **Vault → SSH Certificate** to sign the public key alongside your
   private key. Set the SSH mount and signing role. The server must trust the
   Vault SSH CA. Termstead requests a fresh certificate on each connection.

@@ -7,6 +7,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-27
+
 ### Added
 
 - Connect to serial consoles with configurable line settings, device selection,
@@ -19,6 +21,9 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Keep the session form aligned when switching protocols.
+- Fit the serial device menu and the CPU process preview to their contents.
+- Allow a serial port to finish closing before reconnecting.
 - Preserve Vault profile edits when selecting the same row again. Keep OIDC
   sign-ins across renames and use the new profile identity when testing a
   changed server address before saving.
