@@ -592,7 +592,9 @@ struct SessionSheet: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Baud rate")
                 .accessibilityValue(String(serial.baud))
-                .popover(isPresented: $baudPickerOpen, arrowEdge: .bottom) {
+                .popover(isPresented: $baudPickerOpen,
+                         attachmentAnchor: .point(UnitPoint(x: 1 - 18 / Self.rightColumnWidth, y: 1)),
+                         arrowEdge: .bottom) {
                     VStack(spacing: 2) {
                         ForEach(SerialOptions.rates, id: \.self) { rate in
                             Button {
@@ -616,7 +618,7 @@ struct SessionSheet: View {
                         }
                     }
                     .padding(8)
-                    .frame(width: Self.rightColumnWidth)
+                    .frame(width: 174)
                     .background(theme.elevated.color)
                 }
             }
