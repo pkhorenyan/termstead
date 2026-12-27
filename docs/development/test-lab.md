@@ -1,0 +1,91 @@
+# Test lab
+
+Use Docker Desktop with Compose. Run `make lab` to build and seed the
+containers or `make run-lab` to also open the sample app. The lab creates
+missing keys in `~/.ssh` and host keys under ignored `TestLab/.state/`.
+It configures a disposable Vault, writes demo secrets and installs the
+SSH CA on the direct server. Re-running setup can reset lab changes.
+`TestLab/lab.sh status` lists containers. `make lab-down` stops and removes
+them, including in-memory Vault data. It leaves local key files in place.
+Only use `TestLab/lab.sh forget` to intentionally remove the lab host
+entries from your known_hosts.
+
+## Docker endpoints
+
+```
+127.0.0.1:2201 ─▶ direct                     lab-direct, -password, -passphrase
+127.0.0.1:2323 ─▶ direct, Telnet             lab-telnet
+127.0.0.1:2202 ─▶ bastion ─▶ app, Telnet     lab-telnet-via-bastion
+127.0.0.1:2202 ─▶ bastion ─▶ app             lab-app-1-jump, lab-app-password
+                  bastion ─▶ middle ─▶ db    lab-db-2-jumps, lab-db-2-jumps-typed
+127.0.0.1:3390 ─▶ rdp (xrdp, Xfce)           lab-rdp; lab-rdp-via-bastion (lab2) as rdp:3389
+```
+
+User `lab`, password `lab`, key `~/.ssh/termstead-lab` (and
+`~/.ssh/termstead-lab-passphrase`, passphrase `lab`). The sessions are in the
+sample data's "Test lab" group, or Debug ▸ Add Test Lab Sessions puts them into
+the saved list. The first connection to each server asks to trust its host key
+in the terminal, as ssh does. Each home folder is seeded with files for the
+Files tab: logs, a 20 MB file, odd names, symlinks, a read-only file and a
+folder that cannot be opened (`TestLab/entrypoint.sh`).
+
+- VNC uses port 5901 and its SSH server uses 2203. See the [Linux lab](../../TestLab/vnc/README.md).
+- Vault uses port 8200. `TestLab/vault.sh` seeds `secret/termstead/direct`
+  and a signing role. The `lab-vault-cert` key is absent from authorized_keys.
+  Run `TestLab/oidc.sh` in a second terminal for `lab-vault-oidc`. Keep it
+  running while using the browser, then stop with Ctrl-C. It creates a
+  separate Python environment for the demo identity provider on port 8897.
+
+## S3
+
+Run `make lab-s3` in its own terminal for interactive use. Open
+`lab-s3` or `lab-s3-buckets` in the sample app. Use Ctrl-C to stop the
+fixture before `make test-s3` or `make test-all`. These commands start
+fresh fixtures on 127.0.0.1 ports 19091, 19093 and 19991. Port 19992
+must remain unavailable to direct clients. The test runner supplies
+the temporary jump host key file and fault flags and stops its servers.
+`make setup-s3` prepares `build/s3-venv` using Python 3 and pip.
+Pass `PYTHON=python3.14` to choose the interpreter when creating it.
+
+## Screenshots
+
+Run `make screenshots` for the main window. Select `SHOT=panes`,
+`SHOT=desktop`, `SHOT=files` or `SHOT=session` for the other scenes.
+The command stages and opens the window for manual capture. It never
+overwrites published images. After closing the demo windows, use
+`TestLab/screenshots/shoot.sh clean` to remove the staged lab content.
+
+**The README's screenshots** come from `TestLab/screenshots/shoot.sh`
+(`stage`, `open`, `panes`, `desktop`, `clean`). It uses the sample sessions without the
+test lab, opens four tabs, and makes them look like real servers:
+- `prefix.conf` maps each sample address onto a lab container, `prod-web-02`
+  through both jump hosts;
+- a demo script per server prints plausible output, then hands over to a shell
+  with the matching prompt;
+- the Files tab follows `prod-web-01` into a staged web root;
+- `panes` deals the four tabs out to a 2×2 layout with broadcast input on,
+  and every server runs `fleet.sh` instead: the same commands, as if typed
+  once.
+- `desktop` opens `dev-desktop`, the lab's xrdp through `bastion-01`, as a
+  user of its own (`desktop.sh`), and puts a file manager and a terminal on
+  its desktop from inside the container. It needs that user's password in
+  the Keychain for the session, added before and deleted after (see the
+  script's header).
+
+Nothing in them may show a real host, name or path. The sample host `nas`
+never gets a color. The window is set with
+`-window.frame.MainWindow "x y 1300 800 …"` and `-sidebar.width 282`; the
+copy saves that frame into the real defaults, so put the user's back after.
+`screencapture -l` on the session form returns its parent window: capture
+the form by its rectangle (`-R`, from `CGWindowListCopyWindowInfo`) with the
+app in front.
+
+## Known pitfalls
+
+- **Screenshotting cancels an interaction in flight.** `screencapture` during an
+  `NSDraggingSession` ends the drag, and during `NSMenu` tracking dismisses the
+  menu — both look exactly like a regression. Verify by the outcome instead.
+- **Capture one window by id** (`CGWindowListCopyWindowInfo` + `screencapture -l`).
+  A region capture pulls in whatever else is on screen. Note that `sips
+  --cropOffset` is measured from the centre, not the top-left, so it is a poor
+  tool for cropping a screenshot.

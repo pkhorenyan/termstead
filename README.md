@@ -324,15 +324,12 @@ and Return is enough to connect.
 
 ```sh
 brew install xcodegen cmake ninja
-scripts/build-rdp-deps.sh   # FreeRDP and OpenSSL for the RDP engine, once
-scripts/build-vnc-deps.sh   # LibVNCClient for the VNC engine, once
-xcodegen generate
-xcodebuild -project Termstead.xcodeproj -scheme Termstead -configuration Release \
-  -derivedDataPath build build
+make build
 open build/Build/Products/Release/Termstead.app
 ```
 
-Architecture, tests and development notes are in [CLAUDE.md](CLAUDE.md).
+For sample sessions use `make run`. See the [development guide](AGENTS.md)
+for architecture, tests and local lab commands.
 
 ## License
 

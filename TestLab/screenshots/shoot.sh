@@ -10,7 +10,7 @@
 #   TestLab/screenshots/shoot.sh desktop # dev-desktop, a remote desktop through bastion-01
 #   TestLab/screenshots/shoot.sh clean   # removes the staging from the containers
 #
-# Capture the window by id (see CLAUDE.md), downscale to 1600 px wide with
+# Capture the window by id (see docs/development/test-lab.md), downscale to 1600 px wide with
 # `sips -Z 1600`, and save into docs/images/. Extra arguments go to the app:
 # `open -sb-sidebar files` for the SFTP shot (the sidebar stays on Sessions
 # otherwise: it does not turn to SFTP on login here), and
