@@ -27,6 +27,7 @@ struct SessionSheet: View {
     @State private var kind: SessionKind = .ssh
     @State private var name = ""
     @State private var serial = SerialOptions()
+    @State private var customFormat = false
     @State private var devices: [String] = []
     @State private var baudPickerOpen = false
     @State private var devicePickerOpen = false
@@ -546,7 +547,7 @@ struct SessionSheet: View {
                         }
                         .foregroundStyle(theme.text.color)
                         .padding(9)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(path == host ? theme.selectedStrong.color : Color.clear))
+                        .modifier(SerialMenuHighlight(selected: path == host))
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
@@ -570,6 +571,43 @@ struct SessionSheet: View {
     private struct SerialChoice<Value: Hashable>: Identifiable, Hashable {
         let value: Value
         var id: Value { value }
+    }
+
+    private struct SerialMenuHighlight: ViewModifier {
+        @Environment(\.theme) private var theme
+        @State private var hovered = false
+        let selected: Bool
+
+        func body(content: Content) -> some View {
+            content
+                .background(RoundedRectangle(cornerRadius: 7)
+                    .fill(hovered ? theme.selected.color : selected ? theme.selectedStrong.color : Color.clear))
+                .onHover { hovered = $0 }
+        }
+    }
+
+    private enum LineFormat: String, CaseIterable, Identifiable {
+        case standard = "8N1", even = "7E1", twoStops = "8N2", custom = "Custom"
+        var id: Self { self }
+
+        init(_ options: SerialOptions) {
+            switch (options.bits, options.parity, options.stop) {
+            case (8, "None", 1): self = .standard
+            case (7, "Even", 1): self = .even
+            case (8, "None", 2): self = .twoStops
+            default: self = .custom
+            }
+        }
+    }
+
+    private var lineFormat: Binding<LineFormat> {
+        Binding(get: { customFormat ? .custom : LineFormat(serial) }, set: { format in
+            customFormat = format == .custom
+            guard !customFormat else { return }
+            serial.bits = format == .even ? 7 : 8
+            serial.parity = format == .even ? "Even" : "None"
+            serial.stop = format == .twoStops ? 2 : 1
+        })
     }
 
     private var serialColumn: some View {
@@ -609,8 +647,7 @@ struct SessionSheet: View {
                                 .foregroundStyle(theme.text.color)
                                 .padding(.horizontal, 10)
                                 .frame(height: 30)
-                                .background(RoundedRectangle(cornerRadius: 7)
-                                    .fill(serial.baud == rate ? theme.selectedStrong.color : Color.clear))
+                                .modifier(SerialMenuHighlight(selected: serial.baud == rate))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -620,16 +657,28 @@ struct SessionSheet: View {
                     .padding(8)
                     .frame(width: 174)
                     .background(theme.elevated.color)
+                    .environment(\.theme, theme)
                 }
             }
-            HStack(spacing: 16) {
-                serialPicker("Data bits", [7, 8], $serial.bits)
-                serialPicker("Stop bits", [1, 2], $serial.stop)
+            FormField(label: "Line format") {
+                SegmentedPicker(options: LineFormat.allCases, selection: lineFormat,
+                                label: \.rawValue, title: "Line format")
+                if lineFormat.wrappedValue == .custom {
+                    HStack(spacing: 16) {
+                        serialPicker("Data bits", [7, 8], $serial.bits)
+                        serialPicker("Stop bits", [1, 2], $serial.stop)
+                    }
+                    serialPicker("Parity", ["None", "Even", "Odd"], $serial.parity)
+                } else {
+                    Text("\(serial.bits) data bits · " + (serial.parity == "None" ? "No" : serial.parity)
+                         + " parity · \(serial.stop) " + (serial.stop == 1 ? "stop bit" : "stop bits"))
+                        .font(SBFont.ui(12))
+                        .foregroundStyle(theme.textMuted.color)
+                }
             }
-            serialPicker("Parity", ["None", "Even", "Odd"], $serial.parity)
             serialPicker("Flow control", ["None", "RTS/CTS", "XON/XOFF"], $serial.flow)
-            serialPicker("Return sends", ["CR", "LF", "CRLF"], $serial.ending)
-            InsetNote(text: "Use the settings from your device manual. Most consoles use 8 data bits, no parity and 1 stop bit (8N1).")
+            serialPicker("Enter sends", ["CR", "LF", "CRLF"], $serial.ending)
+            InsetNote(text: "Match the settings in your device manual. Press Enter to wake the console.")
         }
     }
 
