@@ -23,15 +23,35 @@ func send(_ bytes: [UInt8], to fd: Int32) {
     }
 }
 
+// Save & reconnect stops the old helper asynchronously. Give it a short
+// window to release the port, without taking it from another application.
+func openDevice(_ path: String) -> Int32 {
+    let deadline = DispatchTime.now() + .milliseconds(500)
+    while true {
+        let fd = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK | O_NOFOLLOW)
+        if fd >= 0 {
+            if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+                guard ioctl(fd, TIOCEXCL) == 0 else { failure("Exclusive access") }
+                return fd
+            }
+            let error = errno
+            close(fd)
+            errno = error
+        }
+        guard errno == EBUSY || errno == EWOULDBLOCK else { failure(path) }
+        guard DispatchTime.now() < deadline else {
+            fail("\(path) is in use. Close the other console or app, then press Return.")
+        }
+        usleep(20_000)
+    }
+}
+
 func run() {
     let args = CommandLine.arguments
     guard args.count == 3, SerialOptions.validPath(args[1]),
           let options = try? JSONDecoder().decode(SerialOptions.self, from: Data(args[2].utf8)),
           options.valid else { fail("Invalid device or line settings.") }
-    let fd = open(args[1], O_RDWR | O_NOCTTY | O_NONBLOCK | O_NOFOLLOW)
-    guard fd >= 0 else { failure(args[1]) }
-    guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { failure("Device busy") }
-    guard ioctl(fd, TIOCEXCL) == 0 else { failure("Exclusive access") }
+    let fd = openDevice(args[1])
     var mode = termios()
     guard tcgetattr(fd, &mode) == 0 else { failure("Read settings") }
     cfmakeraw(&mode)

@@ -266,6 +266,7 @@ struct SessionSheet: View {
                 .buttonStyle(SecondaryButtonStyle(theme: theme, height: 34,
                                                   horizontalPadding: 14, fontSize: 13, filled: true))
                 Text(deviceStatus)
+                    .help("Choose a device to set its path. Connect to open the port.")
                     .font(SBFont.ui(12))
                     .foregroundStyle(theme.textMuted.color)
                 .onAppear { refreshDevices() }
@@ -573,14 +574,24 @@ struct SessionSheet: View {
     private var serialColumn: some View {
         VStack(alignment: .leading, spacing: 16) {
             FormField(label: "Baud rate") {
-                HStack(spacing: 10) {
-                    serialPickerRate
-                    Picker("Baud rate", selection: $serial.baud) {
-                        ForEach(SerialOptions.rates, id: \.self) { rate in
-                            Text(String(rate)).tag(rate)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
+                    ForEach(SerialOptions.rates, id: \.self) { rate in
+                        let selected = serial.baud == rate
+                        Button { serial.baud = rate } label: {
+                            Text(String(rate))
+                                .font(SBFont.ui(13, .medium))
+                                .foregroundStyle((selected ? theme.text : theme.textFaint).color)
+                                .frame(maxWidth: .infinity, minHeight: 28)
+                                .background(RoundedRectangle(cornerRadius: 7)
+                                    .fill(selected ? theme.selectedStrong.color : Color.clear))
+                                .contentShape(Rectangle())
                         }
-                    }.labelsHidden().frame(width: 110)
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
                 }
+                .padding(4)
+                .background(FieldBackground(theme: theme))
             }
             HStack(spacing: 16) {
                 serialPicker("Data bits", [7, 8], $serial.bits)
@@ -589,15 +600,8 @@ struct SessionSheet: View {
             serialPicker("Parity", ["None", "Even", "Odd"], $serial.parity)
             serialPicker("Flow control", ["None", "RTS/CTS", "XON/XOFF"], $serial.flow)
             serialPicker("Return sends", ["CR", "LF", "CRLF"], $serial.ending)
-            InsetNote(text: "Match the device settings. Press Return after connecting to wake the console.")
+            InsetNote(text: "Use the settings from your device manual. Most consoles use 8 data bits, no parity and 1 stop bit (8N1).")
         }
-    }
-
-    private var serialPickerRate: some View {
-        SegmentedPicker(options: [9600, 115200].map { SerialChoice(value: $0) },
-                        selection: Binding(get: { SerialChoice(value: serial.baud) },
-                                           set: { serial.baud = $0.value }),
-                        label: { String($0.value) }, title: "Common rates")
     }
 
     @ViewBuilder
