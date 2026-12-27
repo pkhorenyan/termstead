@@ -28,6 +28,7 @@ struct SessionSheet: View {
     @State private var name = ""
     @State private var serial = SerialOptions()
     @State private var devices: [String] = []
+    @State private var baudPickerOpen = false
     @State private var devicePickerOpen = false
     @State private var deviceStatus = ""
     @State private var refreshCount = 0
@@ -574,24 +575,50 @@ struct SessionSheet: View {
     private var serialColumn: some View {
         VStack(alignment: .leading, spacing: 16) {
             FormField(label: "Baud rate") {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
-                    ForEach(SerialOptions.rates, id: \.self) { rate in
-                        let selected = serial.baud == rate
-                        Button { serial.baud = rate } label: {
-                            Text(String(rate))
-                                .font(SBFont.ui(13, .medium))
-                                .foregroundStyle((selected ? theme.text : theme.textFaint).color)
-                                .frame(maxWidth: .infinity, minHeight: 28)
-                                .background(RoundedRectangle(cornerRadius: 7)
-                                    .fill(selected ? theme.selectedStrong.color : Color.clear))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
+                Button { baudPickerOpen.toggle() } label: {
+                    HStack {
+                        Text(String(serial.baud)).font(SBFont.mono(13))
+                        Spacer()
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(theme.textMuted.color)
                     }
+                    .foregroundStyle(theme.text.color)
+                    .padding(.horizontal, 12)
+                    .frame(height: 36)
+                    .background(FieldBackground(theme: theme))
+                    .contentShape(Rectangle())
                 }
-                .padding(4)
-                .background(FieldBackground(theme: theme))
+                .buttonStyle(.plain)
+                .accessibilityLabel("Baud rate")
+                .accessibilityValue(String(serial.baud))
+                .popover(isPresented: $baudPickerOpen, arrowEdge: .bottom) {
+                    VStack(spacing: 2) {
+                        ForEach(SerialOptions.rates, id: \.self) { rate in
+                            Button {
+                                serial.baud = rate
+                                baudPickerOpen = false
+                            } label: {
+                                HStack {
+                                    Text(String(rate)).font(SBFont.mono(13))
+                                    Spacer()
+                                    if serial.baud == rate { Image(systemName: "checkmark") }
+                                }
+                                .foregroundStyle(theme.text.color)
+                                .padding(.horizontal, 10)
+                                .frame(height: 30)
+                                .background(RoundedRectangle(cornerRadius: 7)
+                                    .fill(serial.baud == rate ? theme.selectedStrong.color : Color.clear))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(serial.baud == rate ? .isSelected : [])
+                        }
+                    }
+                    .padding(8)
+                    .frame(width: Self.rightColumnWidth)
+                    .background(theme.elevated.color)
+                }
             }
             HStack(spacing: 16) {
                 serialPicker("Data bits", [7, 8], $serial.bits)
