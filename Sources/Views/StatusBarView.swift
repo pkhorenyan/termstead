@@ -577,7 +577,7 @@ private struct ServerLoadDetails: View {
         Text("Processes by CPU").font(SBFont.ui(12, .semibold))
         Text(processes ?? "Loading processes…")
             .font(SBFont.mono(11))
-            .lineLimit(7, reservesSpace: true)
+            .lineLimit(7)
             .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle((processes == nil ? theme.textMuted : theme.text).color)
             .textSelection(.enabled)

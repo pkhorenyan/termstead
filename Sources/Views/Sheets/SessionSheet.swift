@@ -527,35 +527,43 @@ struct SessionSheet: View {
     }
 
     private var deviceList: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
-                if devices.isEmpty { FormLabel(deviceStatus) }
-                ForEach(devices, id: \.self) { path in
-                    Button {
-                        host = path
-                        devicePickerOpen = false
-                        refreshDevices()
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: path == labDevice ? "network" : "cable.connector")
-                            VStack(alignment: .leading, spacing: 3) {
-                                if path == labDevice { Text("Lab switch").font(SBFont.ui(13, .medium)) }
-                                Text(path).font(SBFont.mono(12)).lineLimit(1).truncationMode(.middle)
-                            }
-                            Spacer(minLength: 0)
-                            if path == host { Image(systemName: "checkmark") }
-                        }
-                        .foregroundStyle(theme.text.color)
-                        .padding(9)
-                        .modifier(SerialMenuHighlight(selected: path == host))
-                        .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                }
-            }.padding(10)
+        Group {
+            if devices.count > 6 {
+                ScrollView { deviceRows }.frame(height: 280)
+            } else {
+                deviceRows
+            }
         }
-        .frame(width: 330, height: min(280, CGFloat(max(1, devices.count)) * 46 + 30))
+        .frame(width: 330)
         .background(theme.elevated.color)
         .environment(\.theme, theme)
+    }
+
+    private var deviceRows: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if devices.isEmpty { FormLabel(deviceStatus) }
+            ForEach(devices, id: \.self) { path in
+                Button {
+                    host = path
+                    devicePickerOpen = false
+                    refreshDevices()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: path == labDevice ? "network" : "cable.connector")
+                        VStack(alignment: .leading, spacing: 3) {
+                            if path == labDevice { Text("Lab switch").font(SBFont.ui(13, .medium)) }
+                            Text(path).font(SBFont.mono(12)).lineLimit(1).truncationMode(.middle)
+                        }
+                        Spacer(minLength: 0)
+                        if path == host { Image(systemName: "checkmark") }
+                    }
+                    .foregroundStyle(theme.text.color)
+                    .padding(9)
+                    .modifier(SerialMenuHighlight(selected: path == host))
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }.padding(10)
     }
 
     private func serialPicker<Value: Hashable>(_ title: String, _ values: [Value],
