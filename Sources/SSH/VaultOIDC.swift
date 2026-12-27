@@ -12,7 +12,7 @@ actor VaultOIDC {
 
     // Display names and the spelling of an implicit HTTPS URL can change
     // when a draft is saved. Only share a login within the same trust context.
-    private struct Key: Hashable, Sendable {
+    struct Key: Hashable, Sendable {
         let id: UUID
         let endpoint: URL?
         let mount: String
@@ -99,6 +99,13 @@ actor VaultOIDC {
     func invalidate(_ profile: VaultProfile, token: String) {
         let key = Key(profile)
         if tokens[key]?.value == token { tokens[key] = nil }
+    }
+
+    func discardChangedLogins(previous: [VaultProfile], current: [VaultProfile]) {
+        let retained = Set(current.filter(\.usesOIDC).map(Key.init))
+        for profile in previous where profile.usesOIDC && !retained.contains(Key(profile)) {
+            signOut(profile)
+        }
     }
 
     func signOut(_ profile: VaultProfile) {

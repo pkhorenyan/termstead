@@ -21,6 +21,9 @@ vault policy write termstead - <<'POLICY'
 path "secret/data/termstead/direct" {
   capabilities = ["read"]
 }
+path "ssh/sign/termstead-expiry" {
+  capabilities = ["update"]
+}
 path "ssh/sign/termstead" {
   capabilities = ["update"]
 }

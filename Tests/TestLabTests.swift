@@ -126,6 +126,36 @@ final class TestLabTests {
         }
     }
 
+    fileprivate func checkVaultExpiry() async throws {
+        var profile = SessionStore.oidcLab
+        profile.id = UUID()
+        profile.oidcRole = "termstead-expiry"
+        accounts.append(VaultProfile.account)
+        try #require(VaultProfile.save([profile], in: keychain))
+        var session = try #require(sessions["lab-vault-cert"])
+        session.vault?.profileID = profile.id
+        session.vault?.signingRole = "termstead-expiry"
+        let connection = Connection(sessionID: session.id, title: session.id, address: "",
+                                    keyDescription: "", keychain: keychain)
+        defer { connection.close() }
+        connection.startVault(session, plan: try plan(session.id, sessions: [session.id: session]))
+        try await waitFor(seconds: 45) { connection.isLoggedIn || !connection.state.isRunning }
+        try #require(connection.isLoggedIn, "First login failed: \(connection.state)")
+        let expiry = try #require(await VaultOIDC.shared.expiration(for: profile))
+        try #require(expiry.timeIntervalSinceNow < 10)
+        connection.terminalView.send(txt: "exit\r")
+        try await waitFor { !connection.state.isRunning }
+        try #require(!connection.state.isRunning)
+        try await Task.sleep(for: .seconds(8))
+        #expect(await VaultOIDC.shared.expiration(for: profile) == nil)
+        connection.restart()
+        try await waitFor(seconds: 45) { connection.isLoggedIn || !connection.state.isRunning }
+        try #require(connection.isLoggedIn, "Reconnect failed: \(connection.state)")
+        let renewed = try #require(await VaultOIDC.shared.expiration(for: profile))
+        #expect(renewed > expiry)
+        await VaultOIDC.shared.signOut(profile)
+    }
+
     @Test func vaultDesktopLogins() async throws {
         accounts.append(VaultProfile.account)
         try #require(VaultProfile.save([SessionStore.vaultLab], in: keychain))
@@ -866,5 +896,14 @@ final class TestLabTests {
             }
             try await Task.sleep(for: .milliseconds(100))
         }
+    }
+}
+
+
+@MainActor
+struct VaultExpiryTests {
+    @Test(.enabled(if: TestLab.isUp && ProcessInfo.processInfo.environment["TERMSTEAD_VAULT_EXPIRY"] == "1"))
+    func vaultReauthenticatesAfterExpiry() async throws {
+        try await TestLabTests().checkVaultExpiry()
     }
 }

@@ -1,7 +1,7 @@
 # Keep Xcode and the shared lab desktops sequential even under make -j.
 .NOTPARALLEL:
 .PHONY: help setup generate build run clean-run lab lab-down run-lab setup-s3 lab-s3 \
-        test test-s3 test-vault test-all test-vnc screenshots release-check
+        test test-s3 test-vault test-vault-expiry test-all test-vnc screenshots release-check
 
 PYTHON ?= python3
 S3_PYTHON = build/s3-venv/bin/python
@@ -65,6 +65,9 @@ test-s3: setup setup-s3 ## Run S3Tests with disposable storage, jump and fault r
 
 test-vault: setup lab ## Run Vault login, certificate, reconnect and OIDC checks
 	@$(PYTHON) scripts/test.py vault
+
+test-vault-expiry: setup lab ## Open the browser twice to verify OIDC and SSH certificate renewal
+	@TestLab/oidc.sh --expiry
 
 test-vnc: setup lab ## Exercise the Linux file clipboard directly and via bastion
 	@$(PYTHON) -B TestLab/vnc/test_clipboard.py

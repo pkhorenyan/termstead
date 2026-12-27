@@ -17,6 +17,12 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Split the contributor guide by feature and added Make commands for builds,
   isolated session trees, integration tests, screenshot staging and release checks.
 
+### Fixed
+
+- Preserve Vault profile edits when selecting the same row again. Keep OIDC
+  sign-ins across renames and use the new profile identity when testing a
+  changed server address before saving.
+
 ## [0.19.0] - 2026-12-26
 
 ### Added

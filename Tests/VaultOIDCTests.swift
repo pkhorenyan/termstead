@@ -42,6 +42,27 @@ struct VaultOIDCTests {
         #expect(await oidc.expiration(for: second) != nil)
     }
 
+    @Test func profileEditsPreserveOnlyTheSameLoginContext() async throws {
+        let provider = Provider()
+        let oidc = VaultOIDC(login: provider.login)
+        let old = VaultProfile(address: "vault.example", oidcRole: "one")
+        var renamed = old
+        renamed.name = "Production"
+        renamed.address = "https://vault.example"
+        _ = try await oidc.token(for: old)
+        await oidc.discardChangedLogins(previous: [old], current: [renamed])
+        #expect(await oidc.expiration(for: renamed) != nil)
+        var moved = renamed
+        moved.id = UUID()
+        moved.address = "https://other.example"
+        _ = try await oidc.token(for: moved)
+        await oidc.discardChangedLogins(previous: [renamed], current: [moved])
+        #expect(await oidc.expiration(for: old) == nil)
+        #expect(await oidc.expiration(for: moved) != nil)
+        await oidc.discardChangedLogins(previous: [moved], current: [])
+        #expect(await oidc.expiration(for: moved) == nil)
+    }
+
     @Test func lastTabCancelsBrowserAndLateResultCannotPopulateCache() async throws {
         let (events, signal) = AsyncStream<String>.makeStream()
         let oidc = VaultOIDC { _ in

@@ -60,12 +60,18 @@ struct AppearanceView: View {
     }
 
     private func remove(_ profile: VaultProfile) {
+        discardDraftLogins([profile, vault])
         profiles.removeAll { $0.id == profile.id }
         selectProfile(labProfile ?? profiles.first)
     }
 
     @State private var testResult: String?
     @State private var originalVault: VaultProfile?
+
+    private func discardDraftLogins(_ drafts: [VaultProfile]) {
+        let retained = savedProfiles + labProfiles
+        Task { await VaultOIDC.shared.discardChangedLogins(previous: drafts, current: retained) }
+    }
 
     private func selectProfile(_ profile: VaultProfile?) {
         cancelTest()
@@ -90,7 +96,9 @@ struct AppearanceView: View {
             vaultError = "Choose a unique profile name."
             return false
         }
-        if let originalVault, originalVault.address != vault.address { vault.id = UUID() }
+        if let originalVault, originalVault.endpoint != vault.endpoint, originalVault.id == vault.id {
+            vault.id = UUID()
+        }
         vault.address = vault.endpoint?.absoluteString ?? vault.address
         vault.name = name
         profiles.removeAll { $0.id == originalVault?.id }
@@ -129,6 +137,7 @@ struct AppearanceView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(labProfiles + profiles, id: \.id) { profile in
                         Button {
+                            guard profile.id != originalVault?.id else { return }
                             if updateProfile() { selectProfile(profile) }
                         } label: {
                             HStack(spacing: 10) {
@@ -212,11 +221,18 @@ struct AppearanceView: View {
             }
             FormField(label: "Vault address") {
                 SBTextField(text: Binding(get: { vault.address }, set: { address in
-                    if originalVault != nil && address != vault.address {
+                    guard address != vault.address else { return }
+                    let previous = vault
+                    vault.address = address
+                    if previous.endpoint != vault.endpoint {
+                        cancelTest()
                         vault.credential = ""
                         vault.caCertificate = nil
+                        if let originalVault {
+                            vault.id = originalVault.endpoint == vault.endpoint ? originalVault.id : UUID()
+                        }
+                        discardDraftLogins([previous])
                     }
-                    vault.address = address
                 }), placeholder: "vault.example.com:8200", font: SBFont.mono(13))
                 if !vault.address.isEmpty && vault.endpoint == nil {
                     Text("Enter a hostname or IP address with an optional port. Use HTTPS.")
@@ -313,7 +329,10 @@ struct AppearanceView: View {
                 Spacer()
                 if originalVault == nil {
                     if !profiles.isEmpty || labProfile != nil {
-                        Button("Discard") { selectProfile(labProfile ?? profiles.first) }
+                        Button("Discard") {
+                            discardDraftLogins([vault])
+                            selectProfile(labProfile ?? profiles.first)
+                        }
                     }
                     Button("Add profile") {
                         if saveProfiles() { testResult = "Profile added" }
@@ -368,7 +387,7 @@ struct AppearanceView: View {
                     }
                 }
             }
-            if let originalVault, originalVault.address != vault.address {
+            if let originalVault, originalVault.endpoint != vault.endpoint {
                 InsetNote(text: "Select the new profile in each affected session.")
             }
             if let vaultError { Text(vaultError).foregroundStyle(theme.ansiRed.color) }
@@ -392,9 +411,9 @@ struct AppearanceView: View {
             vaultError = "Could not save Vault profiles in Keychain."
             return false
         }
-        for old in savedProfiles where old.usesOIDC && !profiles.contains(old) {
-            Task { await VaultOIDC.shared.signOut(old) }
-        }
+        let previous = savedProfiles
+        let current = profiles
+        Task { await VaultOIDC.shared.discardChangedLogins(previous: previous, current: current) }
         savedProfiles = profiles
         return true
     }
@@ -504,6 +523,7 @@ struct AppearanceView: View {
         }
         .onDisappear {
             cancelTest()
+            discardDraftLogins(profiles + [vault])
             // The close button is Cancel too.
             if !didSave, let original { themeStore.restore(original) }
         }

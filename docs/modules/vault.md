@@ -38,3 +38,7 @@ loopback dev server. The `lab-vault` session uses a read-only Userpass
 identity. See `Tests/TestLabTests.swift` for password, certificate, desktop
 and jump-host cases, and `Tests/VaultOIDCTests.swift` for shared login and
 cancellation.
+
+Run `make test-vault-expiry` separately with ports 8250 and 8897 free.
+The local provider opens the default browser twice. The test reconnects
+after the five-second OIDC token and SSH certificate have expired.

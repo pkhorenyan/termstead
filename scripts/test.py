@@ -89,7 +89,7 @@ def run(scope):
         if sum(skipped.values()) != summary["skippedTests"]:
             sys.exit("Unidentified skips. Inspect the result bundle before releasing.")
         # Linux clipboard tests have their own runner. Mac screen sharing needs a separate host.
-        missing = set(skipped) - {"VNCLinuxFilesTests", "VNCMacOSTests", "TerminalFontTests"}
+        missing = set(skipped) - {"VNCLinuxFilesTests", "VNCMacOSTests", "TerminalFontTests", "VaultExpiryTests"}
         if missing:
             sys.exit("Unexpected skips in " + ", ".join(sorted(missing)))
     return 0
