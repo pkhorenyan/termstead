@@ -56,6 +56,10 @@ targets:
         embed: true
         copy:
           destination: executables
+      - target: termstead-serial
+        embed: true
+        copy:
+          destination: executables
       # The RDP engine, in Contents/XPCServices.
       - target: TermsteadRDP
         embed: true
@@ -133,6 +137,30 @@ targets:
       base:
         PRODUCT_NAME: termstead-telnet
         PRODUCT_BUNDLE_IDENTIFIER: com.pavelkhorenyan.Termstead.telnet
+        SKIP_INSTALL: YES
+        SWIFT_STRICT_CONCURRENCY: complete
+        SWIFT_UPCOMING_FEATURE_EXISTENTIAL_ANY: YES
+        DEAD_CODE_STRIPPING: YES
+      configs:
+        Debug:
+          CODE_SIGN_IDENTITY: "-"
+          CODE_SIGNING_REQUIRED: NO
+          ENABLE_HARDENED_RUNTIME: YES
+        Release:
+          DEPLOYMENT_POSTPROCESSING: YES
+    configFiles:
+      Release: Config/Signing.xcconfig
+
+  termstead-serial:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Helpers/Serial
+      - path: Shared/SerialOptions.swift
+    settings:
+      base:
+        PRODUCT_NAME: termstead-serial
+        PRODUCT_BUNDLE_IDENTIFIER: com.pavelkhorenyan.Termstead.serial
         SKIP_INSTALL: YES
         SWIFT_STRICT_CONCURRENCY: complete
         SWIFT_UPCOMING_FEATURE_EXISTENTIAL_ANY: YES

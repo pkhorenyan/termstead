@@ -149,7 +149,7 @@ extension SessionStore {
         oidc.id = "lab-vault-oidc"
         oidc.persistentID = sampleID(oidc.id)
         oidc.vault?.profileID = oidcLab.id
-        let sessions = [
+        var sessions = [
             sftp, signedSFTP, oidc,
             labS3, labBuckets, vaultSession, vaultCertificate,
             Session(id: "lab-direct", user: "lab", host: "127.0.0.1", port: 2201,
@@ -225,6 +225,16 @@ extension SessionStore {
                 .session("lab-app-tunnels"), .session("lab-rdp-via-bastion"), .session("lab-vnc-via-bastion"),
             ])),
         ])
+        if let device = UserDefaults.standard.string(forKey: "sb-serial-device"), SerialOptions.validPath(device) {
+            var serial = Session(id: "lab-serial", user: "", host: device, port: 22, icon: .router)
+            serial.kind = .serial
+            serial.serialOptions = SerialOptions()
+            serial.persistentID = sampleID(serial.id)
+            sessions.append(serial)
+            var lab = group
+            lab.children.append(.session(serial.id))
+            return (lab, sessions)
+        }
         return (group, sessions)
     }
 

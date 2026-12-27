@@ -90,3 +90,10 @@ release-check: build test-all ## Check Release and run local tests without signi
 	@git diff --check HEAD
 	@codesign --verify --deep --strict "$(APP)"
 	@echo "Local checks passed. Check skipped tests before preparing a release."
+
+.PHONY: run-serial test-serial
+run-serial: build ## Open the simulated switch console until Ctrl-C
+	@$(PYTHON) TestLab/serial.py
+
+test-serial: build ## Check serial I/O, Return modes and exclusive access
+	@$(PYTHON) TestLab/serial.py --test

@@ -26,6 +26,8 @@ struct SessionSheet: View {
 
     @State private var kind: SessionKind = .ssh
     @State private var name = ""
+    @State private var serial = SerialOptions()
+    @State private var devices: [String] = []
     @State private var host = ""
     @State private var port = "22"
     @State private var user = ""
@@ -189,7 +191,7 @@ struct SessionSheet: View {
             ) {
                 SegmentedPicker(options: SessionKind.allCases, selection: kindSelection,
                                 label: \.label, title: "Session type")
-                    .frame(width: 330)
+                    .frame(width: 406)
             }
 
             HStack(alignment: .top, spacing: 28) {
@@ -244,7 +246,20 @@ struct SessionSheet: View {
                             font: SBFont.ui(14))
             }
 
-            if kind == .s3 {
+            if kind == .serial {
+                FormField(label: "Serial device") {
+                    SBTextField(text: $host, placeholder: "/dev/cu.usbserial…", font: SBFont.mono(13))
+                }
+                HStack {
+                    Menu("Choose device") {
+                        if devices.isEmpty { Text("No serial devices found") }
+                        ForEach(devices, id: \.self) { path in
+                            Button(path) { host = path }
+                        }
+                    }
+                    Button("Refresh") { refreshDevices() }
+                }.onAppear { refreshDevices() }
+            } else if kind == .s3 {
                 FormField(label: "Endpoint") {
                     SBTextField(text: $endpoint, placeholder: "https://storage.example.com", font: SBFont.mono(13))
                 }
@@ -473,9 +488,33 @@ struct SessionSheet: View {
 
     // MARK: - Right column
 
+    private func refreshDevices() {
+        devices = ((try? FileManager.default.contentsOfDirectory(atPath: "/dev")) ?? [])
+            .filter { $0.hasPrefix("cu.") }.sorted().map { "/dev/" + $0 }
+    }
+
+    private func serialPicker<Value: Hashable>(_ title: String, _ values: [Value],
+                                               _ selection: Binding<Value>) -> some View {
+        Picker(title, selection: selection) {
+            ForEach(values, id: \.self) { value in
+                Text(String(describing: value)).tag(value)
+            }
+        }.pickerStyle(.menu)
+    }
+
     @ViewBuilder
     private var authenticationColumn: some View {
-        if kind == .s3 {
+        if kind == .serial {
+            VStack(alignment: .leading, spacing: 16) {
+                serialPicker("Baud rate", SerialOptions.rates, $serial.baud)
+                serialPicker("Data bits", [7, 8], $serial.bits)
+                serialPicker("Parity", ["None", "Even", "Odd"], $serial.parity)
+                serialPicker("Stop bits", [1, 2], $serial.stop)
+                serialPicker("Flow control", ["None", "RTS/CTS", "XON/XOFF"], $serial.flow)
+                serialPicker("Return sends", ["CR", "LF", "CRLF"], $serial.ending)
+                InsetNote(text: "Match the settings of your device. Press Return after connecting to wake the console.")
+            }
+        } else if kind == .s3 {
             s3Fields
         } else if kind == .vnc {
             VStack(alignment: .leading, spacing: 16) {
@@ -1163,6 +1202,9 @@ struct SessionSheet: View {
     private var isValid: Bool {
         let trimmedName = name.trimmingCharacters(in: .whitespaces)
         guard !trimmedName.isEmpty, trimmedName == editingSessionID || sessionStore.session(trimmedName) == nil else { return false }
+        if kind == .serial {
+            return serial.valid && SerialOptions.validPath(host.trimmingCharacters(in: .whitespaces))
+        }
         if kind == .s3 {
             let saved = s3Identity.map(S3Options.secretAccount).map(storedAccounts.contains) ?? false
             return S3Options.endpoint(endpoint.trimmingCharacters(in: .whitespaces)) != nil &&
@@ -1208,6 +1250,7 @@ struct SessionSheet: View {
         case .edit(let id):
             guard let session = sessionStore.session(id) else { return }
             name = session.id
+            serial = session.serialOptions ?? SerialOptions()
             host = session.host
             port = String(session.port)
             user = session.user
@@ -1351,6 +1394,13 @@ struct SessionSheet: View {
             session.vnc = vnc
         case .ssh:
             session.forwards = forwards
+        case .serial:
+            session.serialOptions = serial
+            session.user = ""
+            session.port = kind.defaultPort
+            session.jumps = []
+            session.keyPath = ""
+            session.auth = .password
         case .telnet:
             session.telnetLineEnding = telnetLineEnding
         case .sftp:
@@ -1390,7 +1440,7 @@ struct SessionSheet: View {
                 KeychainStore.shared.delete(S3Options.tokenAccount(identity))
             }
         }
-        guard storeSecrets(for: trimmedName, identity: identity) else {
+        guard kind == .serial || storeSecrets(for: trimmedName, identity: identity) else {
             keychainFailure = true
             return
         }

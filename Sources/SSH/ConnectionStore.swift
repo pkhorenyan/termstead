@@ -325,7 +325,7 @@ final class ConnectionStore {
     }
 
     func supportsBroadcastInput(in pane: Int) -> Bool {
-        active(in: pane)?.kind.hasTerminal == true
+        active(in: pane)?.kind.hasTerminal == true && active(in: pane)?.kind != .serial
     }
 
     func toggleBroadcast() {
@@ -459,6 +459,10 @@ final class ConnectionStore {
             return
         }
         if session.logs { startLog(connection) }
+        if session.kind == .serial {
+            connection.startSerial(session)
+            return
+        }
         if session.kind == .telnet {
             do {
                 let tunnel = session.jumps.isEmpty ? nil : try Self.tunnelPlan(for: session, in: store)
@@ -820,6 +824,7 @@ final class ConnectionStore {
         case (.s3, _): "S3 · " + (session.s3Options?.region ?? "us-east-1")
         case (.rdp, _): "RDP"
         case (.vnc, _): "VNC"
+        case (.serial, _): "Serial · \(session.serialOptions?.baud ?? 9600) baud"
         case (.telnet, _): "not encrypted"
         case (.sftp, .password): "SFTP · password"
         case (.ssh, .password): "password"

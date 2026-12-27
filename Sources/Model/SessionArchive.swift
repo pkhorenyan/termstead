@@ -196,6 +196,12 @@ enum SessionArchive {
                   let identity = session.persistentID, identities.insert(identity).inserted else {
                 throw Problem.invalid("Invalid or duplicate session settings.")
             }
+            if session.kind == .serial {
+                guard SerialOptions.validPath(session.host), session.serialOptions?.valid == true,
+                      session.jumps.isEmpty, session.vault == nil else {
+                    throw Problem.invalid("Invalid serial settings.")
+                }
+            }
             if session.kind == .s3 {
                 guard let options = session.s3Options, options.valid, S3Options.endpoint(session.host) != nil,
                       (options.isAnonymous || !session.user.isEmpty), session.forwards.isEmpty else {
@@ -272,7 +278,7 @@ enum SessionArchive {
             return session.persistentID.map(S3Options.secretAccount)
         case "s3Token" where credential.hopID == nil && session.kind == .s3:
             return session.persistentID.map(S3Options.tokenAccount)
-        case "password" where credential.hopID == nil && session.kind != .s3 && session.vault == nil:
+        case "password" where credential.hopID == nil && session.kind != .s3 && session.kind != .serial && session.vault == nil:
             return SSHLaunch.sessionPasswordAccount(session.id)
         case "vncFilePassword" where credential.hopID == nil && session.kind == .vnc &&
             session.vnc.fileAccess?.auth == .password:

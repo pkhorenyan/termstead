@@ -7,6 +7,11 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Connect to serial consoles with configurable line settings, device selection,
+  terminal logging and Send Break. A local simulator provides a sample switch.
+
 ### Changed
 
 - Split the contributor guide by feature and added Make commands for builds,

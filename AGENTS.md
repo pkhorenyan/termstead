@@ -25,6 +25,7 @@ Use source and tests to resolve ambiguity. Keep user-facing material in README.m
 | Docker, S3, OIDC and screenshots | [Test lab](docs/development/test-lab.md) |
 | Packaging, versioning, Sparkle and Homebrew | [Release](docs/development/release.md) |
 | Swift, layout, blocking work | [Conventions](docs/development/conventions.md) |
+| Serial devices and simulator | [Serial](docs/modules/serial.md) |
 | SSH, prompts, jumps and forwarding | [SSH](docs/modules/ssh.md) |
 | PTY, panes, input, find, snippets, Telnet | [Terminal](docs/modules/terminal.md) |
 | File browsing, editing and transfers | [SFTP](docs/modules/sftp.md) |

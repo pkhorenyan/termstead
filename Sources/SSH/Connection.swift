@@ -688,6 +688,30 @@ final class Connection: Identifiable {
         onLogin?()
     }
 
+    @ObservationIgnored private var serialSession: Session?
+
+    func sendSerialBreak() {
+        let pid = terminalView.process.shellPid
+        guard kind == .serial, state.isRunning, pid > 0 else { return }
+        if kill(pid, SIGUSR1) != 0 { terminalView.feed(text: "\r\nSerial: Break failed.\r\n") }
+    }
+
+    func startSerial(_ session: Session) {
+        guard !didClose else { return }
+        serialSession = session
+        guard let data = try? JSONEncoder().encode(session.serialOptions ?? SerialOptions()) else {
+            fail("Invalid serial settings.")
+            return
+        }
+        state = .running
+        let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/termstead-serial")
+        terminalView.startProcess(executable: executable.path,
+                                  args: [session.host, String(decoding: data, as: UTF8.self)],
+                                  environment: Self.environment(extra: [:]), execName: "termstead-serial",
+                                  currentDirectory: NSHomeDirectory())
+        watchForExit(of: terminalView.process.shellPid)
+    }
+
     /// Where a Telnet tab connects, to connect again on Return.
     @ObservationIgnored private var telnetTarget: (host: String, port: Int, lineEnding: TelnetLineEnding,
                                                    tunnel: SSHLaunchPlan?)?
@@ -731,6 +755,12 @@ final class Connection: Identifiable {
     func restart(automatically: Bool = false) {
         reconnect?.cancel()
         reconnect = nil
+        if let serialSession {
+            guard !state.isRunning else { return }
+            terminalView.feed(text: "\r\n")
+            startSerial(serialSession)
+            return
+        }
         if let vaultSession, !state.isRunning {
             if !automatically { reconnectAttempts = 0 }
             startVault(vaultSession, plan: vaultSession.kind.usesSSHAuthentication ? plan : desktopTunnel)

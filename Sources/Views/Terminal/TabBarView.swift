@@ -187,6 +187,9 @@ struct TabBarView: View {
         Button("Duplicate Tab") { duplicate(tab) }
             // A session deleted since the tab opened has nothing to copy.
             .disabled(tab.sessionID != nil && saved == nil)
+        if tab.kind == .serial {
+            Button("Send Break") { tab.sendSerialBreak() }.disabled(!tab.state.isRunning)
+        }
         if tab.kind.hasTerminal {
             Button(tab.isLogging ? "Stop Logging" : "Start Logging") {
                 if tab.isLogging { tab.stopLog() } else { connectionStore.startLog(tab) }

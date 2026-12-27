@@ -65,6 +65,8 @@ struct FilesPanel: View {
             } else if connection.kind == .rdp {
                 placeholder("Remote desktop",
                             "Files are browsed over SFTP, which an RDP session does not have.")
+            } else if connection.kind == .serial {
+                placeholder("Serial", "File browsing is unavailable over a serial console.")
             } else if connection.kind == .telnet {
                 placeholder("Telnet",
                             "Files are browsed over SFTP, which a Telnet session does not have.")
