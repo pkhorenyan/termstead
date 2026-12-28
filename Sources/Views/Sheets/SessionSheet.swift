@@ -709,13 +709,22 @@ struct SessionSheet: View {
                         .foregroundStyle(theme.textMuted.color)
                 }
             }
-            FormField(label: "Flow control") {
-                serialDropdown("Flow control", options: ["None", "RTS/CTS", "XON/XOFF"], selection: $serial.flow, label: { $0 })
-            }
-            FormField(label: "Enter sends") {
-                serialDropdown("Enter sends", options: ["CR", "LF", "CRLF"], selection: $serial.ending, label: { $0 })
-            }
+            serialSegments("Flow control", options: ["None", "RTS/CTS", "XON/XOFF"], selection: $serial.flow)
+            serialSegments("Enter sends", options: ["CR", "LF", "CRLF"], selection: $serial.ending)
             InsetNote(text: "Match the settings in your device manual. Press Enter to wake the console.")
+        }
+    }
+
+    private struct SerialSegment: Identifiable, Hashable {
+        let id: String
+    }
+
+    private func serialSegments(_ title: String, options: [String], selection: Binding<String>) -> some View {
+        FormField(label: title) {
+            SegmentedPicker(options: options.map(SerialSegment.init),
+                            selection: Binding(get: { SerialSegment(id: selection.wrappedValue) },
+                                               set: { selection.wrappedValue = $0.id }),
+                            label: \.id, title: title)
         }
     }
 
