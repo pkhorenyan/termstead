@@ -241,7 +241,7 @@ struct SessionRowView: View {
     var isLive: Bool
     var onConnect: () -> Void
     var onConnectInNewTab: () -> Void
-    var onConnectWithX11: () -> Void
+    var onConnectWithX11: (SSHX11Forwarding) -> Void
     var onTogglePin: () -> Void
     var onOpenSettings: () -> Void
     var onOpenForwards: () -> Void
@@ -341,7 +341,7 @@ struct SessionRowView: View {
             Button("Connect", action: onConnect)
             Button("Open in New Tab", action: onConnectInNewTab)
             if row.session.kind == .ssh {
-                Button("Open with X11 Forwarding", action: onConnectWithX11)
+                X11ForwardingMenu(connect: onConnectWithX11)
             }
             Divider()
             actions.renameItem()
@@ -361,6 +361,17 @@ struct SessionRowView: View {
     }
 }
 
+private struct X11ForwardingMenu: View {
+    let connect: (SSHX11Forwarding) -> Void
+
+    var body: some View {
+        Menu("X11 Forwarding") {
+            Button("Open with X11 (-X)") { connect(.on) }
+            Button("Open with Trusted X11 (-Y)…") { connect(.trusted) }
+        }
+    }
+}
+
 /// Compact row in the Pinned strip: glyph, name, and the owning group.
 struct PinnedRowView: View {
     @Environment(\.theme) private var theme
@@ -370,7 +381,7 @@ struct PinnedRowView: View {
     var onSelect: () -> Void
     var onConnect: () -> Void
     var onConnectInNewTab: () -> Void
-    var onConnectWithX11: () -> Void
+    var onConnectWithX11: (SSHX11Forwarding) -> Void
     var onOpenSettings: () -> Void
     var onOpenForwards: () -> Void
     var forwardingItems: [(title: String, run: () -> Void)] = []
@@ -438,7 +449,7 @@ struct PinnedRowView: View {
             Button("Connect", action: onConnect)
             Button("Open in New Tab", action: onConnectInNewTab)
             if row.session.kind == .ssh {
-                Button("Open with X11 Forwarding", action: onConnectWithX11)
+                X11ForwardingMenu(connect: onConnectWithX11)
             }
             Divider()
             Button("Duplicate", action: onDuplicate)

@@ -35,8 +35,6 @@ struct SessionSheet: View {
     @State private var serial = SerialOptions()
     @State private var customFormat = false
     @State private var devices: [String] = []
-    @State private var baudPickerOpen = false
-    @State private var lineFormatPickerOpen = false
     @State private var devicePickerOpen = false
     @State private var deviceStatus = ""
     @State private var refreshCount = 0
@@ -579,21 +577,6 @@ struct SessionSheet: View {
         }.padding(10)
     }
 
-    private func serialPicker<Value: Hashable>(_ title: String, _ values: [Value],
-                                               _ selection: Binding<Value>) -> some View {
-        FormField(label: title) {
-            SegmentedPicker(options: values.map { SerialChoice(value: $0) },
-                            selection: Binding(get: { SerialChoice(value: selection.wrappedValue) },
-                                               set: { selection.wrappedValue = $0.value }),
-                            label: { String(describing: $0.value) }, title: title)
-        }
-    }
-
-    private struct SerialChoice<Value: Hashable>: Identifiable, Hashable {
-        let value: Value
-        var id: Value { value }
-    }
-
     private struct SerialMenuHighlight: ViewModifier {
         @Environment(\.theme) private var theme
         @State private var hovered = false
@@ -631,73 +614,94 @@ struct SessionSheet: View {
         })
     }
 
-    private func serialDropdown<Value: Hashable>(
-        _ title: String, options: [Value], selection: Binding<Value>,
-        isOpen: Binding<Bool>, label: @escaping (Value) -> String
-    ) -> some View {
-        Button { isOpen.wrappedValue.toggle() } label: {
-            HStack {
-                Text(label(selection.wrappedValue)).font(SBFont.mono(13))
-                Spacer()
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(theme.textMuted.color)
-            }
-            .foregroundStyle(theme.text.color)
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-            .background(FieldBackground(theme: theme))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityValue(label(selection.wrappedValue))
-        .popover(isPresented: isOpen,
-                 attachmentAnchor: .point(UnitPoint(x: 1 - 18 / Self.rightColumnWidth, y: 1)),
-                 arrowEdge: .bottom) {
-            VStack(spacing: 2) {
-                ForEach(options, id: \.self) { option in
-                    Button {
-                        selection.wrappedValue = option
-                        isOpen.wrappedValue = false
-                    } label: {
-                        HStack {
-                            Text(label(option)).font(SBFont.mono(13))
-                            Spacer()
-                            if selection.wrappedValue == option { Image(systemName: "checkmark") }
-                        }
-                        .foregroundStyle(theme.text.color)
-                        .padding(.horizontal, 10)
-                        .frame(height: 30)
-                        .modifier(SerialMenuHighlight(selected: selection.wrappedValue == option))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selection.wrappedValue == option ? .isSelected : [])
+    private struct SerialDropdown<Value: Hashable>: View {
+        @Environment(\.theme) private var theme
+        @State private var isOpen = false
+        let title: String
+        let options: [Value]
+        @Binding var selection: Value
+        let width: CGFloat
+        let label: (Value) -> String
+
+        var body: some View {
+            Button { isOpen.toggle() } label: {
+                HStack {
+                    Text(label(selection)).font(SBFont.mono(13))
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(theme.textMuted.color)
                 }
+                .foregroundStyle(theme.text.color)
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .background(FieldBackground(theme: theme))
+                .contentShape(Rectangle())
             }
-            .padding(8)
-            .frame(width: 174)
-            .background(theme.elevated.color)
-            .environment(\.theme, theme)
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityValue(label(selection))
+            .popover(isPresented: $isOpen,
+                     attachmentAnchor: .point(UnitPoint(x: 1 - 18 / width, y: 1)),
+                     arrowEdge: .bottom) {
+                VStack(spacing: 2) {
+                    ForEach(options, id: \.self) { option in
+                        Button {
+                            selection = option
+                            isOpen = false
+                        } label: {
+                            HStack {
+                                Text(label(option)).font(SBFont.mono(13))
+                                Spacer()
+                                if selection == option { Image(systemName: "checkmark") }
+                            }
+                            .foregroundStyle(theme.text.color)
+                            .padding(.horizontal, 10)
+                            .frame(height: 30)
+                            .modifier(SerialMenuHighlight(selected: selection == option))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selection == option ? .isSelected : [])
+                    }
+                }
+                .padding(8)
+                .frame(width: 174)
+                .background(theme.elevated.color)
+                .environment(\.theme, theme)
+            }
         }
+    }
+
+    private func serialDropdown<Value: Hashable>(_ title: String, options: [Value],
+                                                 selection: Binding<Value>, width: CGFloat = rightColumnWidth,
+                                                 label: @escaping (Value) -> String) -> some View {
+        SerialDropdown(title: title, options: options, selection: selection, width: width, label: label)
     }
 
     private var serialColumn: some View {
         VStack(alignment: .leading, spacing: 16) {
             FormField(label: "Baud rate") {
                 serialDropdown("Baud rate", options: SerialOptions.rates, selection: $serial.baud,
-                               isOpen: $baudPickerOpen, label: String.init)
+                               label: String.init)
             }
             FormField(label: "Line format") {
                 serialDropdown("Line format", options: LineFormat.allCases, selection: lineFormat,
-                               isOpen: $lineFormatPickerOpen, label: \.rawValue)
+                               label: \.rawValue)
                 if lineFormat.wrappedValue == .custom {
                     HStack(spacing: 16) {
-                        serialPicker("Data bits", [7, 8], $serial.bits)
-                        serialPicker("Stop bits", [1, 2], $serial.stop)
+                        FormField(label: "Data bits") {
+                            serialDropdown("Data bits", options: [7, 8], selection: $serial.bits,
+                                           width: (Self.rightColumnWidth - 16) / 2, label: String.init)
+                        }
+                        FormField(label: "Stop bits") {
+                            serialDropdown("Stop bits", options: [1, 2], selection: $serial.stop,
+                                           width: (Self.rightColumnWidth - 16) / 2, label: String.init)
+                        }
                     }
-                    serialPicker("Parity", ["None", "Even", "Odd"], $serial.parity)
+                    FormField(label: "Parity") {
+                        serialDropdown("Parity", options: ["None", "Even", "Odd"], selection: $serial.parity, label: { $0 })
+                    }
                 } else {
                     Text("\(serial.bits) data bits · " + (serial.parity == "None" ? "No" : serial.parity)
                          + " parity · \(serial.stop) " + (serial.stop == 1 ? "stop bit" : "stop bits"))
@@ -705,8 +709,12 @@ struct SessionSheet: View {
                         .foregroundStyle(theme.textMuted.color)
                 }
             }
-            serialPicker("Flow control", ["None", "RTS/CTS", "XON/XOFF"], $serial.flow)
-            serialPicker("Enter sends", ["CR", "LF", "CRLF"], $serial.ending)
+            FormField(label: "Flow control") {
+                serialDropdown("Flow control", options: ["None", "RTS/CTS", "XON/XOFF"], selection: $serial.flow, label: { $0 })
+            }
+            FormField(label: "Enter sends") {
+                serialDropdown("Enter sends", options: ["CR", "LF", "CRLF"], selection: $serial.ending, label: { $0 })
+            }
             InsetNote(text: "Match the settings in your device manual. Press Enter to wake the console.")
         }
     }

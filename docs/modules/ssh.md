@@ -13,12 +13,13 @@ for file access and [terminal](terminal.md) for display, input and process exit.
   `bastion-01` still picks up the `HostName` the user's config gives it.
 - **Agent and X11 forwarding** apply to the SSH shell on the destination.
   Agent forwarding defaults to **SSH config**. **Off** overrides a matching
-  config entry and **On** requests `ForwardAgent=yes`. **Open with X11 Forwarding**
-  in the sidebar opens a new tab with untrusted X11 (`ForwardX11=yes`,
+  config entry and **On** requests `ForwardAgent=yes`. The **X11 Forwarding**
+  submenu opens a new tab with untrusted X11 (`ForwardX11=yes`,
   `ForwardX11Trusted=no`). Normal connections still honor saved X11 overrides
   from older sessions and otherwise follow OpenSSH. The agent socket lets a remote
   process use local keys for authentication. Trusted X11 lets remote processes
-  access other X11 windows and input. Only use these modes on trusted hosts.
+  access other X11 windows and input. The trusted command asks for confirmation.
+  Both modes last for the tab, including reconnects on the same route.
   The **Agent** badge shows an explicit request in the form and on the
   connected shell. The status bar uses the launch setting for that shell,
   even if the saved session changes. The key list runs `ssh-add -l` on the Mac

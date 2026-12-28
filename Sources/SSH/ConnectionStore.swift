@@ -441,10 +441,10 @@ final class ConnectionStore {
         start(connection, session: session, in: store, oneTimePassword: oneTimePassword)
     }
 
-    func connectWithX11(sessionID: String, in store: SessionStore) {
-        guard let session = store.session(sessionID), session.kind == .ssh else { return }
+    func connectWithX11(sessionID: String, in store: SessionStore, mode: SSHX11Forwarding = .on) {
+        guard mode.isEnabled, let session = store.session(sessionID), session.kind == .ssh else { return }
         let connection = makeConnection(for: session)
-        connection.requestsX11 = true
+        connection.x11Override = mode
         add(connection)
         start(connection, session: session, in: store, oneTimePassword: nil)
     }
@@ -459,10 +459,10 @@ final class ConnectionStore {
                        oneTimePassword: String?, replacing previous: Connection? = nil) {
         func sshPlan() throws -> SSHLaunchPlan {
             var plan = try Self.launchPlan(for: session, in: store)
-            if session.kind == .ssh, let previous {
-                connection.requestsX11 = previous.requestsX11 && previous.matchesSSHRoute(plan)
+            if session.kind == .ssh, let previous, previous.matchesSSHRoute(plan) {
+                connection.x11Override = previous.x11Override
             }
-            if connection.requestsX11 { plan.x11Forwarding = .on }
+            if let mode = connection.x11Override { plan.x11Forwarding = mode }
             return plan
         }
 

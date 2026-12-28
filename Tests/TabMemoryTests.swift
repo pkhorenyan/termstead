@@ -153,7 +153,7 @@ struct TabMemoryTests {
         #expect(saved.reopenable(in: next).tabs.isEmpty)
     }
 
-    @Test func x11OpensAnUntrustedTabWithoutChangingTheSavedSessionOrOtherTabs() throws {
+    @Test func x11ModesStayWithTheirTabsWithoutChangingTheSavedSession() throws {
         let sessions = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
         var db = Session(id: "db", user: "u", host: "127.0.0.1", port: 1, icon: .server, keyPath: "")
         db.x11Forwarding = .trusted
@@ -161,30 +161,40 @@ struct TabMemoryTests {
         let saved = try #require(sessions.session(db.id))
         let tabs = ConnectionStore()
         defer { tabs.closeAll() }
+        tabs.connectWithX11(sessionID: db.id, in: sessions, mode: .off)
+        tabs.connectWithX11(sessionID: db.id, in: sessions, mode: .inherit)
+        #expect(tabs.connections.isEmpty)
         tabs.connect(sessionID: db.id, in: sessions)
         let ordinary = try #require(tabs.active)
         tabs.connectWithX11(sessionID: db.id, in: sessions)
         let x11 = try #require(tabs.active)
+        tabs.connectWithX11(sessionID: db.id, in: sessions, mode: .trusted)
+        let trusted = try #require(tabs.active)
         #expect(x11 !== ordinary)
         #expect(x11.belongs(to: saved))
         #expect(x11.plan?.x11Forwarding == .on)
+        #expect(trusted.plan?.x11Forwarding == .trusted)
         #expect(ordinary.plan?.x11Forwarding == .trusted)
         #expect(sessions.session(db.id) == saved)
 
         db.agentForwarding = .on
+        db.x11Forwarding = .off
         sessions.applySessionEdits(originalID: db.id, updated: db, parentID: nil)
         tabs.refreshSSHForwarding(sessionID: db.id, in: sessions)
         #expect(x11.plan?.agentForwarding == .on)
         #expect(x11.plan?.x11Forwarding == .on)
+        #expect(trusted.plan?.x11Forwarding == .trusted)
+        #expect(ordinary.plan?.x11Forwarding == .off)
         tabs.reconnect(sessionID: db.id, in: sessions)
-        #expect(tabs.connections.map { $0.plan?.x11Forwarding } == [.trusted, .on])
+        #expect(tabs.connections.map { $0.plan?.x11Forwarding } == [.off, .on, .trusted])
         db.jumps = [JumpHost(host: "127.0.0.1", port: 2)]
         sessions.applySessionEdits(originalID: db.id, updated: db, parentID: nil)
         tabs.refreshSSHForwarding(sessionID: db.id, in: sessions)
-        #expect(tabs.active?.plan?.x11Forwarding == .off)
+        #expect(tabs.connections.allSatisfy { $0.plan?.x11Forwarding == .off })
     }
 
-    @Test func x11FollowsVaultRetriesButNeverTransfersToAnotherTargetOrSFTP() throws {
+    @Test(arguments: [SSHX11Forwarding.on, .trusted])
+    func x11FollowsVaultRetriesButNeverTransfersToAnotherTargetOrSFTP(mode: SSHX11Forwarding) throws {
         let sessions = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
         var db = Session(id: "db", user: "u", host: "127.0.0.1", port: 1, icon: .server, auth: .password)
         db.vault = VaultReference(path: "secret/test", profileID: UUID())
@@ -192,12 +202,12 @@ struct TabMemoryTests {
         sessions.createSession(db, parentID: nil)
         let tabs = ConnectionStore()
         defer { tabs.closeAll() }
-        tabs.connectWithX11(sessionID: db.id, in: sessions)
+        tabs.connectWithX11(sessionID: db.id, in: sessions, mode: mode)
         let x11 = try #require(tabs.active)
         #expect(x11.plan?.target.vault == db.vault)
         x11.fail("Disconnected")
         x11.restart()
-        #expect(x11.plan?.x11Forwarding == .on)
+        #expect(x11.plan?.x11Forwarding == mode)
         db.port = 2
         sessions.applySessionEdits(originalID: db.id, updated: db, parentID: nil)
         tabs.reconnect(sessionID: db.id, in: sessions)
@@ -206,7 +216,7 @@ struct TabMemoryTests {
 
         db.kind = .sftp
         sessions.applySessionEdits(originalID: db.id, updated: db, parentID: nil)
-        tabs.connectWithX11(sessionID: db.id, in: sessions)
+        tabs.connectWithX11(sessionID: db.id, in: sessions, mode: mode)
         #expect(tabs.connections.count == 1)
     }
 

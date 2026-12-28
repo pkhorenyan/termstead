@@ -184,6 +184,7 @@ private struct AgentKeysPopover: View {
     @Environment(\.theme) private var theme
     let requested: Bool
     @State private var keys: AgentKeys?
+    @State private var listHeight: CGFloat = 250
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -212,8 +213,11 @@ private struct AgentKeysPopover: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) {
+                        listHeight = min(250, $0)
+                    }
                 }
-                .frame(height: min(250, CGFloat(lines.count) * 55))
+                .frame(height: listHeight)
             }
         }
         .font(SBFont.ui(12))

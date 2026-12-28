@@ -70,8 +70,10 @@
   **On**, the **Agent** badge in Route and the status bar opens the same list.
   The badge indicates a forwarding request. The server may deny it.
 - **X11 forwarding.** Start [XQuartz](https://www.xquartz.org/), then right-click
-  an SSH session and choose **Open with X11 Forwarding**. This opens a new tab
-  with untrusted X11 forwarding and leaves the saved session unchanged.
+  an SSH session and choose **X11 Forwarding → Open with X11 (-X)**.
+  **Open with Trusted X11 (-Y)** gives remote apps access to the entire X11
+  display, including keyboard input. Both modes open a new tab and leave
+  the saved session unchanged.
 - **Import and export sessions.** Use File → Import Sessions / Export Sessions,
   or right-click a folder to export it with its required jump hosts. Review
   imports before adding them, keeping existing sessions or adding renamed
