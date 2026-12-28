@@ -7,6 +7,17 @@ need Xcode's separately downloaded Metal Toolchain to build.
 Only `Sources/SwiftTerm` is kept (without `Documentation.docc`), and
 `Package.swift` declares the library alone.
 
+## Distinguish keyboard modes from cursor restore
+
+Plain `CSI u` restores the cursor. Private forms of `CSI u` used by the
+[kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/#progressive-enhancement)
+leave the cursor alone. Each screen keeps a bounded stack of keyboard flags
+for push, pop and set. Termstead uses the disambiguation and report-all-keys
+flags to decide when to send ⌘Z. Queries remain unanswered because the
+rest of the keyboard protocol is incomplete. Font changes and resizing
+preserve the mode. A remote soft reset clears the current screen's stack.
+Starting a new PTY clears both stacks and any incomplete escape sequence.
+
 ## Shift-drag in mouse-tracking applications
 
 On macOS, Shift at mouse-down keeps the press, drag and release local while
@@ -178,8 +189,9 @@ scroll and restore handlers never look at `collect`. `CSI = 5 u`, the kitty
 keyboard protocol's request that fish 4 sends at every prompt, ran as `CSI u`,
 restore the cursor: typing and output landed at the top of the screen, over
 what was there. `CSI ? u`, `CSI > 1 u`, `CSI < u`, `CSI ? 1 ; 1 S` and the
-like did the same. Those finals with a prefix or an intermediate now go to the
-fallback, which logs them.
+like did the same. Private `CSI u` sequences now have a separate handler
+for keyboard modes. The other finals with a prefix or an intermediate
+go to the fallback, which logs them.
 
 ## Selection: scroll while dragging past the viewport
 

@@ -209,6 +209,9 @@
   themes and stop before the scrollbar. In apps that capture the mouse,
   hold Shift as you start dragging to select text locally. Release the
   mouse to copy, or press ⌘C if you turned off **Copy text when selected**.
+- **Undo in terminal apps.** In Codex CLI, press ⌘Z right after a paste to
+  undo it and keep the text you typed before it. Other programs that request
+  enhanced keyboard input decide how to handle ⌘Z.
 - **Keyword highlighting** of errors, warnings, IP addresses and URLs in output
   the server did not color itself — or, for network gear, interface names,
   up/down and MAC addresses too.
