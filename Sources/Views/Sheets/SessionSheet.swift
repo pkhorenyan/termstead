@@ -1220,7 +1220,33 @@ struct SessionSheet: View {
                     .foregroundStyle(theme.textFaint.color)
             }
         }
-        .tint(theme.textSecondary.color)
+        .disclosureGroupStyle(AgentForwardingDisclosureStyle(color: theme.textSecondary.color))
+    }
+
+    private struct AgentForwardingDisclosureStyle: DisclosureGroupStyle {
+        let color: Color
+
+        func makeBody(configuration: Configuration) -> some View {
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    configuration.isExpanded.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(color)
+                            .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                        configuration.label
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
+                if configuration.isExpanded {
+                    configuration.content
+                }
+            }
+        }
     }
 
     private var jumpHostsSection: some View {
