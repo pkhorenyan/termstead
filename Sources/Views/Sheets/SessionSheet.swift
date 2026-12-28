@@ -617,6 +617,7 @@ struct SessionSheet: View {
     private struct SerialDropdown<Value: Hashable>: View {
         @Environment(\.theme) private var theme
         @State private var isOpen = false
+        @State private var dismissedByClick: Int?
         let title: String
         let options: [Value]
         @Binding var selection: Value
@@ -624,7 +625,17 @@ struct SessionSheet: View {
         let label: (Value) -> String
 
         var body: some View {
-            Button { isOpen.toggle() } label: {
+            Button {
+                // AppKit dismisses the popover before delivering the same
+                // click to its anchor. Only a new click should open it again.
+                if let event = NSApp.currentEvent, event.type == .leftMouseUp,
+                   event.eventNumber == dismissedByClick {
+                    dismissedByClick = nil
+                    return
+                }
+                dismissedByClick = nil
+                isOpen.toggle()
+            } label: {
                 HStack {
                     Text(label(selection)).font(SBFont.mono(13))
                     Spacer()
@@ -641,7 +652,12 @@ struct SessionSheet: View {
             .buttonStyle(.plain)
             .accessibilityLabel(title)
             .accessibilityValue(label(selection))
-            .popover(isPresented: $isOpen,
+            .popover(isPresented: Binding(get: { isOpen }, set: { showing in
+                if !showing, let event = NSApp.currentEvent, event.type == .leftMouseDown {
+                    dismissedByClick = event.eventNumber
+                }
+                isOpen = showing
+            }),
                      attachmentAnchor: .point(.bottom),
                      arrowEdge: .bottom) {
                 VStack(spacing: 2) {
