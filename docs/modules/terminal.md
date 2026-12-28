@@ -114,6 +114,16 @@ can show the match count without writing to the clipboard.
 
 ### Pane focus and keyboard routing
 
+- **Undo belongs to the running program.** AppKit routes Edit → Undo to
+  `SSHTerminalView`. A program such as Codex CLI can request enhanced keys
+  with `CSI > 7 u`. When disambiguation or reporting all keys is enabled,
+  ⌘Z sends `CSI 122 ; 9 u` (Super+Z).
+  Check each broadcast destination independently. On process launch clear both
+  screens' keyboard modes so a new SSH session starts with ordinary keys.
+  To test, type a prefix in the composer, paste twice, then press ⌘Z once.
+  The prefix and first paste should remain. Exit to a shell without enhanced
+  keyboard input and verify Undo is disabled.
+
 - **A row of tabs cannot shrink below its icons and buttons.** With enough
   tabs the strip's minimum width passed the window's, and SwiftUI widened the
   whole content instead: the sidebar slid off the left edge and every title

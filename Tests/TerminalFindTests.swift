@@ -203,7 +203,7 @@ struct TerminalFindTests {
         let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("termstead-test-\(UUID().uuidString)"))
         pasteboard.clearContents()
-        view.copyPasteboard = pasteboard
+        view.terminalPasteboard = pasteboard
         view.copyOnSelect = true
         view.feed(text: "boot ok\r\nnginx: ERROR upstream timed out\r\ndisk ok\r\n")
         return (view, pasteboard)

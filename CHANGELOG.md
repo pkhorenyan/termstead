@@ -12,6 +12,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Configure SSH agent forwarding per session.
 - View local SSH agent fingerprints from session settings and the Agent
   indicator in the route preview and status bar.
+- Forward ⌘Z to terminal programs that request enhanced keyboard input.
+  In Codex CLI this undoes the last edit, including a paste.
 
 ## [0.20.0] - 2026-12-27
 
