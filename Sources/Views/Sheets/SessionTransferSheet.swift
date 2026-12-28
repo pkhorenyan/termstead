@@ -174,7 +174,7 @@ struct SessionTransferSheet: View {
                     if plan.added.contains(where: {
                         $0.kind == .ssh && ($0.agentForwarding == .on || $0.x11Forwarding == .trusted)
                     }) {
-                        InsetNote(text: "Some sessions enable agent forwarding or trusted X11. Review Forwarding in SSH session settings before connecting. Only use these settings with trusted servers.")
+                        InsetNote(text: "Some sessions enable agent forwarding or trusted X11. Review SSH Agent Forwarding and X11 Forwarding before connecting. Only use these settings with trusted servers.")
                     }
                     let paths = SessionStore(snapshot: plan.snapshot).sessionIndex.path
                     VStack(alignment: .leading, spacing: 8) {

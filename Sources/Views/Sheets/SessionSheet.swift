@@ -755,8 +755,9 @@ struct SessionSheet: View {
         } else {
             VStack(alignment: .leading, spacing: 16) {
                 authentication
+                if kind == .ssh { agentForwardingSettings }
                 if authMode == .key && !vaultEnabled { keyFields } else { passwordFields }
-                if kind == .ssh { forwardingSettings }
+                if kind == .ssh { x11ForwardingSettings }
                 jumpHostsSection
             }
         }
@@ -1147,20 +1148,27 @@ struct SessionSheet: View {
         return path.isEmpty ? nil : SSHLaunch.passphraseAccount(forKey: path)
     }
 
-    private var forwardingSettings: some View {
+    private var agentForwardingSettings: some View {
         DisclosureGroup {
             VStack(alignment: .leading, spacing: 12) {
-                FormField(label: "SSH agent forwarding") {
-                    SegmentedPicker(options: SSHAgentForwarding.allCases, selection: $agentForwarding,
-                                    label: { $0.label }, title: "SSH agent forwarding")
-                }
+                SegmentedPicker(options: SSHAgentForwarding.allCases, selection: $agentForwarding,
+                                label: { $0.label }, title: "SSH agent forwarding")
                 if agentForwarding == .on {
                     InsetNote(text: "Only enable this for trusted servers. Anyone with access to the forwarded agent can use your keys to sign in as you.")
                 }
-                FormField(label: "X11 forwarding") {
-                    SegmentedPicker(options: SSHX11Forwarding.allCases, selection: $x11Forwarding,
-                                    label: { $0.label }, title: "X11 forwarding")
-                }
+            }
+            .padding(.top, 12)
+        } label: {
+            forwardingLabel("SSH Agent Forwarding", status: agentForwarding.label)
+        }
+        .tint(theme.textSecondary.color)
+    }
+
+    private var x11ForwardingSettings: some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 12) {
+                SegmentedPicker(options: SSHX11Forwarding.allCases, selection: $x11Forwarding,
+                                label: { $0.label }, title: "X11 forwarding")
                 if x11Forwarding == .trusted {
                     InsetNote(text: "Trusted X11 gives remote apps full access to your XQuartz display, including keyboard input. Use only with trusted servers.")
                 } else if x11Forwarding == .on {
@@ -1169,24 +1177,21 @@ struct SessionSheet: View {
             }
             .padding(.top, 12)
         } label: {
-            HStack(spacing: 8) {
-                Text("Forwarding")
-                    .font(SBFont.ui(13, .semibold))
-                    .foregroundStyle(theme.text.color)
-                Spacer(minLength: 0)
-                HStack(spacing: 12) {
-                    if agentForwarding == .inherit && x11Forwarding == .inherit {
-                        Text("SSH config")
-                    } else {
-                        Text("Agent · \(agentForwarding.label)")
-                        Text("X11 · \(x11Forwarding.label)")
-                    }
-                }
-                .font(SBFont.ui(12))
-                .foregroundStyle(theme.textFaint.color)
-            }
+            forwardingLabel("X11 Forwarding", status: x11Forwarding.label)
         }
         .tint(theme.textSecondary.color)
+    }
+
+    private func forwardingLabel(_ title: String, status: String) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(SBFont.ui(13, .semibold))
+                .foregroundStyle(theme.text.color)
+            Spacer(minLength: 0)
+            Text(status)
+                .font(SBFont.ui(12))
+                .foregroundStyle(theme.textFaint.color)
+        }
     }
 
     private var jumpHostsSection: some View {
