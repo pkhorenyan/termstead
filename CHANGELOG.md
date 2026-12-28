@@ -9,8 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Configure SSH agent and X11 forwarding per session, including trusted X11
-  and the option to inherit OpenSSH settings.
+- Configure SSH agent forwarding per session and open a new tab with X11
+  forwarding from the SSH session's context menu.
 
 ## [0.20.0] - 2026-12-27
 

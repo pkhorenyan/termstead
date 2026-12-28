@@ -124,7 +124,6 @@ struct SessionSheet: View {
     /// save here untouched.
     @State private var forwards: [PortForward] = []
     @State private var agentForwarding: SSHAgentForwarding = .inherit
-    @State private var x11Forwarding: SSHX11Forwarding = .inherit
     @State private var s3 = S3Options()
     @State private var endpoint = ""
     @State private var accessKey = ""
@@ -755,9 +754,8 @@ struct SessionSheet: View {
         } else {
             VStack(alignment: .leading, spacing: 16) {
                 authentication
-                if kind == .ssh { agentForwardingSettings }
                 if authMode == .key && !vaultEnabled { keyFields } else { passwordFields }
-                if kind == .ssh { x11ForwardingSettings }
+                if kind == .ssh { agentForwardingSettings }
                 jumpHostsSection
             }
         }
@@ -1159,39 +1157,17 @@ struct SessionSheet: View {
             }
             .padding(.top, 12)
         } label: {
-            forwardingLabel("SSH Agent Forwarding", status: agentForwarding.label)
-        }
-        .tint(theme.textSecondary.color)
-    }
-
-    private var x11ForwardingSettings: some View {
-        DisclosureGroup {
-            VStack(alignment: .leading, spacing: 12) {
-                SegmentedPicker(options: SSHX11Forwarding.allCases, selection: $x11Forwarding,
-                                label: { $0.label }, title: "X11 forwarding")
-                if x11Forwarding == .trusted {
-                    InsetNote(text: "Trusted X11 gives remote apps full access to your XQuartz display, including keyboard input. Use only with trusted servers.")
-                } else if x11Forwarding == .on {
-                    InsetNote(text: "Start XQuartz on this Mac before connecting. The server must allow X11 forwarding.")
-                }
+            HStack(spacing: 8) {
+                Text("SSH Agent Forwarding")
+                    .font(SBFont.ui(13, .semibold))
+                    .foregroundStyle(theme.text.color)
+                Spacer(minLength: 0)
+                Text(agentForwarding.label)
+                    .font(SBFont.ui(12))
+                    .foregroundStyle(theme.textFaint.color)
             }
-            .padding(.top, 12)
-        } label: {
-            forwardingLabel("X11 Forwarding", status: x11Forwarding.label)
         }
         .tint(theme.textSecondary.color)
-    }
-
-    private func forwardingLabel(_ title: String, status: String) -> some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .font(SBFont.ui(13, .semibold))
-                .foregroundStyle(theme.text.color)
-            Spacer(minLength: 0)
-            Text(status)
-                .font(SBFont.ui(12))
-                .foregroundStyle(theme.textFaint.color)
-        }
     }
 
     private var jumpHostsSection: some View {
@@ -1488,7 +1464,6 @@ struct SessionSheet: View {
             jumps = []
             forwards = []
             agentForwarding = .inherit
-            x11Forwarding = .inherit
 
         case .edit(let id):
             guard let session = sessionStore.session(id) else { return }
@@ -1521,7 +1496,6 @@ struct SessionSheet: View {
             jumps = session.jumps
             forwards = session.forwards
             agentForwarding = session.agentForwarding
-            x11Forwarding = session.x11Forwarding
             kind = session.kind
             if session.kind == .s3 {
                 s3 = session.s3Options ?? S3Options()
@@ -1640,7 +1614,8 @@ struct SessionSheet: View {
         case .ssh:
             session.forwards = forwards
             session.agentForwarding = agentForwarding
-            session.x11Forwarding = x11Forwarding
+            // Preserve explicit overrides from older sessions and imported archives.
+            session.x11ForwardingOverride = editingSessionID.flatMap { sessionStore.session($0)?.x11ForwardingOverride }
         case .serial:
             session.serialOptions = serial
             session.user = ""

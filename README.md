@@ -63,11 +63,12 @@
 - **Jump hosts.** Chain as many as you need; a jump host can be a saved session,
   with its own user, key or password. Renaming it keeps its saved references
   and credentials working.
-- **SSH agent and X11 forwarding.** In SSH session settings, expand **SSH Agent Forwarding** or **X11 Forwarding**.
-  Each setting follows your OpenSSH config by default. Enable agent
-  forwarding on trusted hosts to use your Mac's agent for a second SSH login.
-  For remote X11 apps, start [XQuartz](https://www.xquartz.org/) on your Mac
-  before connecting. **Trusted** gives remote apps full access to the X11 display.
+- **SSH agent forwarding.** Expand **SSH Agent Forwarding** in SSH session
+  settings. It follows your OpenSSH config by default. Enable it on trusted
+  hosts to use your Mac's agent for a second SSH login.
+- **X11 forwarding.** Start [XQuartz](https://www.xquartz.org/), then right-click
+  an SSH session and choose **Open with X11 Forwarding**. This opens a new tab
+  with untrusted X11 forwarding and leaves the saved session unchanged.
 - **Import and export sessions.** Use File → Import Sessions / Export Sessions,
   or right-click a folder to export it with its required jump hosts. Review
   imports before adding them, keeping existing sessions or adding renamed

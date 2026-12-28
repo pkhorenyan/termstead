@@ -75,6 +75,8 @@ final class Connection: Identifiable {
     /// What the tab last connected with. A tunnel-only connection's
     /// tunnels are opened from it (`ConnectionStore.openForwards`).
     @ObservationIgnored private(set) var plan: SSHLaunchPlan?
+    /// An explicit X11 launch belongs to this tab and its original SSH route.
+    @ObservationIgnored var requestsX11 = false
     /// ssh with `-N`: the session's tunnels and no shell — the only kind of
     /// connection that opens them ("Start Port Forwarding"). Kept out of the
     /// tab strip (`ConnectionStore.tunnels`) unless it needs the user.
@@ -814,13 +816,18 @@ final class Connection: Identifiable {
         start(plan)
     }
 
+    func matchesSSHRoute(_ other: SSHLaunchPlan?) -> Bool {
+        guard let plan, let other else { return false }
+        return plan.target == other.target && plan.hops == other.hops
+    }
+
     /// Keep the running shell and its cached route. Never grant that old
     /// route access meant for a different server on the next reconnect.
     func refreshSSHForwarding(from saved: SSHLaunchPlan?) {
-        guard let plan else { return }
-        let permitted = saved?.target == plan.target && saved?.hops == plan.hops ? saved : nil
+        let permitted = matchesSSHRoute(saved) ? saved : nil
+        if permitted == nil { requestsX11 = false }
         self.plan?.agentForwarding = permitted?.agentForwarding ?? .off
-        self.plan?.x11Forwarding = permitted?.x11Forwarding ?? .off
+        self.plan?.x11Forwarding = requestsX11 ? .on : permitted?.x11Forwarding ?? .off
     }
 
     func renameSessionAccount(from oldID: String, to newID: String) {

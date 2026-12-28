@@ -241,6 +241,7 @@ struct SessionRowView: View {
     var isLive: Bool
     var onConnect: () -> Void
     var onConnectInNewTab: () -> Void
+    var onConnectWithX11: () -> Void
     var onTogglePin: () -> Void
     var onOpenSettings: () -> Void
     var onOpenForwards: () -> Void
@@ -339,6 +340,9 @@ struct SessionRowView: View {
         .contextMenu {
             Button("Connect", action: onConnect)
             Button("Open in New Tab", action: onConnectInNewTab)
+            if row.session.kind == .ssh {
+                Button("Open with X11 Forwarding", action: onConnectWithX11)
+            }
             Divider()
             actions.renameItem()
             Button("Duplicate", action: onDuplicate)
@@ -366,6 +370,7 @@ struct PinnedRowView: View {
     var onSelect: () -> Void
     var onConnect: () -> Void
     var onConnectInNewTab: () -> Void
+    var onConnectWithX11: () -> Void
     var onOpenSettings: () -> Void
     var onOpenForwards: () -> Void
     var forwardingItems: [(title: String, run: () -> Void)] = []
@@ -432,6 +437,9 @@ struct PinnedRowView: View {
         .contextMenu {
             Button("Connect", action: onConnect)
             Button("Open in New Tab", action: onConnectInNewTab)
+            if row.session.kind == .ssh {
+                Button("Open with X11 Forwarding", action: onConnectWithX11)
+            }
             Divider()
             Button("Duplicate", action: onDuplicate)
             Button("Session Settings…", action: onOpenSettings)

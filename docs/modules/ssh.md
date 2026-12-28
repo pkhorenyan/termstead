@@ -12,10 +12,11 @@ for file access and [terminal](terminal.md) for display, input and process exit.
   and the blocks are named after the hosts as typed, so an alias such as
   `bastion-01` still picks up the `HostName` the user's config gives it.
 - **Agent and X11 forwarding** apply to the SSH shell on the destination.
-  The two optional session overrides default to **SSH config**, including on
-  imported aliases. **Off** overrides a matching config entry. **On** requests
-  `ForwardAgent=yes` or untrusted X11 (`ForwardX11=yes`, `ForwardX11Trusted=no`).
-  **Trusted** sets both X11 options to yes. The agent socket lets a remote
+  Agent forwarding defaults to **SSH config**. **Off** overrides a matching
+  config entry and **On** requests `ForwardAgent=yes`. **Open with X11 Forwarding**
+  in the sidebar opens a new tab with untrusted X11 (`ForwardX11=yes`,
+  `ForwardX11Trusted=no`). Normal connections still honor saved X11 overrides
+  from older sessions and otherwise follow OpenSSH. The agent socket lets a remote
   process use local keys for authentication. Trusted X11 lets remote processes
   access other X11 windows and input. Only use these modes on trusted hosts.
   Jump processes, tunnel-only connections and file channels disable both.

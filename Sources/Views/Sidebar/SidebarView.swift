@@ -289,6 +289,7 @@ struct SidebarView: View {
                                 onSelect: { sessionStore.select(session: row.id, inPinned: true) },
                                 onConnect: { connect(row.id, newTab: false, inPinned: true) },
                                 onConnectInNewTab: { connect(row.id, newTab: true, inPinned: true) },
+                                onConnectWithX11: { connectWithX11(row.id, inPinned: true) },
                                 onOpenSettings: { appState.route = .sessionSettings(id: row.id) },
                                 onOpenForwards: { appState.route = .portForwarding(sessionID: row.id) },
                                 forwardingItems: connectionStore.forwardingMenuItems(for: row.session, in: sessionStore),
@@ -439,6 +440,7 @@ struct SidebarView: View {
                 isLive: connectionStore.liveTab(for: data.session) != nil,
                 onConnect: { connect(data.id, newTab: false) },
                 onConnectInNewTab: { connect(data.id, newTab: true) },
+                onConnectWithX11: { connectWithX11(data.id) },
                 onTogglePin: { sessionStore.togglePin(data.id) },
                 onOpenSettings: { appState.route = .sessionSettings(id: data.id) },
                 onOpenForwards: { appState.route = .portForwarding(sessionID: data.id) },
@@ -492,6 +494,11 @@ struct SidebarView: View {
     private func connect(_ id: String, newTab: Bool, inPinned: Bool = false) {
         sessionStore.select(session: id, inPinned: inPinned)
         connectionStore.connect(sessionID: id, in: sessionStore, newTab: newTab)
+    }
+
+    private func connectWithX11(_ id: String, inPinned: Bool = false) {
+        sessionStore.select(session: id, inPinned: inPinned)
+        connectionStore.connectWithX11(sessionID: id, in: sessionStore)
     }
 
     private func sectionHeader(title: String, symbol: String) -> some View {
