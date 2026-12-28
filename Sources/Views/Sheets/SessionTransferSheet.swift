@@ -172,9 +172,9 @@ struct SessionTransferSheet: View {
                 if let plan {
                     InsetNote(text: "\(plan.added.count) will be added, \(plan.renamed.count) renamed, \(plan.skipped) skipped. Existing sessions and passwords are kept. Sessions depending on an unrelated skipped jump host are skipped too.")
                     if plan.added.contains(where: {
-                        $0.kind == .ssh && ($0.agentForwarding == .on || $0.x11Forwarding == .trusted)
+                        $0.kind == .ssh && $0.agentForwarding == .on
                     }) {
-                        InsetNote(text: "Some sessions enable agent forwarding or trusted X11 on regular connections. Import only sessions from trusted sources.")
+                        InsetNote(text: "Some sessions enable agent forwarding on regular connections. Import only sessions from trusted sources.")
                     }
                     let paths = SessionStore(snapshot: plan.snapshot).sessionIndex.path
                     VStack(alignment: .leading, spacing: 8) {

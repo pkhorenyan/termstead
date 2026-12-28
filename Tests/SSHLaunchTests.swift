@@ -198,31 +198,15 @@ struct SSHLaunchTests {
         #expect(plan.config.contains("Host 192.168.1.40\n  User root\n  Port 2222\n"))
     }
 
-    @Test func x11UsesTheExistingDisplayOrLooksUpXQuartzWithoutGuessing() {
-        let inherited = SSHX11Environment.resolve(hasXQuartz: false, display: ":2") {
-            Issue.record("An existing DISPLAY must take priority")
-            return nil
-        }
-        #expect(inherited.display == ":2")
-        #expect(inherited.fallbackConfig.isEmpty)
-        let xquartz = SSHX11Environment.resolve(hasXQuartz: true, display: "") { "/tmp/example/org.xquartz:0" }
-        #expect(xquartz.display == "/tmp/example/org.xquartz:0")
-        #expect(xquartz.fallbackConfig.contains("XAuthLocation /opt/X11/bin/xauth"))
-        #expect(SSHX11Environment.resolve(hasXQuartz: false, display: nil) { nil }.display == nil)
-    }
-
     @Test func savedJumpAndSFTPDoNotSupplyShellForwardingOptions() throws {
         var saved = session("jump", host: "jump.example")
         saved.agentForwarding = .on
-        saved.x11Forwarding = .trusted
         let target = session(jumps: [JumpHost(host: saved.id)])
         let plan = try SSHLaunch.plan(for: target, sessions: [saved.id: saved])
         #expect(plan.agentForwarding == .inherit)
-        #expect(plan.x11Forwarding == .inherit)
         saved.kind = .sftp
         let filePlan = try SSHLaunch.plan(for: saved, sessions: [:])
         #expect(filePlan.agentForwarding == .inherit)
-        #expect(filePlan.x11Forwarding == .inherit)
         let client = SFTPClient(configPath: "/tmp/c", controlPath: "/tmp/cm", alias: saved.host)
         #expect(client.subsystemArguments.contains("ForwardAgent=no"))
         #expect(client.subsystemArguments.contains("ForwardX11=no"))
@@ -368,11 +352,10 @@ struct SSHConfigAcceptedByOpenSSHTests {
         return result
     }
 
-    @Test func shellOverridesStayOnTheTargetAndRespectTrust() throws {
+    @Test func onlyTheTargetShellCanForwardTheAgentAndX11StaysDisabled() throws {
         var session = Session(id: "web", user: "ops", host: "web.example", port: 22, icon: .server,
                               keyPath: "", jumps: [JumpHost(host: "jump.example")])
         session.agentForwarding = .on
-        session.x11Forwarding = .on
         var plan = try SSHLaunch.plan(for: session, sessions: [:])
         // Replace real config files with deliberately conflicting defaults.
         let include = try #require(plan.config.range(of: "  Include ~/.ssh/config"))
@@ -381,13 +364,10 @@ struct SSHConfigAcceptedByOpenSSHTests {
           ForwardX11 yes
           ForwardX11Trusted yes
           LocalForward 8123 db.example:5432
-          XAuthLocation /custom/xauth
-        """ + SSHX11Environment.resolve(hasXQuartz: true, display: ":1").fallbackConfig
+        """
         let shell = try resolve(plan)
         #expect(shell["forwardagent"] == "yes")
-        #expect(shell["forwardx11"] == "yes")
-        #expect(shell["forwardx11trusted"] == "no")
-        #expect(shell["xauthlocation"] == "/custom/xauth")
+        #expect(shell["forwardx11"] == "no")
         #expect(shell["localforward"] == nil)
         #expect(shell["controlmaster"] == "auto")
         let jump = try resolve(plan, host: plan.hops[0].alias)
@@ -398,31 +378,32 @@ struct SSHConfigAcceptedByOpenSSHTests {
         }
 
         plan.agentForwarding = .off
-        plan.x11Forwarding = .off
         let disabled = try resolve(plan)
         #expect(disabled["forwardagent"] == "no")
         #expect(disabled["forwardx11"] == "no")
         plan.agentForwarding = .inherit
-        plan.x11Forwarding = .inherit
         let inherited = try resolve(plan)
         #expect(inherited["forwardagent"] == "yes")
-        #expect(inherited["forwardx11"] == "yes")
-        #expect(inherited["forwardx11trusted"] == "yes")
+        #expect(inherited["forwardx11"] == "no")
 
-        plan.config = plan.config.replacingOccurrences(of: " yes\n", with: " no\n")
+        plan.config = plan.config.replacingOccurrences(of: "ForwardAgent yes", with: "ForwardAgent no")
         plan.agentForwarding = .on
-        plan.x11Forwarding = .trusted
-        let trusted = try resolve(plan)
-        #expect(trusted["forwardagent"] == "yes")
-        #expect(trusted["forwardx11"] == "yes")
-        #expect(trusted["forwardx11trusted"] == "yes")
+        let enabled = try resolve(plan)
+        #expect(enabled["forwardagent"] == "yes")
+        #expect(enabled["forwardx11"] == "no")
+    }
+
+    @Test func quickConnectDisablesX11EvenWithoutJumpHosts() throws {
+        var plan = try SSHLaunch.plan(forAddress: "web.example")
+        plan.config = "Host *\n  ForwardX11 yes\n  ForwardX11Trusted yes\n"
+        let shell = try resolve(plan)
+        #expect(shell["forwardx11"] == "no")
     }
 
     @Test func forwardingKeepsTheOriginalSFTPJournalScope() throws {
         var session = Session(id: "web", user: "ops", host: "web.example", port: 22, icon: .server,
                               keyPath: "", jumps: [JumpHost(host: "jump.example")])
         session.agentForwarding = .on
-        session.x11Forwarding = .trusted
         let plan = try SSHLaunch.plan(for: session, sessions: [:])
         let original = """
         # Written by Termstead for one connection and deleted when it closes.
@@ -439,10 +420,9 @@ struct SSHConfigAcceptedByOpenSSHTests {
           Include /etc/ssh/ssh_config
 
         """
-        let x11 = SSHX11Environment.resolve(hasXQuartz: true, display: ":1")
-        let config = plan.launchConfig(base: plan.config, x11: x11)
+        let config = plan.launchConfig(base: plan.config)
         #expect(config.contains("ForwardAgent no"))
-        #expect(config.contains("XAuthLocation /opt/X11/bin/xauth"))
+        #expect(config.contains("ForwardX11 no"))
         #expect(SFTPStageJournal(config: plan.config) == SFTPStageJournal(config: original))
     }
 

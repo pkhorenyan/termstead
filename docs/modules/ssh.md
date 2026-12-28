@@ -11,24 +11,15 @@ for file access and [terminal](terminal.md) for display, input and process exit.
   blocks, so their settings still apply to anything the session does not set —
   and the blocks are named after the hosts as typed, so an alias such as
   `bastion-01` still picks up the `HostName` the user's config gives it.
-- **Agent and X11 forwarding** apply to the SSH shell on the destination.
-  Agent forwarding defaults to **SSH config**. **Off** overrides a matching
-  config entry and **On** requests `ForwardAgent=yes`. The **X11 Forwarding**
-  submenu opens a new tab with untrusted X11 (`ForwardX11=yes`,
-  `ForwardX11Trusted=no`). Normal connections still honor saved X11 overrides
-  from older sessions and otherwise follow OpenSSH. The agent socket lets a remote
-  process use local keys for authentication. Trusted X11 lets remote processes
-  access other X11 windows and input. The trusted command asks for confirmation.
-  Both modes last for the tab, including reconnects on the same route.
+- **Agent forwarding** applies to the destination SSH shell. It defaults to
+  **SSH config**. **Off** overrides a matching config entry and **On** requests
+  `ForwardAgent=yes`. Remote processes can use the agent to authenticate with
+  local keys. Only enable this for trusted hosts.
   The **Agent** badge shows an explicit request in the form and on the
   connected shell. The status bar uses the launch setting for that shell,
   even if the saved session changes. The key list runs `ssh-add -l` on the Mac
   on demand. It cannot confirm server-side forwarding.
-  Jump processes, tunnel-only connections and file channels disable both.
-  When XQuartz is installed, Termstead checks launchd for `DISPLAY` if
-  the app did not inherit it and supplies `/opt/X11/bin/xauth` as a fallback
-  after the config includes. An explicit X11 request without a display shows
-  a message in the terminal and continues the SSH login.
+  Jump processes, tunnel-only connections and file channels disable agent forwarding.
 - **A jump host** is `user@host:port`, or the name of a saved session, which then
   connects the way that session does. "Same as session" uses the target's
   authentication.

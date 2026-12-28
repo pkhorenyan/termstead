@@ -11,7 +11,6 @@ struct SidebarView: View {
     var side: ThemeStore.SidebarSide = .left
 
     @State private var search = ""
-    @State private var trustedX11Session: Session?
     /// Rows waiting for the user to confirm they should be deleted.
     @State private var pendingDeletion: [SidebarDragItem]?
     /// The row whose name is being edited in place, and the text so far.
@@ -35,18 +34,6 @@ struct SidebarView: View {
                 panel
                 rail
             }
-        }
-        .alert("Allow trusted X11 forwarding?", isPresented: Binding(
-            get: { trustedX11Session != nil },
-            set: { if !$0 { trustedX11Session = nil } }
-        ), presenting: trustedX11Session) { session in
-            Button("Cancel", role: .cancel) {}
-            Button("Open with Trusted X11") {
-                guard sessionStore.session(session.id) == session else { return }
-                connectionStore.connectWithX11(sessionID: session.id, in: sessionStore, mode: .trusted)
-            }
-        } message: { session in
-            Text("Apps on \(session.host) can access other X11 windows and capture keyboard input. Only continue if you trust this server.")
         }
         .alert(deletionTitle, isPresented: Binding(
             get: { pendingDeletion != nil },
@@ -302,7 +289,6 @@ struct SidebarView: View {
                                 onSelect: { sessionStore.select(session: row.id, inPinned: true) },
                                 onConnect: { connect(row.id, newTab: false, inPinned: true) },
                                 onConnectInNewTab: { connect(row.id, newTab: true, inPinned: true) },
-                                onConnectWithX11: { connectWithX11(row.id, mode: $0, inPinned: true) },
                                 onOpenSettings: { appState.route = .sessionSettings(id: row.id) },
                                 onOpenForwards: { appState.route = .portForwarding(sessionID: row.id) },
                                 forwardingItems: connectionStore.forwardingMenuItems(for: row.session, in: sessionStore),
@@ -453,7 +439,6 @@ struct SidebarView: View {
                 isLive: connectionStore.liveTab(for: data.session) != nil,
                 onConnect: { connect(data.id, newTab: false) },
                 onConnectInNewTab: { connect(data.id, newTab: true) },
-                onConnectWithX11: { connectWithX11(data.id, mode: $0) },
                 onTogglePin: { sessionStore.togglePin(data.id) },
                 onOpenSettings: { appState.route = .sessionSettings(id: data.id) },
                 onOpenForwards: { appState.route = .portForwarding(sessionID: data.id) },
@@ -507,15 +492,6 @@ struct SidebarView: View {
     private func connect(_ id: String, newTab: Bool, inPinned: Bool = false) {
         sessionStore.select(session: id, inPinned: inPinned)
         connectionStore.connect(sessionID: id, in: sessionStore, newTab: newTab)
-    }
-
-    private func connectWithX11(_ id: String, mode: SSHX11Forwarding, inPinned: Bool = false) {
-        sessionStore.select(session: id, inPinned: inPinned)
-        if mode == .trusted {
-            trustedX11Session = sessionStore.session(id)
-        } else {
-            connectionStore.connectWithX11(sessionID: id, in: sessionStore, mode: mode)
-        }
     }
 
     private func sectionHeader(title: String, symbol: String) -> some View {

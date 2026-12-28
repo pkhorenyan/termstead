@@ -31,10 +31,8 @@ folder that cannot be opened (`TestLab/entrypoint.sh`).
 
 For SSH forwarding, enable **SSH agent forwarding** on a session to the bastion at port 2202
 with the lab key loaded in a disposable agent. Run `ssh lab@app hostname`
-there and expect `app` after verifying the host key. For X11, start XQuartz,
-right-click the SSH session, choose **X11 Forwarding → Open with X11 (-X)** and run
-`xclock` on the lab server. With both settings off in OpenSSH and a normal
-connection, `SSH_AUTH_SOCK` and `DISPLAY` should be unset on the server.
+there and expect `app` after verifying the host key. With forwarding off,
+`SSH_AUTH_SOCK` should be unset on the server.
 
 - VNC uses port 5901 and its SSH server uses 2203. See the [Linux lab](../../TestLab/vnc/README.md).
 - Vault uses port 8200. `TestLab/vault.sh` seeds `secret/termstead/direct`

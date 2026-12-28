@@ -36,15 +36,23 @@ struct SessionTransferTests {
         #expect(imported.added.map(\.persistentID) == original.sessions.map(\.persistentID))
     }
 
-    @Test func sshForwardingOverridesSurviveArchiveImport() throws {
+    @Test func legacyArchiveKeepsAgentForwardingAndDropsX11() throws {
         var original = chain()
         let index = try #require(original.sessions.firstIndex { $0.id == "app" })
         original.sessions[index].agentForwarding = .off
-        original.sessions[index].x11Forwarding = .trusted
-        let imported = try SessionTransfer.plan(contents(original), into: .empty, conflict: .keepBoth)
+        var archive = try SessionArchive.document(original)
+        guard case .object(var settings) = archive.sessions[index].settings else {
+            Issue.record("Expected session settings")
+            return
+        }
+        settings["x11ForwardingOverride"] = .string("trusted")
+        archive.sessions[index].settings = .object(settings)
+        let decoded = try SessionArchive.decode(SessionArchive.encode(archive))
+        let imported = try SessionTransfer.plan(decoded, into: .empty, conflict: .keepBoth)
         let app = try #require(imported.added.first { $0.id == "app" })
         #expect(app.agentForwarding == .off)
-        #expect(app.x11Forwarding == .trusted)
+        let json = String(decoding: try JSONEncoder().encode(app), as: UTF8.self)
+        #expect(!json.contains("x11ForwardingOverride"))
     }
 
     @Test func repeatedImportAddsNewServersThroughThePreviouslyImportedBastion() throws {

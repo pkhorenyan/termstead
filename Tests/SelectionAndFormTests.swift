@@ -142,12 +142,14 @@ struct FormModalityTests {
             if let scroll = view as? NSScrollView, scroll.verticalScroller is SlimScroller { return scroll }
             return view.subviews.lazy.compactMap { scroller(in: $0) }.first
         }
-        try await click(390, 305)
-        try await click(590, 350)
         let scroll = try #require(scroller(in: content))
         let document = try #require(scroll.documentView)
         #expect(document.frame.height <= scroll.contentSize.height)
         let off = try fieldEdges()
+        try await click(390, 305)
+        try await click(590, 350)
+        #expect(document.frame.height > scroll.contentSize.height)
+        #expect(try fieldEdges() == off)
         try await click(724, 350)
         #expect(document.frame.height > scroll.contentSize.height)
         let on = try fieldEdges()

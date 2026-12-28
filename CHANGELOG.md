@@ -9,8 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Configure SSH agent forwarding per session and open a new tab with X11
-  or trusted X11 forwarding from the SSH session's context menu.
+- Configure SSH agent forwarding per session.
 - View local SSH agent fingerprints from session settings and the Agent
   indicator in the route preview and status bar.
 

@@ -1181,6 +1181,13 @@ struct SessionSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 SegmentedPicker(options: SSHAgentForwarding.allCases, selection: $agentForwarding,
                                 label: { $0.label }, title: "SSH agent forwarding")
+                HStack(spacing: 10) {
+                    Text("Use your Mac’s SSH keys to sign in from this server.")
+                        .font(SBFont.ui(12))
+                        .foregroundStyle(theme.textSecondary.color)
+                    Spacer(minLength: 0)
+                    AgentKeysButton(title: "View agent keys", requested: agentForwarding == .on)
+                }
                 if agentForwarding == .on {
                     InsetNote(text: "Only enable this for trusted servers. Anyone with access to the forwarded agent can use your keys to sign in as you.")
                 }
@@ -1192,7 +1199,6 @@ struct SessionSheet: View {
                     .font(SBFont.ui(13, .semibold))
                     .foregroundStyle(theme.text.color)
                 Spacer(minLength: 0)
-                AgentKeysButton(title: "View agent keys", requested: agentForwarding == .on)
                 Text(agentForwarding.label)
                     .font(SBFont.ui(12))
                     .foregroundStyle(theme.textFaint.color)
@@ -1651,8 +1657,6 @@ struct SessionSheet: View {
         case .ssh:
             session.forwards = forwards
             session.agentForwarding = agentForwarding
-            // Preserve explicit overrides from older sessions and imported archives.
-            session.x11ForwardingOverride = editingSessionID.flatMap { sessionStore.session($0)?.x11ForwardingOverride }
         case .serial:
             session.serialOptions = serial
             session.user = ""

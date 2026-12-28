@@ -77,8 +77,6 @@ final class Connection: Identifiable {
     /// What the tab last connected with. A tunnel-only connection's
     /// tunnels are opened from it (`ConnectionStore.openForwards`).
     @ObservationIgnored private(set) var plan: SSHLaunchPlan?
-    /// An explicit X11 launch belongs to this tab and its original SSH route.
-    @ObservationIgnored var x11Override: SSHX11Forwarding?
     /// ssh with `-N`: the session's tunnels and no shell — the only kind of
     /// connection that opens them ("Start Port Forwarding"). Kept out of the
     /// tab strip (`ConnectionStore.tunnels`) unless it needs the user.
@@ -365,11 +363,8 @@ final class Connection: Identifiable {
             supplied = [:]
         }
         let endpoints = plan.hops + [plan.target]
-        let allowsX11 = !isTunnelOnly && kind == .ssh && plan.x11Forwarding != .off
-        let hasXQuartz = allowsX11 && FileManager.default.isExecutableFile(atPath: SSHX11Environment.xauth)
-        let needsX11 = hasXQuartz || (allowsX11 && plan.x11Forwarding.isEnabled)
         preparationTask?.cancel()
-        guard needsX11 || endpoints.contains(where: { $0.vault != nil }) else {
+        guard endpoints.contains(where: { $0.vault != nil }) else {
             launchSSH(plan, passwords: supplied)
             return
         }
@@ -402,11 +397,9 @@ final class Connection: Identifiable {
                     }
                     try Task.checkCancellation()
                 }
-                let x11 = needsX11 ? await BlockingWork.wait { SSHX11Environment.resolve(hasXQuartz: hasXQuartz) } : nil
-                try Task.checkCancellation()
                 guard let self, !didClose else { return }
                 preparationTask = nil
-                launchSSH(resolved, passwords: passwords, certificates: certificates, x11: x11)
+                launchSSH(resolved, passwords: passwords, certificates: certificates)
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 preparationTask = nil
@@ -416,8 +409,7 @@ final class Connection: Identifiable {
         }
     }
 
-    private func launchSSH(_ plan: SSHLaunchPlan, passwords: [String: String], certificates: [String: String] = [:],
-                           x11: SSHX11Environment? = nil) {
+    private func launchSSH(_ plan: SSHLaunchPlan, passwords: [String: String], certificates: [String: String] = [:]) {
         agentForwardingRequested = kind == .ssh && !isTunnelOnly && plan.agentForwarding == .on
         isLoggedIn = false
         didLogIn = false
@@ -445,9 +437,8 @@ final class Connection: Identifiable {
                 }
                 config.insert(contentsOf: options, at: range.upperBound)
             }
-            // The journal must also find uploads staged before forwarding
-            // options existed, or on a Mac with a different XQuartz setup.
-            try Self.writePrivate(plan.launchConfig(base: config, x11: x11), to: configURL)
+            try Self.writePrivate(plan.launchConfig(base: config), to: configURL)
+            // Exclude runtime options so the journal still finds earlier uploads.
             sftpStageJournal = SFTPStageJournal(config: config)
 
             // The helper is only brought in when there is something stored to
@@ -460,13 +451,6 @@ final class Connection: Identifiable {
                 }
                 askpass = server
                 extra = server.environment
-            }
-            if let x11 {
-                if let display = x11.display {
-                    extra["DISPLAY"] = display
-                } else if plan.x11Forwarding.isEnabled {
-                    terminalView.feed(text: "X11 forwarding unavailable: DISPLAY is unset. Start XQuartz and reconnect.\r\n")
-                }
             }
 
             state = .running
@@ -819,7 +803,7 @@ final class Connection: Identifiable {
         start(plan)
     }
 
-    func matchesSSHRoute(_ other: SSHLaunchPlan?) -> Bool {
+    private func matchesSSHRoute(_ other: SSHLaunchPlan?) -> Bool {
         guard let plan, let other else { return false }
         return plan.target == other.target && plan.hops == other.hops
     }
@@ -828,9 +812,7 @@ final class Connection: Identifiable {
     /// route access meant for a different server on the next reconnect.
     func refreshSSHForwarding(from saved: SSHLaunchPlan?) {
         let permitted = matchesSSHRoute(saved) ? saved : nil
-        if permitted == nil { x11Override = nil }
-        self.plan?.agentForwarding = permitted?.agentForwarding ?? .off
-        self.plan?.x11Forwarding = x11Override ?? permitted?.x11Forwarding ?? .off
+        plan?.agentForwarding = permitted?.agentForwarding ?? .off
     }
 
     func renameSessionAccount(from oldID: String, to newID: String) {

@@ -441,14 +441,6 @@ final class ConnectionStore {
         start(connection, session: session, in: store, oneTimePassword: oneTimePassword)
     }
 
-    func connectWithX11(sessionID: String, in store: SessionStore, mode: SSHX11Forwarding = .on) {
-        guard mode.isEnabled, let session = store.session(sessionID), session.kind == .ssh else { return }
-        let connection = makeConnection(for: session)
-        connection.x11Override = mode
-        add(connection)
-        start(connection, session: session, in: store, oneTimePassword: nil)
-    }
-
     private func makeConnection(for session: Session) -> Connection {
         Connection(sessionID: session.id, title: session.id, address: session.statusAddress,
                    keyDescription: Self.keyDescription(for: session), kind: session.kind,
@@ -456,16 +448,7 @@ final class ConnectionStore {
     }
 
     private func start(_ connection: Connection, session: Session, in store: SessionStore,
-                       oneTimePassword: String?, replacing previous: Connection? = nil) {
-        func sshPlan() throws -> SSHLaunchPlan {
-            var plan = try Self.launchPlan(for: session, in: store)
-            if session.kind == .ssh, let previous, previous.matchesSSHRoute(plan) {
-                connection.x11Override = previous.x11Override
-            }
-            if let mode = connection.x11Override { plan.x11Forwarding = mode }
-            return plan
-        }
-
+                       oneTimePassword: String?) {
         // Before it starts, so the log has the login too.
         if session.kind == .s3 {
             do {
@@ -493,7 +476,7 @@ final class ConnectionStore {
         }
         if session.vault != nil {
             do {
-                let plan = session.kind.usesSSHAuthentication ? try sshPlan()
+                let plan = session.kind.usesSSHAuthentication ? try Self.launchPlan(for: session, in: store)
                     : session.jumps.isEmpty ? nil : try Self.tunnelPlan(for: session, in: store)
                 connection.startVault(session, plan: plan)
                 if session.kind == .vnc { configureVNCFileAccess(connection, session: session, in: store) }
@@ -518,7 +501,7 @@ final class ConnectionStore {
             return
         }
         do {
-            connection.start(try sshPlan(), oneTimePassword: oneTimePassword)
+            connection.start(try Self.launchPlan(for: session, in: store), oneTimePassword: oneTimePassword)
         } catch {
             connection.fail(String(describing: error))
         }
@@ -647,7 +630,7 @@ final class ConnectionStore {
         }
         for previous in old {
             if let fresh = replacements[previous.id] {
-                start(fresh, session: session, in: store, oneTimePassword: oneTimePassword, replacing: previous)
+                start(fresh, session: session, in: store, oneTimePassword: oneTimePassword)
             }
         }
         updateLoadWatches()

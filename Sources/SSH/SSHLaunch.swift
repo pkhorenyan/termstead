@@ -1,38 +1,5 @@
 import Foundation
 
-/// A GUI app may have started before XQuartz registered its display with
-/// launchd. Resolve it again for each X11 connection, off the main thread.
-struct SSHX11Environment: Sendable {
-    static let xauth = "/opt/X11/bin/xauth"
-    var display: String?
-    var fallbackConfig: String
-
-    static func resolve(hasXQuartz: Bool, display: String? = ProcessInfo.processInfo.environment["DISPLAY"],
-                        launchdDisplay: () -> String? = readLaunchdDisplay) -> Self {
-        let value = display?.isEmpty == false ? display : launchdDisplay()
-        // After the Includes, so a custom XAuthLocation still wins.
-        let fallback = hasXQuartz ? "\nHost *\n  XAuthLocation \(xauth)\n" : ""
-        return Self(display: value, fallbackConfig: fallback)
-    }
-
-    private static func readLaunchdDisplay() -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        process.arguments = ["getenv", "DISPLAY"]
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        do { try process.run() } catch { return nil }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        let value = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)
-        guard process.terminationStatus == 0, !value.isEmpty,
-              value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
-        return value
-    }
-}
-
 /// One machine on the way to a session: a jump host or the target itself,
 /// with everything the generated ssh_config needs to say about it.
 struct SSHEndpoint: Equatable, Sendable {
@@ -95,17 +62,16 @@ struct SSHLaunchPlan: Equatable, Sendable {
     /// terminal and every tunnel looked alike.
     var forwards: [Forward] = []
     var agentForwarding: SSHAgentForwarding = .inherit
-    var x11Forwarding: SSHX11Forwarding = .inherit
 
-    /// Keep shell-only settings out of the config that identifies SFTP uploads.
-    /// A jump's restrictions must precede any matching user config.
-    func launchConfig(base: String, x11: SSHX11Environment? = nil) -> String {
-        var result = base
+    /// Keep runtime options out of the config that identifies SFTP uploads.
+    /// ProxyJump processes share this file but do not inherit command-line options.
+    func launchConfig(base: String) -> String {
+        var config = "ForwardX11 no\n"
         if !hops.isEmpty {
             let aliases = hops.map(\.alias).joined(separator: " ")
-            result = "Host \(aliases)\n  ForwardAgent no\n  ForwardX11 no\nHost *\n" + result
+            config += "Host \(aliases)\n  ForwardAgent no\nHost *\n"
         }
-        return result + (x11?.fallbackConfig ?? "")
+        return config + base
     }
 
     /// Arguments for `/usr/bin/ssh`, given where `config` was written.
@@ -134,20 +100,12 @@ struct SSHLaunchPlan: Equatable, Sendable {
             arguments += ["-o", "ControlMaster=auto", "-o", "ControlPath=\(controlPath)",
                           "-o", "ControlPersist=no"]
         }
-        // Only the shell should request these channels. Command-line options
+        // Only the shell should forward the agent. Command-line options
         // stay on the target, even when ProxyJump starts ssh with the same -F.
         switch tunnelOnly ? .off : agentForwarding {
         case .inherit: break
         case .off: arguments += ["-o", "ForwardAgent=no"]
         case .on: arguments += ["-o", "ForwardAgent=yes"]
-        }
-        switch tunnelOnly ? .off : x11Forwarding {
-        case .inherit: break
-        case .off: arguments += ["-o", "ForwardX11=no"]
-        case .on, .trusted:
-            // -X alone would still pick up ForwardX11Trusted yes from Host *.
-            arguments += ["-o", "ForwardX11=yes", "-o",
-                          x11Forwarding == .trusted ? "ForwardX11Trusted=yes" : "ForwardX11Trusted=no"]
         }
         if tunnelOnly { arguments += ["-N", "-o", "RemoteCommand=none"] }
         return arguments + [target.alias]
@@ -223,7 +181,6 @@ enum SSHLaunch {
         var plan = assemble(hops: hops, target: target)
         if session.kind == .ssh {
             plan.agentForwarding = session.agentForwarding
-            plan.x11Forwarding = session.x11Forwarding
         }
         plan.forwards = try session.forwards.enumerated().map { index, forward in
             SSHLaunchPlan.Forward(forward: forward, arguments: try forwardArguments(forward, index: index))
