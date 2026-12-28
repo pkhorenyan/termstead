@@ -19,6 +19,8 @@ struct SessionSheet: View {
     private static let columnWidth: CGFloat = 330
     /// The fields' width. Their scroll view is a lane wider, for the bar.
     private static let rightColumnWidth: CGFloat = 406
+    private static let columnHeight = contentSize.height - headerHeight - footerHeight - 2 * verticalInset
+    @State private var settingsOverflow = false
     private static let margin: CGFloat = 28
 
     @Environment(\.theme) private var theme
@@ -213,20 +215,23 @@ struct SessionSheet: View {
                 //
                 // The bar's lane is taken out of the right margin: the fields
                 // keep a fixed width, and the scroll view is one lane wider.
-                // Reserve the lane even when the content fits. Otherwise AppKit
-                // recentres the document as the warning below the agent appears.
+                // A legacy scroller takes its lane only on overflow. Match the
+                // document width to the viewport so AppKit never centres it.
                 ScrollView {
                     authenticationColumn
                         .frame(width: Self.rightColumnWidth, alignment: .leading)
-                        .frame(width: Self.rightColumnWidth + SlimScroller.lane, alignment: .leading)
-                        .background(ThinScroller(isDark: theme.isDark))
+                        .onGeometryChange(for: Bool.self, of: { $0.size.height > Self.columnHeight }) {
+                            settingsOverflow = $0
+                        }
+                        .frame(width: Self.rightColumnWidth + (settingsOverflow ? 0 : SlimScroller.lane),
+                               alignment: .leading)
+                        .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
                 }
-                .frame(width: Self.rightColumnWidth + SlimScroller.lane)
+                .frame(width: Self.rightColumnWidth + SlimScroller.lane, alignment: .leading)
             }
             // A short protocol must not change the vertical position of the
             // entire stack. Only the settings column scrolls when it grows.
-            .frame(height: Self.contentSize.height - Self.headerHeight - Self.footerHeight
-                   - 2 * Self.verticalInset, alignment: .top)
+            .frame(height: Self.columnHeight, alignment: .top)
             .padding(.leading, Self.margin)
             .padding(.trailing, Self.margin - SlimScroller.lane)
             .padding(.vertical, Self.verticalInset)

@@ -151,8 +151,26 @@ struct FormModalityTests {
         try await click(724, 350)
         #expect(document.frame.height > scroll.contentSize.height)
         let on = try fieldEdges()
-        #expect(off == on)
-        #expect(scroll.contentSize.width == 406 + SlimScroller.lane)
+        let diff = off.indices.filter { off[$0] != on[$0] }
+        #expect(diff.isEmpty, "shift \(diff.prefix(12))")
+        #expect(scroll.scrollerStyle == .legacy)
+        let bar = try #require(scroll.verticalScroller)
+        #expect(!bar.isHidden)
+        let knob = bar.rect(for: .knob)
+        #expect(!knob.isEmpty)
+        let point = bar.convert(NSPoint(x: knob.midX, y: knob.midY), to: content)
+        #expect(content.hitTest(point) === bar)
+        func mouse(_ type: NSEvent.EventType, at location: NSPoint) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                                           timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: window.windowNumber, context: nil,
+                                           eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        let drop = NSPoint(x: point.x, y: point.y - 30)
+        NSApp.postEvent(try mouse(.leftMouseUp, at: drop), atStart: true)
+        NSApp.postEvent(try mouse(.leftMouseDragged, at: drop), atStart: true)
+        window.sendEvent(try mouse(.leftMouseDown, at: point))
+        #expect(scroll.contentView.bounds.minY > 0)
     }
 
     @Test func snippetFormsKeepTheFooterInsideTheWindow() async throws {
