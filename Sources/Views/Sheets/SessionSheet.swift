@@ -1212,7 +1212,7 @@ struct SessionSheet: View {
         } label: {
             HStack(spacing: 8) {
                 Text("SSH Agent Forwarding")
-                    .font(SBFont.ui(13, .semibold))
+                    .font(SBFont.ui(13))
                     .foregroundStyle(theme.textSecondary.color)
                 Spacer(minLength: 0)
                 Text(agentForwarding.label)
