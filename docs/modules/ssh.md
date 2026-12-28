@@ -19,6 +19,10 @@ for file access and [terminal](terminal.md) for display, input and process exit.
   from older sessions and otherwise follow OpenSSH. The agent socket lets a remote
   process use local keys for authentication. Trusted X11 lets remote processes
   access other X11 windows and input. Only use these modes on trusted hosts.
+  The **Agent** badge shows an explicit request in the form and on the
+  connected shell. The status bar uses the launch setting for that shell,
+  even if the saved session changes. The key list runs `ssh-add -l` on the Mac
+  on demand. It cannot confirm server-side forwarding.
   Jump processes, tunnel-only connections and file channels disable both.
   When XQuartz is installed, Termstead checks launchd for `DISPLAY` if
   the app did not inherit it and supplies `/opt/X11/bin/xauth` as a fallback

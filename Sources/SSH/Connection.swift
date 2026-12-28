@@ -59,6 +59,8 @@ final class Connection: Identifiable {
     @ObservationIgnored private var loadWatch: ServerLoadWatch?
     /// ssh has logged in to the target (see `watchForLogin`).
     private(set) var isLoggedIn = false
+    /// The running shell's request, independent of edits to its reconnect plan.
+    private(set) var agentForwardingRequested = false
     /// It got that far on this run, even if it has ended since.
     @ObservationIgnored private(set) var didLogIn = false
 
@@ -416,6 +418,7 @@ final class Connection: Identifiable {
 
     private func launchSSH(_ plan: SSHLaunchPlan, passwords: [String: String], certificates: [String: String] = [:],
                            x11: SSHX11Environment? = nil) {
+        agentForwardingRequested = kind == .ssh && !isTunnelOnly && plan.agentForwarding == .on
         isLoggedIn = false
         didLogIn = false
         stopLoadWatch()

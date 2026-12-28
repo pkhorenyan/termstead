@@ -27,6 +27,12 @@ struct StatusBarView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
 
+                if tab.isLoggedIn && tab.agentForwardingRequested {
+                    AgentKeysButton(title: "Agent", requested: true)
+                        .id(tab.id)
+                        .layoutPriority(2)
+                }
+
                 if let path = tab.sessionID.flatMap({ index.path[$0] }), !path.isEmpty {
                     Text(path)
                         .lineLimit(1)
@@ -145,6 +151,79 @@ struct StatusBarView: View {
 }
 
 /// Keep periodic metric updates out of the parent status bar's body.
+struct AgentKeysButton: View {
+    @Environment(\.theme) private var theme
+    let title: String
+    let requested: Bool
+    @State private var showing = false
+    @State private var hovering = false
+
+    var body: some View {
+        Button { showing.toggle() } label: {
+            Label(title, systemImage: "key")
+                .labelStyle(InlineIconLabelStyle(spacing: 5, iconSize: 11))
+                .font(SBFont.ui(12, .medium))
+                .foregroundStyle((requested ? theme.accent : theme.textSecondary).color)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(hovering || showing ? theme.selected.color : theme.elevated.color))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onHover { hovering = $0 }
+        .help(requested ? "Agent forwarding requested. View local keys." : "View local SSH agent keys.")
+        .popover(isPresented: $showing) {
+            AgentKeysPopover(requested: requested)
+                .environment(\.theme, theme)
+        }
+    }
+}
+
+private struct AgentKeysPopover: View {
+    @Environment(\.theme) private var theme
+    let requested: Bool
+    @State private var keys: AgentKeys?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Local SSH agent")
+                .font(SBFont.ui(14, .semibold))
+            if requested {
+                Text("Forwarding requested. The server may deny access.")
+                    .foregroundStyle(theme.textSecondary.color)
+            }
+            Divider1(theme.border)
+            switch keys {
+            case nil:
+                ProgressView().controlSize(.small)
+            case .unavailable:
+                Text("The local SSH agent is unavailable.")
+            case .empty:
+                Text("No keys are loaded in the local agent.")
+            case .keys(let lines):
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(lines.indices, id: \.self) { index in
+                            Text(verbatim: lines[index])
+                                .font(SBFont.mono(11.5))
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: min(250, CGFloat(lines.count) * 55))
+            }
+        }
+        .font(SBFont.ui(12))
+        .foregroundStyle(theme.text.color)
+        .padding(16)
+        .frame(width: 440, alignment: .leading)
+        .task { keys = await AgentKeys.load() }
+    }
+}
+
 private struct ActiveServerLoadItem: View {
     @Environment(\.theme) private var theme
     let tab: Connection

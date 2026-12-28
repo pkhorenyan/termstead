@@ -1166,6 +1166,7 @@ struct SessionSheet: View {
                     .font(SBFont.ui(13, .semibold))
                     .foregroundStyle(theme.text.color)
                 Spacer(minLength: 0)
+                AgentKeysButton(title: "View agent keys", requested: agentForwarding == .on)
                 Text(agentForwarding.label)
                     .font(SBFont.ui(12))
                     .foregroundStyle(theme.textFaint.color)
@@ -1355,9 +1356,15 @@ struct SessionSheet: View {
 
     private var routeSummary: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Route")
-                .font(SBFont.ui(11.5))
-                .foregroundStyle(theme.textFaint.color)
+            HStack {
+                Text("Route")
+                    .font(SBFont.ui(11.5))
+                    .foregroundStyle(theme.textFaint.color)
+                Spacer()
+                if kind == .ssh && agentForwarding == .on {
+                    AgentKeysButton(title: "Agent", requested: true)
+                }
+            }
 
             FlowRow(spacing: 6, lineSpacing: 6) {
                 chip("this Mac", background: theme.elevated, foreground: theme.textSecondary)

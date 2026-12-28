@@ -171,6 +171,37 @@ struct FormModalityTests {
         NSApp.postEvent(try mouse(.leftMouseDragged, at: drop), atStart: true)
         window.sendEvent(try mouse(.leftMouseDown, at: point))
         #expect(scroll.contentView.bounds.minY > 0)
+
+        // Exercise both discrete wheel ticks and the small, phased deltas
+        // a trackpad sends over the form, without moving the real pointer.
+        func wheel(_ delta: Int32, units: CGScrollEventUnit, phase: CGScrollPhase? = nil) throws {
+            let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 1,
+                                             wheel1: delta, wheel2: 0, wheel3: 0))
+            if let phase {
+                event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+            }
+            let target = NSPoint(x: scroll.bounds.midX, y: scroll.bounds.midY)
+            let screen = window.convertPoint(toScreen: scroll.convert(target, to: nil))
+            event.location = CGPoint(x: screen.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - screen.y)
+            scroll.scrollWheel(with: try #require(NSEvent(cgEvent: event)))
+        }
+        scroll.contentView.scroll(to: .zero)
+        try wheel(-2, units: .line)
+        try await settle { scroll.contentView.bounds.minY > 0 }
+        #expect(scroll.contentView.bounds.minY > 0)
+        try await Task.sleep(for: .milliseconds(350))
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+        try wheel(-2, units: .pixel, phase: .began)
+        for _ in 0..<6 {
+            try await Task.sleep(for: .milliseconds(16))
+            try wheel(-2, units: .pixel, phase: .changed)
+        }
+        try wheel(0, units: .pixel, phase: .ended)
+        try await settle { scroll.contentView.bounds.minY > 0 }
+        #expect(scroll.contentView.bounds.minY > 0)
+        host.dismiss()
+        try await settle { NSApp.modalWindow == nil }
     }
 
     @Test func snippetFormsKeepTheFooterInsideTheWindow() async throws {
