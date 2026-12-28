@@ -1170,13 +1170,20 @@ struct SessionSheet: View {
             .padding(.top, 12)
         } label: {
             HStack(spacing: 8) {
-                Text("Agent & X11 forwarding")
+                Text("Forwarding")
                     .font(SBFont.ui(13, .semibold))
                     .foregroundStyle(theme.text.color)
                 Spacer(minLength: 0)
-                Text("Agent: \(agentForwarding.label) · X11: \(x11Forwarding.label)")
-                    .font(SBFont.ui(12))
-                    .foregroundStyle(theme.textFaint.color)
+                HStack(spacing: 12) {
+                    if agentForwarding == .inherit && x11Forwarding == .inherit {
+                        Text("SSH config")
+                    } else {
+                        Text("Agent · \(agentForwarding.label)")
+                        Text("X11 · \(x11Forwarding.label)")
+                    }
+                }
+                .font(SBFont.ui(12))
+                .foregroundStyle(theme.textFaint.color)
             }
         }
         .tint(theme.textSecondary.color)
