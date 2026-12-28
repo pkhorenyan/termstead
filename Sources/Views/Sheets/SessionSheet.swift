@@ -642,7 +642,7 @@ struct SessionSheet: View {
             .accessibilityLabel(title)
             .accessibilityValue(label(selection))
             .popover(isPresented: $isOpen,
-                     attachmentAnchor: .point(UnitPoint(x: 1 - 18 / width, y: 1)),
+                     attachmentAnchor: .point(.bottom),
                      arrowEdge: .bottom) {
                 VStack(spacing: 2) {
                     ForEach(options, id: \.self) { option in
@@ -666,7 +666,7 @@ struct SessionSheet: View {
                     }
                 }
                 .padding(8)
-                .frame(width: 174)
+                .frame(width: width)
                 .background(theme.elevated.color)
                 .environment(\.theme, theme)
             }
