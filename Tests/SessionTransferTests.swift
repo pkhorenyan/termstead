@@ -36,6 +36,17 @@ struct SessionTransferTests {
         #expect(imported.added.map(\.persistentID) == original.sessions.map(\.persistentID))
     }
 
+    @Test func sshForwardingOverridesSurviveArchiveImport() throws {
+        var original = chain()
+        let index = try #require(original.sessions.firstIndex { $0.id == "app" })
+        original.sessions[index].agentForwarding = .off
+        original.sessions[index].x11Forwarding = .trusted
+        let imported = try SessionTransfer.plan(contents(original), into: .empty, conflict: .keepBoth)
+        let app = try #require(imported.added.first { $0.id == "app" })
+        #expect(app.agentForwarding == .off)
+        #expect(app.x11Forwarding == .trusted)
+    }
+
     @Test func repeatedImportAddsNewServersThroughThePreviouslyImportedBastion() throws {
         let source = SessionStore(snapshot: chain())
         let first = try SessionTransfer.plan(contents(source.snapshot), into: .empty, conflict: .keepBoth)

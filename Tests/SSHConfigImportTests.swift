@@ -24,6 +24,9 @@ struct SSHConfigImportTests {
           User deploy
           Port 2222
           IdentityFile ~/.ssh/prod_ed25519
+          ForwardAgent yes
+          ForwardX11 yes
+          ForwardX11Trusted yes
 
         Host=staging
           HostName staging.example.com
@@ -77,6 +80,9 @@ struct SSHConfigImportTests {
         #expect(prod.user == "deploy")
         #expect(prod.port == 2222)
         #expect(prod.identityFiles == ["~/.ssh/prod_ed25519"])
+        // Keep these options live, including a later change in the user's config.
+        #expect(prod.session.agentForwarding == .inherit)
+        #expect(prod.session.x11Forwarding == .inherit)
 
         let lab = hosts[1]
         #expect(lab.hostName == "192.168.1.20")

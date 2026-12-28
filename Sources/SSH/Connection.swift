@@ -183,7 +183,7 @@ final class Connection: Identifiable {
         }
     }
 
-    @ObservationIgnored private var vaultTask: Task<Void, Never>?
+    @ObservationIgnored private var preparationTask: Task<Void, Never>?
     @ObservationIgnored private var vaultSession: Session?
 
     func startVault(_ session: Session, plan: SSHLaunchPlan?) {
@@ -200,8 +200,8 @@ final class Connection: Identifiable {
             return
         }
         state = .running
-        vaultTask?.cancel()
-        vaultTask = Task { [weak self, keychain] in
+        preparationTask?.cancel()
+        preparationTask = Task { [weak self, keychain] in
             do {
                 guard session.auth == .password else { throw VaultProfile.Failure.configuration }
                 let values = try await VaultProfile.resolve(reference, keychain: keychain,
@@ -209,7 +209,7 @@ final class Connection: Identifiable {
                 var session = session
                 session.user = values.username ?? session.user
                 guard let self, !Task.isCancelled, !didClose else { return }
-                vaultTask = nil
+                preparationTask = nil
                 switch session.kind {
                 case .rdp:
                     var launch = RDPLaunch(session: session, password: values.password)
@@ -227,7 +227,7 @@ final class Connection: Identifiable {
                 }
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                vaultTask = nil
+                preparationTask = nil
                 fail(error.localizedDescription)
                 onEnded?()
             }
@@ -361,14 +361,17 @@ final class Connection: Identifiable {
             supplied = [:]
         }
         let endpoints = plan.hops + [plan.target]
-        guard endpoints.contains(where: { $0.vault != nil }) else {
+        let allowsX11 = !isTunnelOnly && kind == .ssh && plan.x11Forwarding != .off
+        let hasXQuartz = allowsX11 && FileManager.default.isExecutableFile(atPath: SSHX11Environment.xauth)
+        let needsX11 = hasXQuartz || (allowsX11 && plan.x11Forwarding.isEnabled)
+        preparationTask?.cancel()
+        guard needsX11 || endpoints.contains(where: { $0.vault != nil }) else {
             launchSSH(plan, passwords: supplied)
             return
         }
         state = .running
-        vaultTask?.cancel()
         let lab = vaultSession.flatMap(SessionStore.labVaultProfile)
-        vaultTask = Task { [weak self, keychain] in
+        preparationTask = Task { [weak self, keychain] in
             do {
                 var resolved = plan
                 var certificates: [String: String] = [:]
@@ -395,19 +398,22 @@ final class Connection: Identifiable {
                     }
                     try Task.checkCancellation()
                 }
+                let x11 = needsX11 ? await BlockingWork.wait { SSHX11Environment.resolve(hasXQuartz: hasXQuartz) } : nil
+                try Task.checkCancellation()
                 guard let self, !didClose else { return }
-                vaultTask = nil
-                launchSSH(resolved, passwords: passwords, certificates: certificates)
+                preparationTask = nil
+                launchSSH(resolved, passwords: passwords, certificates: certificates, x11: x11)
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                vaultTask = nil
+                preparationTask = nil
                 fail(error.localizedDescription)
                 onEnded?()
             }
         }
     }
 
-    private func launchSSH(_ plan: SSHLaunchPlan, passwords: [String: String], certificates: [String: String] = [:]) {
+    private func launchSSH(_ plan: SSHLaunchPlan, passwords: [String: String], certificates: [String: String] = [:],
+                           x11: SSHX11Environment? = nil) {
         isLoggedIn = false
         didLogIn = false
         stopLoadWatch()
@@ -434,7 +440,9 @@ final class Connection: Identifiable {
                 }
                 config.insert(contentsOf: options, at: range.upperBound)
             }
-            try Self.writePrivate(config, to: configURL)
+            // The journal must also find uploads staged before forwarding
+            // options existed, or on a Mac with a different XQuartz setup.
+            try Self.writePrivate(plan.launchConfig(base: config, x11: x11), to: configURL)
             sftpStageJournal = SFTPStageJournal(config: config)
 
             // The helper is only brought in when there is something stored to
@@ -447,6 +455,13 @@ final class Connection: Identifiable {
                 }
                 askpass = server
                 extra = server.environment
+            }
+            if let x11 {
+                if let display = x11.display {
+                    extra["DISPLAY"] = display
+                } else if plan.x11Forwarding.isEnabled {
+                    terminalView.feed(text: "X11 forwarding unavailable: DISPLAY is unset. Start XQuartz and reconnect.\r\n")
+                }
             }
 
             state = .running
@@ -799,6 +814,15 @@ final class Connection: Identifiable {
         start(plan)
     }
 
+    /// Keep the running shell and its cached route. Never grant that old
+    /// route access meant for a different server on the next reconnect.
+    func refreshSSHForwarding(from saved: SSHLaunchPlan?) {
+        guard let plan else { return }
+        let permitted = saved?.target == plan.target && saved?.hops == plan.hops ? saved : nil
+        self.plan?.agentForwarding = permitted?.agentForwarding ?? .off
+        self.plan?.x11Forwarding = permitted?.x11Forwarding ?? .off
+    }
+
     func renameSessionAccount(from oldID: String, to newID: String) {
         vaultSession?.id = newID
         plan?.renameSessionAccount(from: oldID, to: newID)
@@ -820,7 +844,7 @@ final class Connection: Identifiable {
     /// Ends the process and cleans up; the tab is going away.
     func close() {
         didClose = true
-        vaultTask?.cancel()
+        preparationTask?.cancel()
         s3Login?.cancel()
         reconnect?.cancel()
         stopLog()

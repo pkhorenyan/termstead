@@ -11,6 +11,18 @@ for file access and [terminal](terminal.md) for display, input and process exit.
   blocks, so their settings still apply to anything the session does not set —
   and the blocks are named after the hosts as typed, so an alias such as
   `bastion-01` still picks up the `HostName` the user's config gives it.
+- **Agent and X11 forwarding** apply to the SSH shell on the destination.
+  The two optional session overrides default to **SSH config**, including on
+  imported aliases. **Off** overrides a matching config entry. **On** requests
+  `ForwardAgent=yes` or untrusted X11 (`ForwardX11=yes`, `ForwardX11Trusted=no`).
+  **Trusted** sets both X11 options to yes. The agent socket lets a remote
+  process use local keys for authentication. Trusted X11 lets remote processes
+  access other X11 windows and input. Only use these modes on trusted hosts.
+  Jump processes, tunnel-only connections and file channels disable both.
+  When XQuartz is installed, Termstead checks launchd for `DISPLAY` if
+  the app did not inherit it and supplies `/opt/X11/bin/xauth` as a fallback
+  after the config includes. An explicit X11 request without a display shows
+  a message in the terminal and continues the SSH login.
 - **A jump host** is `user@host:port`, or the name of a saved session, which then
   connects the way that session does. "Same as session" uses the target's
   authentication.

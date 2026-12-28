@@ -123,6 +123,8 @@ struct SessionSheet: View {
     /// Edited in their own form (`PortForwardingSheet`); carried through a
     /// save here untouched.
     @State private var forwards: [PortForward] = []
+    @State private var agentForwarding: SSHAgentForwarding = .inherit
+    @State private var x11Forwarding: SSHX11Forwarding = .inherit
     @State private var s3 = S3Options()
     @State private var endpoint = ""
     @State private var accessKey = ""
@@ -754,6 +756,7 @@ struct SessionSheet: View {
             VStack(alignment: .leading, spacing: 16) {
                 authentication
                 if authMode == .key && !vaultEnabled { keyFields } else { passwordFields }
+                if kind == .ssh { forwardingSettings }
                 jumpHostsSection
             }
         }
@@ -1144,6 +1147,41 @@ struct SessionSheet: View {
         return path.isEmpty ? nil : SSHLaunch.passphraseAccount(forKey: path)
     }
 
+    private var forwardingSettings: some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 12) {
+                FormField(label: "SSH agent forwarding") {
+                    SegmentedPicker(options: SSHAgentForwarding.allCases, selection: $agentForwarding,
+                                    label: { $0.label }, title: "SSH agent forwarding")
+                }
+                if agentForwarding == .on {
+                    InsetNote(text: "Only enable this for trusted servers. Anyone with access to the forwarded agent can use your keys to sign in as you.")
+                }
+                FormField(label: "X11 forwarding") {
+                    SegmentedPicker(options: SSHX11Forwarding.allCases, selection: $x11Forwarding,
+                                    label: { $0.label }, title: "X11 forwarding")
+                }
+                if x11Forwarding == .trusted {
+                    InsetNote(text: "Trusted X11 gives remote apps full access to your XQuartz display, including keyboard input. Use only with trusted servers.")
+                } else if x11Forwarding == .on {
+                    InsetNote(text: "Start XQuartz on this Mac before connecting. The server must allow X11 forwarding.")
+                }
+            }
+            .padding(.top, 12)
+        } label: {
+            HStack(spacing: 8) {
+                Text("Agent & X11 forwarding")
+                    .font(SBFont.ui(13, .semibold))
+                    .foregroundStyle(theme.text.color)
+                Spacer(minLength: 0)
+                Text("Agent: \(agentForwarding.label) · X11: \(x11Forwarding.label)")
+                    .font(SBFont.ui(12))
+                    .foregroundStyle(theme.textFaint.color)
+            }
+        }
+        .tint(theme.textSecondary.color)
+    }
+
     private var jumpHostsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -1437,6 +1475,8 @@ struct SessionSheet: View {
             keyPath = Session.defaultKeyPath
             jumps = []
             forwards = []
+            agentForwarding = .inherit
+            x11Forwarding = .inherit
 
         case .edit(let id):
             guard let session = sessionStore.session(id) else { return }
@@ -1468,6 +1508,8 @@ struct SessionSheet: View {
             keyPath = session.keyPath
             jumps = session.jumps
             forwards = session.forwards
+            agentForwarding = session.agentForwarding
+            x11Forwarding = session.x11Forwarding
             kind = session.kind
             if session.kind == .s3 {
                 s3 = session.s3Options ?? S3Options()
@@ -1585,6 +1627,8 @@ struct SessionSheet: View {
             session.vnc = vnc
         case .ssh:
             session.forwards = forwards
+            session.agentForwarding = agentForwarding
+            session.x11Forwarding = x11Forwarding
         case .serial:
             session.serialOptions = serial
             session.user = ""
@@ -1646,6 +1690,9 @@ struct SessionSheet: View {
             applyPin(to: created)
             sessionStore.selectedID = created
             savedID = created
+        }
+        if let savedID, isEditing, !thenConnect {
+            connectionStore.refreshSSHForwarding(sessionID: savedID, in: sessionStore)
         }
         if let savedID, kind == .vnc, !thenConnect {
             connectionStore.refreshVNCFileAccess(sessionID: savedID, in: sessionStore)

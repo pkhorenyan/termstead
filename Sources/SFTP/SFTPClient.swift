@@ -40,6 +40,8 @@ struct SFTPClient: Equatable, Sendable {
     private var sharedOptions: [String] {
         ["-F", configPath, "-o", "ControlPath=\(controlPath)", "-o", "ControlMaster=no",
          "-o", "BatchMode=yes", "-o", "RemoteCommand=none", "-o", "RequestTTY=no",
+         // File and monitoring channels never need the shell's agent or display.
+         "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
          // A user's config may name tunnels; a client joining the master
          // would ask it for them again.
          "-o", "ClearAllForwardings=yes"]

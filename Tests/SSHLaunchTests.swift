@@ -198,6 +198,36 @@ struct SSHLaunchTests {
         #expect(plan.config.contains("Host 192.168.1.40\n  User root\n  Port 2222\n"))
     }
 
+    @Test func x11UsesTheExistingDisplayOrLooksUpXQuartzWithoutGuessing() {
+        let inherited = SSHX11Environment.resolve(hasXQuartz: false, display: ":2") {
+            Issue.record("An existing DISPLAY must take priority")
+            return nil
+        }
+        #expect(inherited.display == ":2")
+        #expect(inherited.fallbackConfig.isEmpty)
+        let xquartz = SSHX11Environment.resolve(hasXQuartz: true, display: "") { "/tmp/example/org.xquartz:0" }
+        #expect(xquartz.display == "/tmp/example/org.xquartz:0")
+        #expect(xquartz.fallbackConfig.contains("XAuthLocation /opt/X11/bin/xauth"))
+        #expect(SSHX11Environment.resolve(hasXQuartz: false, display: nil) { nil }.display == nil)
+    }
+
+    @Test func savedJumpAndSFTPDoNotSupplyShellForwardingOptions() throws {
+        var saved = session("jump", host: "jump.example")
+        saved.agentForwarding = .on
+        saved.x11Forwarding = .trusted
+        let target = session(jumps: [JumpHost(host: saved.id)])
+        let plan = try SSHLaunch.plan(for: target, sessions: [saved.id: saved])
+        #expect(plan.agentForwarding == .inherit)
+        #expect(plan.x11Forwarding == .inherit)
+        saved.kind = .sftp
+        let filePlan = try SSHLaunch.plan(for: saved, sessions: [:])
+        #expect(filePlan.agentForwarding == .inherit)
+        #expect(filePlan.x11Forwarding == .inherit)
+        let client = SFTPClient(configPath: "/tmp/c", controlPath: "/tmp/cm", alias: saved.host)
+        #expect(client.subsystemArguments.contains("ForwardAgent=no"))
+        #expect(client.subsystemArguments.contains("ForwardX11=no"))
+    }
+
     @Test func passphraseAccountBelongsToTheKey() {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         #expect(SSHLaunch.passphraseAccount(forKey: "~/.ssh/id") == "key:\(home)/.ssh/id:passphrase")
@@ -308,16 +338,19 @@ struct SSHLaunchTests {
 /// The generated file checked by OpenSSH itself: `ssh -G` resolves the config
 /// for a host and prints it, without connecting to anything.
 struct SSHConfigAcceptedByOpenSSHTests {
-    private func resolve(_ plan: SSHLaunchPlan, host: String) throws -> [String: String] {
+    private func resolve(_ plan: SSHLaunchPlan, host: String? = nil, tunnelOnly: Bool = false) throws -> [String: String] {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("termstead-g-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appendingPathComponent("config")
-        try plan.config.write(to: file, atomically: true, encoding: .utf8)
+        try plan.launchConfig(base: plan.config).write(to: file, atomically: true, encoding: .utf8)
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: SSHLaunch.executable)
-        process.arguments = ["-G", "-F", file.path, host]
+        let args = host.map { ["-F", file.path, $0] }
+            ?? plan.arguments(configPath: file.path, controlPath: dir.appendingPathComponent("cm").path,
+                              tunnelOnly: tunnelOnly)
+        process.arguments = ["-G"] + args
         let out = Pipe()
         process.standardOutput = out
         process.standardError = Pipe()
@@ -333,6 +366,84 @@ struct SSHConfigAcceptedByOpenSSHTests {
             result[String(parts[0])] = String(parts[1])
         }
         return result
+    }
+
+    @Test func shellOverridesStayOnTheTargetAndRespectTrust() throws {
+        var session = Session(id: "web", user: "ops", host: "web.example", port: 22, icon: .server,
+                              keyPath: "", jumps: [JumpHost(host: "jump.example")])
+        session.agentForwarding = .on
+        session.x11Forwarding = .on
+        var plan = try SSHLaunch.plan(for: session, sessions: [:])
+        // Replace real config files with deliberately conflicting defaults.
+        let include = try #require(plan.config.range(of: "  Include ~/.ssh/config"))
+        plan.config = String(plan.config[..<include.lowerBound]) + """
+          ForwardAgent yes
+          ForwardX11 yes
+          ForwardX11Trusted yes
+          LocalForward 8123 db.example:5432
+          XAuthLocation /custom/xauth
+        """ + SSHX11Environment.resolve(hasXQuartz: true, display: ":1").fallbackConfig
+        let shell = try resolve(plan)
+        #expect(shell["forwardagent"] == "yes")
+        #expect(shell["forwardx11"] == "yes")
+        #expect(shell["forwardx11trusted"] == "no")
+        #expect(shell["xauthlocation"] == "/custom/xauth")
+        #expect(shell["localforward"] == nil)
+        #expect(shell["controlmaster"] == "auto")
+        let jump = try resolve(plan, host: plan.hops[0].alias)
+        let tunnel = try resolve(plan, tunnelOnly: true)
+        for auxiliary in [jump, tunnel] {
+            #expect(auxiliary["forwardagent"] == "no")
+            #expect(auxiliary["forwardx11"] == "no")
+        }
+
+        plan.agentForwarding = .off
+        plan.x11Forwarding = .off
+        let disabled = try resolve(plan)
+        #expect(disabled["forwardagent"] == "no")
+        #expect(disabled["forwardx11"] == "no")
+        plan.agentForwarding = .inherit
+        plan.x11Forwarding = .inherit
+        let inherited = try resolve(plan)
+        #expect(inherited["forwardagent"] == "yes")
+        #expect(inherited["forwardx11"] == "yes")
+        #expect(inherited["forwardx11trusted"] == "yes")
+
+        plan.config = plan.config.replacingOccurrences(of: " yes\n", with: " no\n")
+        plan.agentForwarding = .on
+        plan.x11Forwarding = .trusted
+        let trusted = try resolve(plan)
+        #expect(trusted["forwardagent"] == "yes")
+        #expect(trusted["forwardx11"] == "yes")
+        #expect(trusted["forwardx11trusted"] == "yes")
+    }
+
+    @Test func forwardingKeepsTheOriginalSFTPJournalScope() throws {
+        var session = Session(id: "web", user: "ops", host: "web.example", port: 22, icon: .server,
+                              keyPath: "", jumps: [JumpHost(host: "jump.example")])
+        session.agentForwarding = .on
+        session.x11Forwarding = .trusted
+        let plan = try SSHLaunch.plan(for: session, sessions: [:])
+        let original = """
+        # Written by Termstead for one connection and deleted when it closes.
+
+        Host jump.example
+
+        Host web.example
+          User ops
+          Port 22
+          ProxyJump jump.example
+
+        Host *
+          Include ~/.ssh/config
+          Include /etc/ssh/ssh_config
+
+        """
+        let x11 = SSHX11Environment.resolve(hasXQuartz: true, display: ":1")
+        let config = plan.launchConfig(base: plan.config, x11: x11)
+        #expect(config.contains("ForwardAgent no"))
+        #expect(config.contains("XAuthLocation /opt/X11/bin/xauth"))
+        #expect(SFTPStageJournal(config: plan.config) == SFTPStageJournal(config: original))
     }
 
     @Test func chainResolvesTheWayWeMeantIt() throws {

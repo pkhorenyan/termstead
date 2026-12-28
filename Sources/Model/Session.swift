@@ -281,6 +281,36 @@ enum SessionAuth: String, CaseIterable, Identifiable, Hashable, Codable, Sendabl
     var label: String { self == .password ? "Password" : "Key" }
 }
 
+/// Forwarding the agent to the server is independent of using it to sign in.
+enum SSHAgentForwarding: String, CaseIterable, Identifiable, Hashable, Codable, Sendable {
+    case inherit, off, on
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .inherit: "SSH config"
+        case .off: "Off"
+        case .on: "On"
+        }
+    }
+}
+
+enum SSHX11Forwarding: String, CaseIterable, Identifiable, Hashable, Codable, Sendable {
+    case inherit, off, on, trusted
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .inherit: "SSH config"
+        case .off: "Off"
+        case .on: "On"
+        case .trusted: "Trusted"
+        }
+    }
+
+    var isEnabled: Bool { self == .on || self == .trusted }
+}
+
 /// A saved server. `id` doubles as the display name, matching the mockup where
 /// sessions are keyed by their name.
 struct Session: Identifiable, Hashable, Codable, Sendable {
@@ -307,6 +337,9 @@ struct Session: Identifiable, Hashable, Codable, Sendable {
     /// Tunnels opened with the shell. Optional for the same reason as
     /// `colorID`: older files have no such key; read it through `forwards`.
     var portForwards: [PortForward]? = nil
+    /// Omit inherited values so older sessions keep following ssh_config.
+    var agentForwardingOverride: SSHAgentForwarding? = nil
+    var x11ForwardingOverride: SSHX11Forwarding? = nil
     /// `nil` is ssh — every session saved before there was RDP. Read it
     /// through `kind`.
     var sessionKind: SessionKind? = nil
@@ -327,6 +360,16 @@ struct Session: Identifiable, Hashable, Codable, Sendable {
     var forwards: [PortForward] {
         get { portForwards ?? [] }
         set { portForwards = newValue.isEmpty ? nil : newValue }
+    }
+
+    var agentForwarding: SSHAgentForwarding {
+        get { agentForwardingOverride ?? .inherit }
+        set { agentForwardingOverride = newValue == .inherit ? nil : newValue }
+    }
+
+    var x11Forwarding: SSHX11Forwarding {
+        get { x11ForwardingOverride ?? .inherit }
+        set { x11ForwardingOverride = newValue == .inherit ? nil : newValue }
     }
 
     var kind: SessionKind {

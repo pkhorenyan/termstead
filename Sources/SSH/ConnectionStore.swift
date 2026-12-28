@@ -588,6 +588,15 @@ final class ConnectionStore {
         allTabs.filter { $0.belongs(to: session) && !$0.isTunnelOnly }
     }
 
+    /// Save without reconnecting also applies to parked and disconnected tabs.
+    func refreshSSHForwarding(sessionID: String, in store: SessionStore) {
+        guard let session = store.session(sessionID) else { return }
+        let tabs = reconnectableTabs(for: session).filter { $0.kind == .ssh }
+        guard !tabs.isEmpty else { return }
+        let saved = session.kind == .ssh ? try? SSHLaunch.plan(for: session, sessions: store.sessions) : nil
+        for tab in tabs { tab.refreshSSHForwarding(from: saved) }
+    }
+
     /// Replace each tab in its existing slot and retain the selection in every pane.
     func reconnect(sessionID: String, in store: SessionStore, oneTimePassword: String? = nil) {
         guard let session = store.session(sessionID) else { return }

@@ -29,6 +29,12 @@ in the terminal, as ssh does. Each home folder is seeded with files for the
 Files tab: logs, a 20 MB file, odd names, symlinks, a read-only file and a
 folder that cannot be opened (`TestLab/entrypoint.sh`).
 
+For SSH forwarding, enable **SSH agent forwarding** on a session to the bastion at port 2202
+with the lab key loaded in a disposable agent. Run `ssh lab@app hostname`
+there and expect `app` after verifying the host key. For X11, start XQuartz
+before connecting, enable **X11 forwarding** and run `xclock` on the lab server. With
+both settings off, `SSH_AUTH_SOCK` and `DISPLAY` should be unset on the server.
+
 - VNC uses port 5901 and its SSH server uses 2203. See the [Linux lab](../../TestLab/vnc/README.md).
 - Vault uses port 8200. `TestLab/vault.sh` seeds `secret/termstead/direct`
   and a signing role. The `lab-vault-cert` key is absent from authorized_keys.

@@ -153,6 +153,43 @@ struct TabMemoryTests {
         #expect(saved.reopenable(in: next).tabs.isEmpty)
     }
 
+    @Test func savingSSHForwardingUpdatesTheNextReconnectInAllWorkspaces() throws {
+        let sessions = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
+        var db = Session(id: "db", user: "u", host: "127.0.0.1", port: 1, icon: .server, keyPath: "")
+        db.agentForwarding = .on
+        db.x11Forwarding = .trusted
+        sessions.createSession(db, parentID: nil)
+        let tabs = ConnectionStore()
+        defer { tabs.closeAll() }
+        tabs.connect(sessionID: db.id, in: sessions)
+        let parked = try #require(tabs.active)
+        tabs.saveWorkspace(name: "Database", appearance: appearance)
+        _ = tabs.switchWorkspace(nil, appearance: appearance, sessions: sessions)
+        tabs.connect(sessionID: db.id, in: sessions, newTab: true)
+        let active = try #require(tabs.active)
+        db.agentForwarding = .off
+        db.x11Forwarding = .off
+        sessions.applySessionEdits(originalID: db.id, updated: db, parentID: nil)
+        tabs.refreshSSHForwarding(sessionID: db.id, in: sessions)
+        #expect(tabs.active === active)
+        for tab in [parked, active] {
+            #expect(tab.plan?.agentForwarding == .off)
+            #expect(tab.plan?.x11Forwarding == .off)
+        }
+        db.agentForwarding = .on
+        db.x11Forwarding = .on
+        sessions.applySessionEdits(originalID: db.id, updated: db, parentID: nil)
+        tabs.refreshSSHForwarding(sessionID: db.id, in: sessions)
+        #expect(parked.plan?.agentForwarding == .on)
+        #expect(active.plan?.x11Forwarding == .on)
+        db.host = "new.example"
+        sessions.applySessionEdits(originalID: db.id, updated: db, parentID: nil)
+        tabs.refreshSSHForwarding(sessionID: db.id, in: sessions)
+        #expect(active.plan?.target.host == "127.0.0.1")
+        #expect(active.plan?.agentForwarding == .off)
+        #expect(active.plan?.x11Forwarding == .off)
+    }
+
     @Test func reconnectReplacesParkedTabsInPlaceWithoutStealingFocus() throws {
         let sessions = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
         sessions.createSession(Session(id: "db", user: "u", host: "127.0.0.1", port: 1, icon: .server),

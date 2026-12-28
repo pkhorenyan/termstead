@@ -58,6 +58,27 @@ struct SessionPersistenceTests {
         #expect(try JSONDecoder().decode(Session.self, from: data).forwards.isEmpty)
     }
 
+    @Test func sshForwardingOverridesRoundTripAndDefaultToSSHConfig() throws {
+        var session = Session(id: "edge", user: "ops", host: "edge.example", port: 22, icon: .shield)
+        let legacy = try JSONEncoder().encode(session)
+        let decoded = try JSONDecoder().decode(Session.self, from: legacy)
+        #expect(decoded.agentForwarding == .inherit)
+        #expect(decoded.x11Forwarding == .inherit)
+        for agent in SSHAgentForwarding.allCases {
+            for x11 in SSHX11Forwarding.allCases {
+                session.agentForwarding = agent
+                session.x11Forwarding = x11
+                let saved = try JSONDecoder().decode(Session.self, from: JSONEncoder().encode(session))
+                #expect(saved.agentForwarding == agent)
+                #expect(saved.x11Forwarding == x11)
+            }
+        }
+        session.agentForwarding = .inherit
+        session.x11Forwarding = .inherit
+        let json = String(decoding: try JSONEncoder().encode(session), as: UTF8.self)
+        #expect(!json.contains("ForwardingOverride"))
+    }
+
     @Test func missingFileIsReportedAsMissing() {
         #expect(SessionPersistence.load(from: temporaryURL()) == .missing)
     }
