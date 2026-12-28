@@ -36,6 +36,7 @@ struct SessionSheet: View {
     @State private var customFormat = false
     @State private var devices: [String] = []
     @State private var baudPickerOpen = false
+    @State private var lineFormatPickerOpen = false
     @State private var devicePickerOpen = false
     @State private var deviceStatus = ""
     @State private var refreshCount = 0
@@ -630,59 +631,67 @@ struct SessionSheet: View {
         })
     }
 
+    private func serialDropdown<Value: Hashable>(
+        _ title: String, options: [Value], selection: Binding<Value>,
+        isOpen: Binding<Bool>, label: @escaping (Value) -> String
+    ) -> some View {
+        Button { isOpen.wrappedValue.toggle() } label: {
+            HStack {
+                Text(label(selection.wrappedValue)).font(SBFont.mono(13))
+                Spacer()
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(theme.textMuted.color)
+            }
+            .foregroundStyle(theme.text.color)
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background(FieldBackground(theme: theme))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(label(selection.wrappedValue))
+        .popover(isPresented: isOpen,
+                 attachmentAnchor: .point(UnitPoint(x: 1 - 18 / Self.rightColumnWidth, y: 1)),
+                 arrowEdge: .bottom) {
+            VStack(spacing: 2) {
+                ForEach(options, id: \.self) { option in
+                    Button {
+                        selection.wrappedValue = option
+                        isOpen.wrappedValue = false
+                    } label: {
+                        HStack {
+                            Text(label(option)).font(SBFont.mono(13))
+                            Spacer()
+                            if selection.wrappedValue == option { Image(systemName: "checkmark") }
+                        }
+                        .foregroundStyle(theme.text.color)
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .modifier(SerialMenuHighlight(selected: selection.wrappedValue == option))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selection.wrappedValue == option ? .isSelected : [])
+                }
+            }
+            .padding(8)
+            .frame(width: 174)
+            .background(theme.elevated.color)
+            .environment(\.theme, theme)
+        }
+    }
+
     private var serialColumn: some View {
         VStack(alignment: .leading, spacing: 16) {
             FormField(label: "Baud rate") {
-                Button { baudPickerOpen.toggle() } label: {
-                    HStack {
-                        Text(String(serial.baud)).font(SBFont.mono(13))
-                        Spacer()
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(theme.textMuted.color)
-                    }
-                    .foregroundStyle(theme.text.color)
-                    .padding(.horizontal, 12)
-                    .frame(height: 36)
-                    .background(FieldBackground(theme: theme))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Baud rate")
-                .accessibilityValue(String(serial.baud))
-                .popover(isPresented: $baudPickerOpen,
-                         attachmentAnchor: .point(UnitPoint(x: 1 - 18 / Self.rightColumnWidth, y: 1)),
-                         arrowEdge: .bottom) {
-                    VStack(spacing: 2) {
-                        ForEach(SerialOptions.rates, id: \.self) { rate in
-                            Button {
-                                serial.baud = rate
-                                baudPickerOpen = false
-                            } label: {
-                                HStack {
-                                    Text(String(rate)).font(SBFont.mono(13))
-                                    Spacer()
-                                    if serial.baud == rate { Image(systemName: "checkmark") }
-                                }
-                                .foregroundStyle(theme.text.color)
-                                .padding(.horizontal, 10)
-                                .frame(height: 30)
-                                .modifier(SerialMenuHighlight(selected: serial.baud == rate))
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(serial.baud == rate ? .isSelected : [])
-                        }
-                    }
-                    .padding(8)
-                    .frame(width: 174)
-                    .background(theme.elevated.color)
-                    .environment(\.theme, theme)
-                }
+                serialDropdown("Baud rate", options: SerialOptions.rates, selection: $serial.baud,
+                               isOpen: $baudPickerOpen, label: String.init)
             }
             FormField(label: "Line format") {
-                SegmentedPicker(options: LineFormat.allCases, selection: lineFormat,
-                                label: \.rawValue, title: "Line format")
+                serialDropdown("Line format", options: LineFormat.allCases, selection: lineFormat,
+                               isOpen: $lineFormatPickerOpen, label: \.rawValue)
                 if lineFormat.wrappedValue == .custom {
                     HStack(spacing: 16) {
                         serialPicker("Data bits", [7, 8], $serial.bits)
