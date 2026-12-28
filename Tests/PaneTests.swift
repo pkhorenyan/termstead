@@ -625,6 +625,50 @@ struct PaneWindowTests {
                 "a pane left out still got the typing")
     }
 
+    @Test func commandZReachesOnlyProgramsThatRequestedEnhancedKeys() async throws {
+        let (window, store, _) = try await window(.sideBySide, tabs: [["editor"], ["shell"]])
+        defer { store.closeAll(); window.close() }
+        let editor = try #require(store.active(in: 0)?.terminalView)
+        let shell = try #require(store.active(in: 1)?.terminalView)
+        let items = (NSApp.mainMenu?.items ?? []).compactMap(\.submenu).flatMap(\.items)
+        let undo = try #require(items.first { $0.keyEquivalent == "z" && $0.keyEquivalentModifierMask == .command })
+        #expect(undo.action == #selector(SSHTerminalView.undo(_:)))
+        let menu = NSMenu()
+        let item = NSMenuItem(title: undo.title, action: undo.action, keyEquivalent: undo.keyEquivalent)
+        item.target = editor
+        menu.addItem(item)
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                                 timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                 characters: "z", charactersIgnoringModifiers: "z",
+                                                 isARepeat: false, keyCode: 6))
+        editor.feed(text: "\u{1b}[>7u")
+        #expect(!editor.validateUserInterfaceItem(item), "The tab has no running process")
+        for view in [editor, shell] {
+            view.startProcess(executable: "/bin/cat", args: [], environment: nil, execName: "cat")
+        }
+        store.toggleBroadcast()
+        #expect(!editor.validateUserInterfaceItem(item), "The new process starts with ordinary keys")
+        editor.feed(text: "\u{1b}[?2004h\u{1b}[>7u\u{1b}[?u")
+        #expect(editor.validateUserInterfaceItem(item))
+        #expect(menu.performKeyEquivalent(with: event))
+        try await settle()
+        func screen(_ view: SSHTerminalView) -> String {
+            String(decoding: view.getTerminal().getBufferAsData(), as: UTF8.self)
+        }
+        #expect(screen(editor).contains("[122;9u"))
+        #expect(!screen(shell).contains("[122;9u"))
+        shell.feed(text: "\u{1b}[>1u")
+        editor.eventInProgress = {
+            NSEvent.mouseEvent(with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: 0,
+                               windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+        }
+        menu.performActionForItem(at: 0)
+        try await settle()
+        #expect(screen(shell).contains("[122;9u"))
+        editor.feed(text: "\u{1b}[<1u\u{1b}[<u\u{1b}[?2004l")
+        #expect(!editor.validateUserInterfaceItem(item))
+    }
+
     @Test func longSnippetFormsKeepFieldsAndActionsInReach() async throws {
         let (window, store, _) = try await window(.single, tabs: [["test"]])
         defer { store.closeAll(); window.close() }

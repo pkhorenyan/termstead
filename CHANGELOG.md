@@ -7,6 +7,11 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Forward ⌘Z to terminal programs that request enhanced keyboard input.
+  In Codex CLI this undoes the last edit, including a paste.
+
 ## [0.20.0] - 2026-12-27
 
 ### Added

@@ -480,4 +480,71 @@ struct TerminalBehaviourTests {
         #expect(terminal.getTopVisibleRow() == 0)
         #expect(terminal.getLine(row: 0)?.translateToString(trimRight: true) != oldest)
     }
+
+    @Test func commandKeysFollowTheKittyDisambiguationFlag() {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        let terminal = view.getTerminal()
+        #expect(!terminal.reportsCommandKeys)
+        view.feed(text: "\u{1b}[=7;1u")
+        #expect(terminal.reportsCommandKeys)
+        view.feed(text: "\u{1b}[=6;1u")
+        #expect(!terminal.reportsCommandKeys)
+        view.feed(text: "\u{1b}[=1;2u")
+        #expect(terminal.reportsCommandKeys)
+        view.feed(text: "\u{1b}[=2;2u\u{1b}[=4;3u")
+        #expect(terminal.reportsCommandKeys, "Changing unrelated flags keeps disambiguation enabled")
+        view.feed(text: "\u{1b}[=1;3u")
+        #expect(!terminal.reportsCommandKeys)
+        view.feed(text: "\u{1b}[=7u")
+        #expect(terminal.reportsCommandKeys)
+        view.feed(text: "\u{1b}[=8u")
+        #expect(terminal.reportsCommandKeys, "Report all keys also includes Command")
+        view.feed(text: "\u{1b}[=0u")
+        #expect(!terminal.reportsCommandKeys)
+    }
+
+    @Test func nestedProgramsRestoreThePreviousKeyboardFlags() {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        let terminal = view.getTerminal()
+        view.feed(text: "\u{1b}[>1u\u{1b}[>2u")
+        #expect(!terminal.reportsCommandKeys)
+        view.feed(text: "\u{1b}[<u")
+        #expect(terminal.reportsCommandKeys)
+        view.feed(text: "\u{1b}[>7u\u{1b}[<2u")
+        #expect(!terminal.reportsCommandKeys)
+        view.feed(text: "\u{1b}[>1u\u{1b}[>7u\u{1b}[<9999u")
+        #expect(!terminal.reportsCommandKeys, "Popping past the stack restores the default")
+    }
+
+    @Test func keyboardFlagsAreSeparateForEachScreenAndClearedOnReset() {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        let terminal = view.getTerminal()
+        view.feed(text: "\u{1b}[>1u\u{1b}[?1049h")
+        #expect(!terminal.reportsCommandKeys)
+        view.feed(text: "\u{1b}[>7u")
+        #expect(terminal.reportsCommandKeys)
+        view.feed(text: "\u{1b}[<u")
+        #expect(!terminal.reportsCommandKeys)
+        view.feed(text: "\u{1b}[?1049l")
+        #expect(terminal.reportsCommandKeys)
+        view.feed(text: "\u{1b}[>7u")
+        terminal.resetToInitialState()
+        #expect(!terminal.reportsCommandKeys)
+        view.feed(text: "\u{1b}[<u")
+        #expect(!terminal.reportsCommandKeys, "A reset also clears saved flags")
+    }
+
+    @Test func onlyBareCSIURestoresTheCursor() {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        let terminal = view.getTerminal()
+        view.feed(text: "\u{1b}[2;3H\u{1b}[s\u{1b}[5;6H")
+        for sequence in ["\u{1b}[>7u", "\u{1b}[?u"] {
+            view.feed(text: sequence)
+            #expect(terminal.getCursorLocation() == (5, 4))
+            #expect(terminal.reportsCommandKeys)
+        }
+        view.feed(text: "\u{1b}[u")
+        #expect(terminal.getCursorLocation() == (2, 1))
+        #expect(terminal.reportsCommandKeys)
+    }
 }

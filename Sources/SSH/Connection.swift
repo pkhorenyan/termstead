@@ -1389,9 +1389,14 @@ final class SSHTerminalView: LocalProcessTerminalView {
     /// A snippet, as typed: to this tab's program, and through broadcast
     /// input to the other panes, as a paste is.
     func sendSnippet(_ snippet: Snippet) {
-        isSendingSnippet = true
-        defer { isSendingSnippet = false }
-        send(txt: snippet.keystrokes)
+        sendUserAction(snippet.keystrokes)
+    }
+
+    /// Menu and snippet clicks count as input even during a mouse event.
+    private func sendUserAction(_ text: String) {
+        isSendingAction = true
+        defer { isSendingAction = false }
+        send(txt: text)
     }
 
     func sendPaste(_ text: String) {
@@ -1439,8 +1444,19 @@ final class SSHTerminalView: LocalProcessTerminalView {
         switch item.action {
         case #selector(copy(_:)): return getSelection()?.isEmpty == false
         case #selector(paste(_:)): return process.running
+        case #selector(undo(_:)): return canSendUndo
         default: return super.validateUserInterfaceItem(item)
         }
+    }
+
+    // Command is Super in the kitty keyboard protocol. Let the program undo
+    // its own edit, including pastes that it represents as a single token.
+    private static let commandZ = "\u{1b}[122;9u"
+    private var canSendUndo: Bool { process.running && getTerminal().reportsCommandKeys }
+
+    @objc func undo(_ sender: Any?) {
+        guard canSendUndo else { return }
+        sendUserAction(Self.commandZ)
     }
 
     override func copy(_ sender: Any) {
@@ -1485,7 +1501,7 @@ final class SSHTerminalView: LocalProcessTerminalView {
     /// like typing does. Those answers belong to this terminal's state
     /// alone, so they are marked here and never broadcast.
     private var isReplying = false
-    private var isSendingSnippet = false
+    private var isSendingAction = false
     private var isSendingPaste = false
     private var isScrolling = false
 
@@ -1520,7 +1536,7 @@ final class SSHTerminalView: LocalProcessTerminalView {
     /// wheel in vim or htop is sent too, and means nothing to another pane.
     private var isUserInput: Bool {
         if isReplying || isSendingPaste || isScrolling { return false }
-        if isSendingSnippet { return true }
+        if isSendingAction { return true }
         switch eventInProgress()?.type {
         case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
              .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged, .scrollWheel:
@@ -1534,6 +1550,8 @@ final class SSHTerminalView: LocalProcessTerminalView {
     /// here, without being broadcast again.
     func receiveBroadcast(_ data: ArraySlice<UInt8>) {
         guard process.running, !data.isEmpty else { return }
+        // A shell beside an enhanced keyboard application may read CSI u as text.
+        if data.elementsEqual(Self.commandZ.utf8), !canSendUndo { return }
         scroll(toPosition: 1)
         process.send(data: data)
         if data.contains(13) { onReturnWhileRunning?() }

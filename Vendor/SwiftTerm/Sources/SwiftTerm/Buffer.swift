@@ -133,6 +133,9 @@ public final class Buffer {
      * This records the saved X position
      */
     public var savedX: Int
+
+    // The main and alternate screens have independent keyboard mode stacks.
+    var keyboardFlags = [0]
     
     /**
      * This records the saved Y position
@@ -369,6 +372,7 @@ public final class Buffer {
     
     public func softReset ()
     {
+        keyboardFlags = [0]
         savedAttr = CharData.defaultAttr
         savedY = 0
         savedX = 0

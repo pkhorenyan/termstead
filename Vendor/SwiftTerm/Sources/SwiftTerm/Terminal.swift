@@ -385,6 +385,17 @@ open class Terminal {
     /// Indicates that the application has toggled bracketed paste mode, which means that when content is pasted into
     /// the terminal, the content will be wrapped in "ESC [ 200 ~" to start, and "ESC [ 201 ~" to end.
     public private(set) var bracketedPasteMode: Bool = false
+
+    /// The program has requested disambiguated keys or all keys as escape codes.
+    public var reportsCommandKeys: Bool {
+        ((buffer.keyboardFlags.last ?? 0) & 0x09) != 0
+    }
+
+    /// An interrupted program may not get a chance to pop its keyboard mode.
+    func resetKeyboardModes() {
+        normalBuffer.keyboardFlags = [0]
+        altBuffer.keyboardFlags = [0]
+    }
     
     private var charset: [UInt8:String]? = nil
     private var gCharsets: [[UInt8:String]?] = [CharSets.defaultCharset, nil, nil, nil]
@@ -829,6 +840,7 @@ open class Terminal {
         setInsertMode(false)
         setWraparound(true)
         bracketedPasteMode = false
+        resetKeyboardModes()
         
         // charset'
         gCharsets = [CharSets.defaultCharset, nil, nil, nil]
@@ -2460,6 +2472,32 @@ open class Terminal {
         }
         updateFullScreen()
         setCursor(col: 0, row: 0)
+    }
+
+    // Private CSI u sequences control the kitty keyboard protocol. Track
+    // explicit requests without advertising full protocol support on CSI ? u.
+    func csiKeyboardOrRestoreCursor(_ pars: [Int], _ collect: cstring) {
+        let value = pars.first ?? 0
+        switch collect {
+        case []:
+            cmdRestoreCursor(pars, collect)
+        case [0x3e]: // > push
+            if buffer.keyboardFlags.count == 16 { buffer.keyboardFlags.removeFirst() }
+            buffer.keyboardFlags.append(value)
+        case [0x3c]: // < pop
+            let count = min(max(value, 1), buffer.keyboardFlags.count)
+            buffer.keyboardFlags.removeLast(count)
+            if buffer.keyboardFlags.isEmpty { buffer.keyboardFlags = [0] }
+        case [0x3d]: // = set, add or remove flags
+            let index = buffer.keyboardFlags.count - 1
+            switch pars.count > 1 ? pars[1] : 1 {
+            case 1: buffer.keyboardFlags[index] = value
+            case 2: buffer.keyboardFlags[index] |= value
+            case 3: buffer.keyboardFlags[index] &= ~value
+            default: break
+            }
+        default: break
+        }
     }
 
     func cmdRestoreCursor (_ pars: [Int], _ collect: cstring)
