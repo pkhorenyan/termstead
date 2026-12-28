@@ -372,7 +372,6 @@ public final class Buffer {
     
     public func softReset ()
     {
-        keyboardFlags = [0]
         savedAttr = CharData.defaultAttr
         savedY = 0
         savedX = 0

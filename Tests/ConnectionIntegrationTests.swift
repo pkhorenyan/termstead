@@ -160,6 +160,41 @@ final class ConnectionIntegrationTests {
         String(decoding: connection.terminalView.getTerminal().getBufferAsData(), as: UTF8.self)
     }
 
+    @Test func undoSurvivesRemoteRedrawButNotAnSSHReconnect() async throws {
+        try await startServer()
+        let session = directSession()
+        let connection = Connection(sessionID: session.id, title: session.id, address: session.statusAddress,
+                                    keyDescription: "clientkey", keychain: keychain)
+        defer { connection.close() }
+        connection.start(try testConfig(SSHLaunch.plan(for: session, sessions: [:]), batch: true))
+        guard await run("echo READY_$((3+4))", in: connection, until: "READY_7") else { return }
+        let view = connection.terminalView
+        let text = "abc"
+        let paste = "\u{1b}[200~" + text + "\u{1b}[201~"
+        let undo = "\u{1b}[122;9u"
+        // A raw PTY reports exactly what arrived over SSH. Redraw between the two
+        // actions, then disconnect without popping the keyboard mode.
+        let command = """
+        stty raw -echo; printf '\\033[?2004h\\033[>7u'; \
+        dd bs=1 count=\(paste.utf8.count) 2>/dev/null | od -An -tx1 | tr -d ' \\n'; \
+        printf '\\r\\n\\033[2K%s%s\\r\\n' RE DRAW; \
+        dd bs=1 count=\(undo.utf8.count) 2>/dev/null | od -An -tx1 | tr -d ' \\n'; exit
+        """
+        view.send(txt: command + "\r")
+        try await awaitCondition(timeout: 5) { view.getTerminal().reportsCommandKeys }
+        view.sendPaste(text)
+        guard await expectScreen(connection, contains: "REDRAW", timeout: 5) else { return }
+        view.undo(nil)
+        guard await expectScreen(connection, contains: "Press Return to reconnect", timeout: 5) else { return }
+        for expected in [paste, undo] {
+            let hex = expected.utf8.map { String(format: "%02x", $0) }.joined()
+            #expect(screen(connection).contains(hex))
+        }
+        view.send(txt: "\r")
+        guard await run("echo AGAIN_$((4+5))", in: connection, until: "AGAIN_9") else { return }
+        #expect(!view.getTerminal().reportsCommandKeys)
+    }
+
     @Test func keySessionThroughAJumpHost() async throws {
         try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
         try await startServer()

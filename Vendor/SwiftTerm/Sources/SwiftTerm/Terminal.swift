@@ -3278,6 +3278,9 @@ open class Terminal {
     {
         switch collect {
         case [UInt8 (ascii: "!")]:
+            // A local font change also calls softReset(). Only DECSTR from
+            // the program should clear its request for enhanced keys.
+            buffer.keyboardFlags = [0]
             cmdSoftReset ()
         case [UInt8 (ascii: "\"")]:
             cmdSetConformanceLevel (pars, collect)

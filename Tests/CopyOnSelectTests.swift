@@ -8,7 +8,7 @@ struct CopyOnSelectTests {
         let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("termstead-test-\(UUID().uuidString)"))
         pasteboard.clearContents()
-        view.copyPasteboard = pasteboard
+        view.terminalPasteboard = pasteboard
         view.copyOnSelect = copyOnSelect
         view.feed(text: "hello from the lab\r\n")
         return (view, pasteboard)
@@ -39,7 +39,7 @@ struct CopyOnSelectTests {
         defer { pasteboard.releaseGlobally() }
         let empty = SSHTerminalView(frame: view.frame)
         empty.copyOnSelect = false
-        empty.copyPasteboard = pasteboard
+        empty.terminalPasteboard = pasteboard
         pasteboard.setString("existing clipboard", forType: .string)
         empty.selectAll(nil)
         empty.copy(empty)

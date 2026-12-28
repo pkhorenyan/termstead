@@ -36,7 +36,7 @@ struct FindMatchStyleTests {
     private func terminal(_ theme: Theme = .graphite) -> (SSHTerminalView, NSPasteboard) {
         let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 120))
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("termstead-test-\(UUID().uuidString)"))
-        view.copyPasteboard = pasteboard
+        view.terminalPasteboard = pasteboard
         let font = ThemeStore.font(family: ThemeStore.bundledFontFamily, size: 13)!
         TerminalStyle.apply(theme: theme, font: font, to: view)
         view.feed(text: Self.output)

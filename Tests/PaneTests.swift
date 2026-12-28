@@ -625,6 +625,28 @@ struct PaneWindowTests {
                 "a pane left out still got the typing")
     }
 
+    @Test func undoFollowsTheFrontTab() async throws {
+        let (window, store, _) = try await window(.single, tabs: [["shell", "editor"]])
+        defer { store.closeAll(); window.close() }
+        for tab in store.connections {
+            tab.terminalView.startProcess(executable: "/bin/cat", args: [], environment: nil, execName: "cat")
+        }
+        let editor = try #require(store.active?.terminalView)
+        let undo = NSMenuItem(title: "Undo", action: #selector(SSHTerminalView.undo(_:)), keyEquivalent: "z")
+        editor.feed(text: "\u{1b}[>7u")
+        #expect(window.firstResponder === editor)
+        #expect(editor.validateUserInterfaceItem(undo))
+        store.showTab(offset: 1)
+        try await settle()
+        let shell = try #require(window.firstResponder as? SSHTerminalView)
+        #expect(shell !== editor)
+        #expect(!shell.validateUserInterfaceItem(undo))
+        store.showTab(offset: -1)
+        try await settle()
+        #expect(window.firstResponder === editor)
+        #expect(editor.validateUserInterfaceItem(undo))
+    }
+
     @Test func commandZReachesOnlyProgramsThatRequestedEnhancedKeys() async throws {
         let (window, store, _) = try await window(.sideBySide, tabs: [["editor"], ["shell"]])
         defer { store.closeAll(); window.close() }

@@ -1140,9 +1140,8 @@ final class SSHTerminalView: LocalProcessTerminalView {
     var appliedStyle: String?
     /// Copy a selection to the clipboard as soon as it is made.
     var copyOnSelect = true
-    /// Where terminal copy writes. A test swaps in a private pasteboard so
-    /// that running the suite does not overwrite the user's clipboard.
-    var copyPasteboard: NSPasteboard = .general
+    /// Tests use a private pasteboard to keep terminal copy and paste isolated.
+    var terminalPasteboard: NSPasteboard = .general
     private var pendingCopy: Task<Void, Never>?
 
     var rightClickPastes = false
@@ -1360,7 +1359,7 @@ final class SSHTerminalView: LocalProcessTerminalView {
     /// run as a command the moment it lands.
     override func paste(_ sender: Any) {
         guard process.running,
-              let text = NSPasteboard.general.string(forType: .string) else { return }
+              let text = terminalPasteboard.string(forType: .string) else { return }
         guard confirmMultilinePaste,
               Self.needsPasteConfirmation(for: text),
               let window else {
@@ -1427,7 +1426,7 @@ final class SSHTerminalView: LocalProcessTerminalView {
         let copy = NSMenuItem(title: "Copy", action: #selector(menuCopy), keyEquivalent: "c")
         copy.isEnabled = getSelection()?.isEmpty == false
         let paste = NSMenuItem(title: "Paste", action: #selector(menuPaste), keyEquivalent: "v")
-        paste.isEnabled = process.running && NSPasteboard.general.availableType(from: [.string]) != nil
+        paste.isEnabled = process.running && terminalPasteboard.availableType(from: [.string]) != nil
         let all = NSMenuItem(title: "Select All", action: #selector(menuSelectAll), keyEquivalent: "a")
         for item in [copy, paste, all] {
             item.target = self
@@ -1461,8 +1460,8 @@ final class SSHTerminalView: LocalProcessTerminalView {
 
     override func copy(_ sender: Any) {
         guard let text = getSelection(), !text.isEmpty else { return }
-        copyPasteboard.clearContents()
-        copyPasteboard.setString(text, forType: .string)
+        terminalPasteboard.clearContents()
+        terminalPasteboard.setString(text, forType: .string)
     }
 
     /// Keep a manual selection available through redraws until the user copies it.

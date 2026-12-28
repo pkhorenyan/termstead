@@ -14,7 +14,9 @@ Plain `CSI u` restores the cursor. Private forms of `CSI u` used by the
 leave the cursor alone. Each screen keeps a bounded stack of keyboard flags
 for push, pop and set. Termstead uses the disambiguation and report-all-keys
 flags to decide when to send ⌘Z. Queries remain unanswered because the
-rest of the keyboard protocol is incomplete.
+rest of the keyboard protocol is incomplete. Font changes and resizing
+preserve the mode. A remote soft reset clears the current screen's stack.
+Starting a new PTY clears both stacks and any incomplete escape sequence.
 
 ## Shift-drag in mouse-tracking applications
 

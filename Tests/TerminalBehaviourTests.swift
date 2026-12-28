@@ -481,6 +481,67 @@ struct TerminalBehaviourTests {
         #expect(terminal.getLine(row: 0)?.translateToString(trimRight: true) != oldest)
     }
 
+    @Test(arguments: [1000, 1002, 1003])
+    func undoAfterPasteAndRedrawSendsExactlyOneKey(_ mouseMode: Int) {
+        let (view, recorder) = recordedTerminal()
+        defer { view.terminate() }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        view.terminalPasteboard = board
+        view.confirmMultilinePaste = false
+        view.feed(text: "\u{1b}[?2004h\u{1b}[>7u\u{1b}[?\(mouseMode)h")
+        let text = "строка 👨‍💻\r\n" + String(repeating: "abc", count: 1000)
+        board.setString(text, forType: .string)
+        view.send(txt: "prefix ")
+        view.paste(view)
+        board.clearContents()
+        board.setString("other clipboard contents", forType: .string)
+        for line in 1...25 {
+            view.feed(text: "\u{1b}[1;1H\u{1b}[2Kprogress \(line)\r\n")
+        }
+        view.undo(nil)
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\r")
+        #expect(recorder.input == ["prefix ", "\u{1b}[200~" + normalized + "\u{1b}[201~", "\u{1b}[122;9u"])
+        #expect(board.string(forType: .string) == "other clipboard contents")
+    }
+
+    @Test func undoIsSilentWhenTheProgramDoesNotRequestIt() {
+        let (view, recorder) = recordedTerminal()
+        defer { view.terminate() }
+        for mode in ["", "?2004h", "?u", ">6u", "<u", ">7u\u{1b}[<1u", "=0u"] {
+            if !mode.isEmpty { view.feed(text: "\u{1b}[" + mode) }
+            view.undo(nil)
+            #expect(recorder.input.isEmpty, "Unexpected input after \(mode)")
+        }
+    }
+
+    @Test func zoomAndResizeKeepTheProgramsKeyboardMode() {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        let terminal = view.getTerminal()
+        view.feed(text: "\u{1b}[>7u")
+        view.font = .monospacedSystemFont(ofSize: 20, weight: .regular)
+        #expect(terminal.reportsCommandKeys)
+        view.resize(cols: 82, rows: 24)
+        #expect(terminal.reportsCommandKeys)
+        view.feed(text: "\u{1b}[!p")
+        #expect(!terminal.reportsCommandKeys, "A soft reset from the program clears its mode")
+    }
+
+    @Test func keyboardRequestsMayCrossReadsButNotProcessBoundaries() {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        let terminal = view.getTerminal()
+        view.feed(text: "\u{1b}[>7")
+        view.startProcess(executable: "/bin/cat", args: [], environment: nil, execName: "cat")
+        defer { view.terminate() }
+        view.feed(text: "u")
+        #expect(!terminal.reportsCommandKeys)
+        for byte in "\u{1b}[>7u".utf8 { view.feed(byteArray: [byte][...]) }
+        #expect(terminal.reportsCommandKeys)
+        view.feed(text: "\u{1b}[<")
+        view.feed(text: "u")
+        #expect(!terminal.reportsCommandKeys)
+    }
+
     @Test func commandKeysFollowTheKittyDisambiguationFlag() {
         let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
         let terminal = view.getTerminal()
