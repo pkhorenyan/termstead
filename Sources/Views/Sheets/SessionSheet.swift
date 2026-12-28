@@ -220,7 +220,9 @@ struct SessionSheet: View {
                 ScrollView {
                     authenticationColumn
                         .frame(width: Self.rightColumnWidth, alignment: .leading)
-                        .onGeometryChange(for: Bool.self, of: { $0.size.height > Self.columnHeight }) {
+                        .onGeometryChange(for: Bool.self, of: { [height = Self.columnHeight] in
+                            $0.size.height > height
+                        }) {
                             settingsOverflow = $0
                         }
                         .frame(width: Self.rightColumnWidth + (settingsOverflow ? 0 : SlimScroller.lane),
