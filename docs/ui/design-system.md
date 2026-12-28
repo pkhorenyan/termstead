@@ -95,7 +95,9 @@ CC BY 4.0, Apache 2.0, OFL and the like, all listed, with the OFL text, in
   by `SlimScroller.lane` while the bar shows. To keep a form's margins even,
   give the content a fixed width held to the leading edge — a ScrollView
   centres narrower content — make the scroll view one lane wider, and take
-  the lane out of the trailing margin (see `SessionSheet`).
+  the lane out of the trailing margin. In `SessionSheet` the right column uses
+  an overlay scroller with a fixed gutter inside the document. The fields stay
+  aligned when a warning or a jump host makes the column scroll.
 - **The app icon must fill its whole canvas.** macOS 26 rounds an app icon
   itself; one drawn on Apple's older grid (a body inset in transparent margins)
   lands on a light plate in the Dock. `AppIcon.appiconset` is full bleed, square.

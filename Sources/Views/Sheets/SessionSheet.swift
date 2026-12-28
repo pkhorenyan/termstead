@@ -213,16 +213,13 @@ struct SessionSheet: View {
                 //
                 // The bar's lane is taken out of the right margin: the fields
                 // keep a fixed width, and the scroll view is one lane wider.
-                // With no bar the lane is empty margin, so both sides read 28;
-                // with the bar it sits in the lane, and nothing moves.
+                // Reserve the lane even when the content fits. Otherwise AppKit
+                // recentres the document as the warning below the agent appears.
                 ScrollView {
                     authenticationColumn
                         .frame(width: Self.rightColumnWidth, alignment: .leading)
-                        // Held to the leading edge: a ScrollView centres content
-                        // narrower than itself, which split the lane between
-                        // both sides and shifted the column when the bar came.
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
+                        .frame(width: Self.rightColumnWidth + SlimScroller.lane, alignment: .leading)
+                        .background(ThinScroller(isDark: theme.isDark))
                 }
                 .frame(width: Self.rightColumnWidth + SlimScroller.lane)
             }

@@ -111,6 +111,50 @@ struct FormModalityTests {
         }
     }
 
+    @Test func agentWarningDoesNotMoveTheSSHFieldsSideways() async throws {
+        let host = FormWindowHost()
+        defer { host.dismiss() }
+        host.present(route: .newSession(parentGroupID: nil), theme: .graphite, themeStore: ThemeStore(),
+                     sessionStore: .sample(), connectionStore: ConnectionStore())
+        try await settle { NSApp.modalWindow != nil }
+        let window = try #require(NSApp.modalWindow)
+        let content = try #require(window.contentView)
+        try await Task.sleep(for: .milliseconds(200))
+
+        func click(_ x: CGFloat, _ y: CGFloat) async throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(try #require(NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: x, y: content.bounds.height - y), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            }
+            try await Task.sleep(for: .milliseconds(350))
+        }
+        func fieldEdges() throws -> [NSColor] {
+            content.layoutSubtreeIfNeeded()
+            let image = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+            content.cacheDisplay(in: content.bounds, to: image)
+            let scale = CGFloat(image.pixelsWide) / content.bounds.width
+            let y = Int((content.bounds.height - window.contentLayoutRect.maxY + 120) * scale)
+            return try (380..<800).map { try #require(image.colorAt(x: Int(CGFloat($0) * scale), y: y)) }
+        }
+        func scroller(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView, scroll.verticalScroller is SlimScroller { return scroll }
+            return view.subviews.lazy.compactMap { scroller(in: $0) }.first
+        }
+        try await click(390, 305)
+        try await click(590, 350)
+        let scroll = try #require(scroller(in: content))
+        let document = try #require(scroll.documentView)
+        #expect(document.frame.height <= scroll.contentSize.height)
+        let off = try fieldEdges()
+        try await click(724, 350)
+        #expect(document.frame.height > scroll.contentSize.height)
+        let on = try fieldEdges()
+        #expect(off == on)
+        #expect(scroll.contentSize.width == 406 + SlimScroller.lane)
+    }
+
     @Test func snippetFormsKeepTheFooterInsideTheWindow() async throws {
         let snippet = Snippet(name: "Find large files", text: "du -ah . | sort -rh | head -20", pressReturn: false)
         let store = SnippetStore(url: nil, snippets: [snippet])
