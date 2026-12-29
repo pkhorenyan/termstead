@@ -7,6 +7,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-29
+
 ### Added
 
 - Configure SSH agent forwarding per session.
@@ -14,6 +16,17 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   indicator in the route preview and status bar.
 - Forward ⌘Z to terminal programs that request enhanced keyboard input.
   In Codex CLI this undoes the last edit, including a paste.
+
+### Changed
+
+- Use dropdowns for serial baud rate and line format, including custom data
+  bits, parity and stop bits.
+- Keep session fields aligned when the form gains a scrollbar.
+
+### Fixed
+
+- Close a serial dropdown when its field is clicked again.
+- Remove the extra background behind the session group menu.
 
 ## [0.20.0] - 2026-12-27
 
