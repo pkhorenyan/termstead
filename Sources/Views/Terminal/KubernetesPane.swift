@@ -12,18 +12,22 @@ struct KubernetesPane: View {
     var body: some View {
         HStack(spacing: 0) {
             if let client = model.client, let context = model.context {
-                navigation(client)
-                    .frame(width: 208)
-                    .background(theme.sidebar.color)
-                Divider()
                 VStack(spacing: 0) {
                     toolbar(context)
                     Divider()
-                    listing
-                    if let resource = model.selected {
-                        Divider()
+                    if let resource = model.selected, resource.kind == .pods {
                         KubernetesActions(model: model, resource: resource, openShell: openShell)
                             .id(resource.id)
+                        Divider()
+                        PodDetailsView(client: client, context: context.name, pod: resource, revision: model.revision)
+                            .id(resource.id)
+                    } else {
+                        listing
+                        if let resource = model.selected {
+                            Divider()
+                            KubernetesActions(model: model, resource: resource, openShell: openShell)
+                                .id(resource.id)
+                        }
                     }
                 }
             } else if let error = model.error {
@@ -44,6 +48,150 @@ struct KubernetesPane: View {
                                                   set: { if !$0 { model.operationError = nil } })) {
             Button("OK") { model.operationError = nil }
         } message: { Text(model.operationError ?? "") }
+    }
+
+    private func toolbar(_ context: KubernetesContext) -> some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text(context.name).font(SBFont.ui(14, .semibold)).lineLimit(1).help(context.server)
+                Text(model.kind.title).foregroundStyle(theme.textSecondary.color).lineLimit(1)
+                Spacer()
+                if model.kind.namespaced {
+                    Menu {
+                        Button("All namespaces") { model.selectNamespace(nil) }
+                        ForEach(model.namespaces, id: \.self) { name in
+                            Button(name) { model.selectNamespace(name) }
+                        }
+                        Divider()
+                        Button("Enter namespace…") {
+                            customNamespace = model.namespace ?? ""
+                            choosingNamespace = true
+                        }
+                    } label: {
+                        Text(model.namespace ?? "All namespaces")
+                    }
+                    .fixedSize()
+                    .popover(isPresented: $choosingNamespace) {
+                        VStack(alignment: .leading) {
+                            FormLabel("Namespace")
+                            SBTextField(text: $customNamespace, placeholder: "default", font: SBFont.mono(13))
+                            Button("Apply") {
+                                model.selectNamespace(customNamespace.trimmingCharacters(in: .whitespaces))
+                                choosingNamespace = false
+                            }.disabled(customNamespace.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                        .padding(14).frame(width: 250)
+                    }
+                }
+                Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(IconButtonStyle(theme: theme)).help("Refresh")
+            }
+            HStack {
+                if model.selected?.kind == .pods {
+                    Button("Back to Pods") { model.selected = nil }
+                        .buttonStyle(SecondaryButtonStyle(theme: theme))
+                    Spacer()
+                } else {
+                    SBTextField(text: $model.search, placeholder: "Search " + model.kind.title, font: SBFont.ui(13))
+                }
+                if !model.forwards.isEmpty {
+                    Button("Ports (\(model.forwards.count))") { showForwards = true }
+                        .buttonStyle(SecondaryButtonStyle(theme: theme))
+                        .popover(isPresented: $showForwards) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(model.forwards) { item in
+                                    HStack {
+                                        VStack(alignment: .leading) {
+                                            Text(item.label)
+                                            Text("127.0.0.1:\(item.local) → \(item.remote) · \(item.status)")
+                                                .foregroundStyle(theme.textSecondary.color)
+                                        }
+                                        Spacer()
+                                        Button("Remove") { model.stop(item) }
+                                    }
+                                }
+                            }.padding(16).frame(width: 380)
+                        }
+                }
+            }
+        }.padding(14)
+    }
+
+    private var listing: some View {
+        let rows = model.resources.filter { model.search.isEmpty ||
+            $0.name.localizedCaseInsensitiveContains(model.search) ||
+            $0.status.localizedCaseInsensitiveContains(model.search) }
+        return VStack(spacing: 0) {
+            if model.loading {
+                ProgressView().controlSize(.small).padding(10)
+            }
+            if let error = model.error {
+                Text(error).multilineTextAlignment(.center).padding(14)
+            } else if rows.isEmpty && !model.loading {
+                Text("No matching resources").foregroundStyle(theme.textSecondary.color).padding(14)
+            }
+            if !rows.isEmpty {
+                GeometryReader { geometry in
+                    ScrollView([.vertical, .horizontal]) {
+                        LazyVStack(spacing: 2) {
+                            row(nil)
+                                .font(SBFont.ui(12, .medium)).foregroundStyle(theme.textFaint.color)
+                            ForEach(rows) { resource in
+                                Button { model.selected = resource } label: {
+                                    row(resource)
+                                        .background(model.selected == resource ? theme.selectedStrong.color : .clear,
+                                                    in: RoundedRectangle(cornerRadius: 6))
+                                        .contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                        .frame(width: max(geometry.size.width, model.kind == .pods ? 1080 : 400))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private func row(_ resource: KubernetesResource?) -> some View {
+        HStack(spacing: 8) {
+            let name = resource?.name ?? "Name"
+            Text(name).truncationMode(.middle).help(name)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if model.kind.namespaced && model.namespace == nil {
+                column(resource?.namespace, "Namespace", width: 100)
+            }
+            column(resource?.status, "Status", width: 128)
+            if model.kind == .pods {
+                column(resource?.ready, "Ready", width: 50)
+                column(resource?.restarts, "Restarts", width: 58)
+                column(resource?.cpu, "CPU", width: 64)
+                column(resource?.memory, "Memory", width: 78)
+                column(resource?.node, "Node", width: 110)
+                column(resource?.controller, "Controlled by", width: 148)
+                column(resource?.qos, "QoS", width: 88)
+            }
+            column(resource?.age, "Age", width: 52)
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 8).frame(height: 32)
+    }
+
+    private func column(_ value: String?, _ heading: String, width: CGFloat) -> some View {
+        let text = value == "" ? "—" : value ?? heading
+        return Text(text).frame(width: width, alignment: .leading).help(text)
+    }
+
+}
+
+struct KubernetesNavigation: View {
+    @Environment(\.theme) private var theme
+    let model: KubernetesBrowser
+
+    var body: some View {
+        if let client = model.client { navigation(client) }
+        else if model.loading { ProgressView().controlSize(.small) }
     }
 
     private func navigation(_ client: KubernetesClient) -> some View {
@@ -82,115 +230,6 @@ struct KubernetesPane: View {
         .help(name)
     }
 
-    private func toolbar(_ context: KubernetesContext) -> some View {
-        VStack(spacing: 10) {
-            HStack {
-                Text(context.name).font(SBFont.ui(14, .semibold)).lineLimit(1).help(context.server)
-                Spacer()
-                if model.kind.namespaced {
-                    Menu {
-                        Button("All namespaces") { model.selectNamespace(nil) }
-                        ForEach(model.namespaces, id: \.self) { name in
-                            Button(name) { model.selectNamespace(name) }
-                        }
-                        Divider()
-                        Button("Enter namespace…") {
-                            customNamespace = model.namespace ?? ""
-                            choosingNamespace = true
-                        }
-                    } label: {
-                        Text(model.namespace ?? "All namespaces")
-                    }
-                    .fixedSize()
-                    .popover(isPresented: $choosingNamespace) {
-                        VStack(alignment: .leading) {
-                            FormLabel("Namespace")
-                            SBTextField(text: $customNamespace, placeholder: "default", font: SBFont.mono(13))
-                            Button("Apply") {
-                                model.selectNamespace(customNamespace.trimmingCharacters(in: .whitespaces))
-                                choosingNamespace = false
-                            }.disabled(customNamespace.trimmingCharacters(in: .whitespaces).isEmpty)
-                        }
-                        .padding(14).frame(width: 250)
-                    }
-                }
-                Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(IconButtonStyle(theme: theme)).help("Refresh")
-            }
-            HStack {
-                SBTextField(text: $model.search, placeholder: "Search " + model.kind.title, font: SBFont.ui(13))
-                if !model.forwards.isEmpty {
-                    Button("Ports (\(model.forwards.count))") { showForwards = true }
-                        .buttonStyle(SecondaryButtonStyle(theme: theme))
-                        .popover(isPresented: $showForwards) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                ForEach(model.forwards) { item in
-                                    HStack {
-                                        VStack(alignment: .leading) {
-                                            Text(item.label)
-                                            Text("127.0.0.1:\(item.local) → \(item.remote) · \(item.status)")
-                                                .foregroundStyle(theme.textSecondary.color)
-                                        }
-                                        Spacer()
-                                        Button("Remove") { model.stop(item) }
-                                    }
-                                }
-                            }.padding(16).frame(width: 380)
-                        }
-                }
-            }
-        }.padding(14)
-    }
-
-    private var listing: some View {
-        let rows = model.resources.filter { model.search.isEmpty ||
-            $0.name.localizedCaseInsensitiveContains(model.search) ||
-            $0.status.localizedCaseInsensitiveContains(model.search) }
-        return VStack(spacing: 0) {
-            if model.loading {
-                ProgressView().controlSize(.small).padding(10)
-            }
-            if let error = model.error {
-                Text(error).multilineTextAlignment(.center).padding(14)
-            } else if rows.isEmpty && !model.loading {
-                Text("No matching resources").foregroundStyle(theme.textSecondary.color).padding(14)
-            }
-            if !rows.isEmpty {
-                row("Name", "Status", "Age", namespace: "Namespace")
-                    .font(SBFont.ui(12, .medium)).foregroundStyle(theme.textFaint.color)
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(rows) { resource in
-                            Button {
-                                model.selected = resource
-                            } label: {
-                                row(resource.name, resource.status, resource.age, namespace: resource.namespace)
-                                    .background(model.selected == resource ? theme.selectedStrong.color : .clear,
-                                                in: RoundedRectangle(cornerRadius: 6))
-                                    .contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-
-    private func row(_ name: String, _ status: String, _ age: String, namespace: String) -> some View {
-        HStack(spacing: 8) {
-            Text(name).lineLimit(1).truncationMode(.middle).help(name)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if model.kind.namespaced && model.namespace == nil {
-                Text(namespace).frame(width: 95, alignment: .leading).help(namespace)
-            }
-            Text(status).frame(width: 110, alignment: .leading).help(status)
-            Text(age).frame(width: 52, alignment: .trailing)
-        }
-        .lineLimit(1)
-        .padding(.horizontal, 8).frame(height: 32)
-    }
 }
 
 private struct KubernetesActions: View {
@@ -213,7 +252,8 @@ private struct KubernetesActions: View {
                 Button { model.selected = nil } label: { Image(systemName: "xmark") }
                     .buttonStyle(IconButtonStyle(theme: theme))
             }
-            Text(resource.detail).foregroundStyle(theme.textSecondary.color)
+            Text([resource.namespace, resource.status, resource.detail].filter { !$0.isEmpty }.joined(separator: " · "))
+                .foregroundStyle(theme.textSecondary.color)
                 .lineLimit(3).textSelection(.enabled)
             HStack {
                 if resource.kind == .pods {

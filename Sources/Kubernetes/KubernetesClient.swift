@@ -21,6 +21,7 @@ enum KubernetesError: String, LocalizedError {
     case forbidden = "Access denied. The current Kubernetes identity lacks permission for this request."
     case unauthorized = "Kubernetes rejected the credentials. Check that they are valid and have not expired."
     case invalidResponse = "The Kubernetes API returned an invalid response."
+    case replacedPod = "This pod has been replaced. Refresh the pod list and select it again."
     case tooLarge = "Kubernetes data exceeds the size limit. Try a smaller configuration or namespace."
 
     var errorDescription: String? { rawValue }
@@ -207,8 +208,8 @@ final class KubernetesClient: Sendable {
         return KubernetesCommand(workspace: workspace, options: ["--context=\(context)"] + options)
     }
 
-    private func get(_ path: String, context: String) async throws -> Data {
-        let request = try command(["get", "--request-timeout=20s", "--raw=\(path)"], context: context)
+    private func get(_ path: String, context: String, timeout: Int = 20) async throws -> Data {
+        let request = try command(["get", "--request-timeout=\(timeout)s", "--raw=\(path)"], context: context)
         return try await request.run(failure: .requestFailed)
     }
 
@@ -221,12 +222,18 @@ final class KubernetesClient: Sendable {
     }
 
     func resources(_ kind: KubernetesKind, context: String, namespace: String?) async throws -> [KubernetesResource] {
-        var path = kind.api
+        var path = ""
         if let namespace, kind.namespaced {
             guard Self.validName(namespace) else { throw KubernetesError.invalidTarget }
             path += "/namespaces/\(namespace)"
         }
-        let data = try await get("\(path)/\(kind.rawValue)", context: context)
+        let endpoint = "\(path)/\(kind.rawValue)"
+        if kind == .pods {
+            async let metrics = try? get("/apis/metrics.k8s.io/v1beta1\(endpoint)", context: context, timeout: 5)
+            let data = try await get(kind.api + endpoint, context: context)
+            return try await KubernetesResource.parseList(data, kind: kind, metrics: metrics)
+        }
+        let data = try await get(kind.api + endpoint, context: context)
         return try KubernetesResource.parseList(data, kind: kind)
     }
 
@@ -235,6 +242,21 @@ final class KubernetesClient: Sendable {
         if let container, !Self.validName(container) || !resource.containers.contains(container) {
             throw KubernetesError.invalidTarget
         }
+    }
+
+    func podDetails(pod: KubernetesResource, context: String) async throws -> KubernetesPodDetails {
+        guard pod.kind == .pods, Self.validName(pod.id) else { throw KubernetesError.invalidTarget }
+        try validate(pod, container: nil)
+        let namespace = "/namespaces/\(pod.namespace)"
+        let path = "\(namespace)/pods/\(pod.name)"
+        // Events and Metrics API access are independent of permission to read the pod.
+        async let events = try? get("/api/v1\(namespace)/events?fieldSelector=involvedObject.uid%3D\(pod.id)",
+                                    context: context, timeout: 5)
+        async let metrics = try? get("/apis/metrics.k8s.io/v1beta1\(path)", context: context, timeout: 5)
+        let data = try await get("/api/v1\(path)", context: context)
+        let details = try await KubernetesPodDetails(pod: pod, data: data, events: events, metrics: metrics)
+        try Task.checkCancellation()
+        return details
     }
 
     func logs(pod: KubernetesResource, context: String, container: String?, previous: Bool = false) async throws -> String {

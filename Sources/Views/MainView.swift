@@ -211,6 +211,10 @@ struct MainView: View {
             }
         }
         .onChange(of: connectionStore.activeID) { _, _ in
+            if connectionStore.active?.kind == .kubernetes {
+                appState.sidebarTab = .files
+                appState.isSidebarHidden = false
+            }
             if connectionStore.presentsDesktop, connectionStore.active?.vnc == nil {
                 connectionStore.presentsDesktop = false
                 if let window = NSApp.keyWindow, window.styleMask.contains(.fullScreen) {

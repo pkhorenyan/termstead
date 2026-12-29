@@ -7,6 +7,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Show cluster navigation in the K8S sidebar and open pod details in the main pane.
+
 ### Added
 
 - Connect to Kubernetes with a file or pasted kubeconfig. Browse clusters,

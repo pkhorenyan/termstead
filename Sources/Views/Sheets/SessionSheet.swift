@@ -18,7 +18,7 @@ struct SessionSheet: View {
     private static let verticalInset: CGFloat = 20
     private static let columnWidth: CGFloat = 330
     /// The fields' width. Their scroll view is a lane wider, for the bar.
-    static let protocolPickerWidth: CGFloat = 590
+    static let protocolPickerWidth: CGFloat = 464
     private static let rightColumnWidth: CGFloat = 406
     private static let columnHeight = contentSize.height - headerHeight - footerHeight - 2 * verticalInset
     @State private var settingsOverflow = false

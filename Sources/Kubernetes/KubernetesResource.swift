@@ -45,6 +45,13 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     let age: String
     let containers: [String]
     let ports: [Int]
+    private(set) var ready = ""
+    private(set) var restarts = ""
+    private(set) var controller = ""
+    private(set) var node = ""
+    private(set) var qos = ""
+    private(set) var cpu = ""
+    private(set) var memory = ""
 
     private typealias Object = [String: Any]
 
@@ -54,13 +61,21 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         return items
     }
 
-    static func parseList(_ data: Data, kind: KubernetesKind) throws -> [KubernetesResource] {
+    static func parseList(_ data: Data, kind: KubernetesKind, metrics: Data? = nil) throws -> [KubernetesResource] {
         let now = Date()
-        let rows = try items(data).map { try KubernetesResource($0, kind: kind, now: now) }
+        var usage: [String: Object] = [:]
+        if kind == .pods, let metrics, let samples = try? items(metrics) {
+            for sample in samples {
+                guard let metadata = sample["metadata"] as? Object,
+                      let namespace = metadata["namespace"] as? String, let name = metadata["name"] as? String else { continue }
+                usage["\(namespace)/\(name)"] = sample
+            }
+        }
+        let rows = try items(data).map { try KubernetesResource($0, kind: kind, now: now, usage: usage) }
         return rows.sorted { ($0.namespace, $0.name) < ($1.namespace, $1.name) }
     }
 
-    private init(_ item: Object, kind: KubernetesKind, now: Date) throws {
+    private init(_ item: Object, kind: KubernetesKind, now: Date, usage: [String: Object]) throws {
         guard let metadata = item["metadata"] as? Object, let name = metadata["name"] as? String else {
             throw KubernetesError.invalidResponse
         }
@@ -68,7 +83,8 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         self.name = name
         self.namespace = namespace
         self.kind = kind
-        id = metadata["uid"] as? String ?? "\(kind.rawValue)/\(namespace)/\(name)"
+        let uid = metadata["uid"] as? String ?? "\(kind.rawValue)/\(namespace)/\(name)"
+        id = uid
         let creation = metadata["creationTimestamp"] as? String
         let lastEvent = item["lastTimestamp"] as? String ?? item["eventTime"] as? String
         age = Self.age(of: kind == .events ? lastEvent ?? creation : creation, now: now)
@@ -87,14 +103,28 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         switch kind {
         case .pods:
             let statuses = state["containerStatuses"] as? [Object] ?? []
-            let ready = statuses.filter { $0["ready"] as? Bool == true }.count
-            let restarts = statuses.reduce(0) { $0 + ($1["restartCount"] as? Int ?? 0) }
+            let readyCount = statuses.filter { $0["ready"] as? Bool == true }.count
+            ready = "\(readyCount)/\(parts.count)"
+            restarts = String(statuses.reduce(0) { $0 + ($1["restartCount"] as? Int ?? 0) })
+            node = spec["nodeName"] as? String ?? ""
+            qos = state["qosClass"] as? String ?? ""
+            let owners = metadata["ownerReferences"] as? [Object] ?? []
+            if let owner = owners.first(where: { $0["controller"] as? Bool == true }) {
+                controller = [owner["kind"], owner["name"]].compactMap { $0 as? String }.joined(separator: "/")
+            }
+            if let sample = usage["\(namespace)/\(name)"],
+               let identity = sample["metadata"] as? Object,
+               (identity["uid"] as? String ?? uid) == uid,
+               let samples = sample["containers"] as? [Object] {
+                cpu = Self.totalUsage(samples, resource: "cpu")
+                memory = Self.totalUsage(samples, resource: "memory")
+            }
             let waiting = statuses.compactMap { status -> String? in
                 let state = status["state"] as? Object
                 return (state?["waiting"] as? Object)?["reason"] as? String
             }.first
             status = metadata["deletionTimestamp"] != nil ? "Terminating" : waiting ?? phase
-            detail = "\(ready)/\(parts.count) ready · \(restarts) restarts"
+            detail = "\(ready) ready · \(restarts) restarts"
         case .deployments, .statefulSets, .daemonSets:
             let daemon = kind == .daemonSets
             let desired = daemon ? state["desiredNumberScheduled"] as? Int ?? 0 : spec["replicas"] as? Int ?? 1
@@ -140,6 +170,40 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             let object = item["involvedObject"] as? Object
             detail = [object?["name"], item["reason"], item["message"]].compactMap { $0 as? String }.joined(separator: " · ")
         }
+    }
+
+    // Metrics Server commonly reports CPU in nanocores and memory in KiB.
+    // Sum before rounding and leave incomplete samples blank instead of claiming zero usage.
+    private static func totalUsage(_ containers: [Object], resource: String) -> String {
+        guard !containers.isEmpty else { return "" }
+        var total = 0.0
+        for container in containers {
+            guard let usage = container["usage"] as? Object, let raw = usage[resource] as? String else { return "" }
+            let suffix = raw.reversed().prefix(while: \.isLetter).reversed()
+            guard let number = Double(raw.dropLast(suffix.count)), number >= 0 else { return "" }
+            let scale: Double
+            switch String(suffix) {
+            case "n": scale = 1e-9
+            case "u": scale = 1e-6
+            case "m": scale = 1e-3
+            case "": scale = 1
+            case "k": scale = 1e3
+            case "M": scale = 1e6
+            case "G": scale = 1e9
+            case "T": scale = 1e12
+            case "Ki": scale = 1024
+            case "Mi": scale = 1048576
+            case "Gi": scale = 1073741824
+            case "Ti": scale = 1099511627776
+            default: return ""
+            }
+            total += number * scale
+        }
+        let value = resource == "cpu" ? total * 1000 : total / 1048576
+        guard value.isFinite else { return "" }
+        let display = value > 0 && value < 0.01 ? "<0.01" :
+            value.formatted(.number.locale(Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.fractionLength(0...2)))
+        return display + (resource == "cpu" ? "m" : "Mi")
     }
 
     private static func age(of timestamp: String?, now: Date) -> String {

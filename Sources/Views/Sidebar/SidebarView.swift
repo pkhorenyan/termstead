@@ -24,7 +24,8 @@ struct SidebarView: View {
     var body: some View {
         @Bindable var appState = appState
         let rail = SidebarTabRail(selection: $appState.sidebarTab, side: side,
-                                  showsLocalFiles: connectionStore.active?.kind.isFileBrowser == true)
+                                  showsLocalFiles: connectionStore.active?.kind.isFileBrowser == true,
+                                  showsKubernetes: connectionStore.active?.kubernetes != nil)
 
         HStack(spacing: 0) {
             if side == .left {
@@ -69,7 +70,12 @@ struct SidebarView: View {
 
             switch appState.sidebarTab {
             case .sessions: EmptyView()
-            case .files: FilesPanel(side: side)
+            case .files:
+                if let browser = connectionStore.active?.kubernetes {
+                    KubernetesNavigation(model: browser)
+                } else {
+                    FilesPanel(side: side)
+                }
             case .snippets: SnippetsPanel()
             }
         }

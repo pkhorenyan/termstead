@@ -100,7 +100,8 @@ app in front.
 
 Run `python3 TestLab/kubernetes.py` and open the sample session
 `lab-kubernetes`. The loopback fixture serves namespaces, pods, services and
-logs. Switch between the two sample contexts and choose All namespaces to
+logs, pod details, events and metrics. Switch between the two sample contexts
+in the K8S sidebar and choose All namespaces to
 check the namespace column. Use a real test cluster for exec and port forwarding.
 
 The session form validates a self-contained kubeconfig locally before saving

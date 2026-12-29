@@ -130,7 +130,7 @@ enum SessionKind: String, CaseIterable, Identifiable, Hashable, Codable, Sendabl
         case .ssh: "SSH"
         case .sftp: "SFTP"
         case .serial: "Serial"
-        case .kubernetes: "Kubernetes"
+        case .kubernetes: "K8S"
         case .s3: "S3"
         case .rdp: "RDP"
         case .telnet: "Telnet"
@@ -382,7 +382,7 @@ struct Session: Identifiable, Hashable, Codable, Sendable {
     }
 
     var address: String {
-        if kind == .kubernetes { return "Kubernetes" }
+        if kind == .kubernetes { return kind.label }
         if kind == .serial { return host }
         if kind == .s3 {
             let bucket = s3Options?.bucket ?? ""

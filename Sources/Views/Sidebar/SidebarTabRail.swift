@@ -8,6 +8,7 @@ struct SidebarTabRail: View {
     @Binding var selection: AppState.SidebarTab
     var side: ThemeStore.SidebarSide = .left
     var showsLocalFiles = false
+    var showsKubernetes = false
 
     static let width: CGFloat = 34
 
@@ -27,13 +28,13 @@ struct SidebarTabRail: View {
 
     private func tabButton(_ tab: AppState.SidebarTab) -> some View {
         let isOn = tab == selection
-        let label = tab == .files && showsLocalFiles ? "Local" : tab.label
+        let label = tab == .files && showsKubernetes ? "K8S" : tab == .files && showsLocalFiles ? "Local" : tab.label
         return Button { selection = tab } label: {
             VerticalLabel {
                 HStack(spacing: 7) {
                     // Rotated with the text, so it reads upright once the
                     // whole label is turned.
-                    Image(systemName: tab.symbol)
+                    Image(systemName: tab == .files && showsKubernetes ? "shippingbox" : tab.symbol)
                         .font(.system(size: 12, weight: .medium))
                         .rotationEffect(.degrees(90))
                     Text(label)

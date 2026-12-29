@@ -10,6 +10,7 @@ final class KubernetesBrowser {
     private(set) var namespace: String?
     private(set) var kind: KubernetesKind = .pods
     private(set) var resources: [KubernetesResource] = []
+    private(set) var revision = 0
     private(set) var loading = false
     private(set) var error: String?
     private(set) var forwards: [KubernetesForward] = []
@@ -82,6 +83,7 @@ final class KubernetesBrowser {
                 let rows = try await client.resources(kind, context: context.name, namespace: namespace)
                 guard !Task.isCancelled else { return }
                 resources = rows
+                revision += 1
                 if let id = selected?.id { selected = rows.first { $0.id == id } }
             } catch {
                 guard !Task.isCancelled else { return }

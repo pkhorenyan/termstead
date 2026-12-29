@@ -86,6 +86,108 @@ struct KubernetesTests {
         #expect(pod.containers == ["web", "metrics"])
         #expect(pod.ports == [8080, 9090])
         #expect(pod.detail == "1/2 ready · 3 restarts")
+        #expect(pod.ready == "1/2")
+        #expect(pod.restarts == "3")
+        #expect(pod.cpu.isEmpty && pod.memory.isEmpty)
+    }
+
+    @Test func podListSumsContainerUsageWithinEachNamespace() throws {
+        let metrics = Data("""
+        {"items":[
+          {"metadata":{"name":"api","namespace":"default","uid":"p2"},
+           "containers":[{"usage":{"cpu":"1","memory":"1Gi"}}]},
+          {"metadata":{"name":"api","namespace":"tools"},
+           "containers":[{"usage":{"cpu":"12000000n","memory":"10240Ki"}},{"usage":{"cpu":"30m","memory":"76Mi"}}]}
+        ]}
+        """.utf8)
+        let list = try KubernetesResource.parseList(pods, kind: .pods, metrics: metrics)
+        #expect(list.map(\.cpu) == ["1000m", "42m"])
+        #expect(list.map(\.memory) == ["1024Mi", "86Mi"])
+        let data = Data("""
+        {"items":[{"metadata":{"name":"web","namespace":"tools","ownerReferences":[
+          {"kind":"ReplicaSet","name":"web-1","controller":true}]},
+          "spec":{"nodeName":"node-01"},"status":{"qosClass":"Burstable"}}]}
+        """.utf8)
+        let row = try #require(KubernetesResource.parseList(data, kind: .pods, metrics: Data()).first)
+        #expect(row.node == "node-01")
+        #expect(row.qos == "Burstable")
+        #expect(row.controller == "ReplicaSet/web-1")
+        #expect(row.cpu.isEmpty && row.memory.isEmpty)
+    }
+
+    @Test func podInspectorMatchesStatusesByNameAndProtectsInlineValues() throws {
+        let pod = try #require(KubernetesResource.parseList(pods, kind: .pods).last)
+        let data = Data("""
+        {
+          "metadata":{"name":"api","namespace":"tools","uid":"p1","labels":{"tier":"api","app":"web"},
+                      "annotations":{"last-applied":"inline-sensitive-value"}},
+          "spec":{
+            "nodeSelector":{"zone":"west"},
+            "initContainers":[{"name":"init","image":"init:v1"}],
+            "ephemeralContainers":[{"name":"debug","targetContainerName":"web"}],
+            "containers":[{"name":"web","ports":[{"containerPort":53,"protocol":"UDP"}],
+                           "resources":{"requests":{"cpu":"100m"},"limits":{"memory":"512Mi"}},
+                           "env":[{"name":"API_KEY","value":"inline-sensitive-value"},
+                                  {"name":"PASSWORD","valueFrom":{"secretKeyRef":{"name":"db","key":"pass"}}}],
+                           "volumeMounts":[{"name":"cache","mountPath":"/data","readOnly":true}]},
+                          {"name":"metrics"}],
+            "volumes":[{"name":"cache","persistentVolumeClaim":{"claimName":"data"}}]
+          },
+          "status":{
+            "podIPs":[{"ip":"10.1.1.2"},{"ip":"fd00::2"}],
+            "conditions":[{"type":"Ready","status":"False","reason":"ContainersNotReady"}],
+            "initContainerStatuses":[{"name":"init","state":{"terminated":{"exitCode":0}}}],
+            "ephemeralContainerStatuses":[{"name":"debug","state":{"running":{}}}],
+            "containerStatuses":[{"name":"metrics","state":{"running":{}}},
+                                 {"name":"web","state":{"waiting":{"reason":"CrashLoopBackOff"}},
+                                  "lastState":{"terminated":{"reason":"OOMKilled","exitCode":137}}}]
+          }
+        }
+        """.utf8)
+        let details = try KubernetesPodDetails(pod: pod, data: data)
+        func value(_ section: String, _ label: String) -> String? {
+            details.sections.first { $0.id == section }?.rows.first { $0.label == label }?.value
+        }
+        #expect(value("metadata", "Labels") == "app=web, tier=api")
+        #expect(value("status", "Pod IPs") == "10.1.1.2, fd00::2")
+        #expect(value("conditions", "Ready") == "False · ContainersNotReady")
+        #expect(value("scheduling", "Node selector") == "zone=west")
+        #expect(value("init/init", "State") == "Terminated · exit 0")
+        #expect(value("ephemeral/debug", "State") == "Running")
+        #expect(value("container/web", "State") == "Waiting · CrashLoopBackOff")
+        #expect(value("container/web", "Last state") == "Terminated · OOMKilled · exit 137")
+        #expect(value("container/web", "Requests") == "cpu=100m")
+        #expect(value("container/web", "Limits") == "memory=512Mi")
+        #expect(value("container/web", "Port") == "53/UDP")
+        #expect(value("container/web", "Mount") == "/data · cache · read-only")
+        #expect(value("container/web", "Secret") == "db · pass")
+        #expect(value("volumes", "cache") == "persistentVolumeClaim · data")
+        #expect(value("events", "Events") == "Unavailable")
+        #expect(!details.sections.flatMap(\.rows).contains { $0.value.contains("inline-sensitive-value") })
+    }
+
+    @Test func podDetailsRejectReplacementsAndScopeSupplementaryData() throws {
+        let pod = try #require(KubernetesResource.parseList(pods, kind: .pods).last)
+        let item = #"{"metadata":{"name":"api","namespace":"tools","uid":"p1"}}"#
+        let replaced = Data(item.replacingOccurrences(of: "p1", with: "p3").utf8)
+        #expect(throws: KubernetesError.replacedPod) { try KubernetesPodDetails(pod: pod, data: replaced) }
+        let events = Data("""
+        {"items":[{"involvedObject":{"uid":"p3"},"reason":"OtherPod"},
+                  {"involvedObject":{"uid":"p1"},"reason":"BackOff","type":"Warning","series":{"count":3}}]}
+        """.utf8)
+        let metrics = """
+        {"metadata":{"name":"api","namespace":"tools"},
+         "containers":[{"name":"web","usage":{"cpu":"42m","memory":"86Mi"}}]}
+        """
+        let data = Data(item.utf8)
+        let details = try KubernetesPodDetails(pod: pod, data: data, events: events, metrics: Data(metrics.utf8))
+        let eventRows = try #require(details.sections.first { $0.id == "events" }?.rows)
+        #expect(eventRows.map(\.label) == ["BackOff"])
+        #expect(eventRows.first?.value == "Warning · ×3")
+        #expect(details.sections.first { $0.id == "metrics" }?.rows.first?.value == "CPU 42m · Memory 86Mi")
+        let unrelated = Data(metrics.replacingOccurrences(of: "tools", with: "default").utf8)
+        let partial = try KubernetesPodDetails(pod: pod, data: data, events: Data(), metrics: unrelated)
+        #expect(!partial.sections.contains { $0.id == "metrics" })
     }
 
     @Test func servicePortsAreTheTcpServicePorts() throws {
