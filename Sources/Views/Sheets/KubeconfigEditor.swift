@@ -15,7 +15,8 @@ struct KubeconfigEditor: View {
                     .buttonStyle(SecondaryButtonStyle(theme: theme))
             }
             ConfigTextView(text: $text)
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.border.color))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.border.color))
             Text("Use a self-contained kubeconfig with a token or embedded certificates.")
                 .font(SBFont.ui(12))
                 .foregroundStyle(theme.textSecondary.color)
@@ -59,6 +60,9 @@ private struct ConfigTextView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 406, height: 400))
+        scroll.verticalScroller = SlimScroller()
+        scroll.scrollerStyle = .legacy
+        scroll.autohidesScrollers = true
         scroll.hasVerticalScroller = true
         let storage = NSTextStorage()
         let layout = NSLayoutManager()
@@ -81,11 +85,11 @@ private struct ConfigTextView: NSViewRepresentable {
         editor.isContinuousSpellCheckingEnabled = false
         editor.isAutomaticLinkDetectionEnabled = false
         editor.allowsUndo = true
-        editor.textContainerInset = NSSize(width: 6, height: 10)
+        editor.textContainerInset = NSSize(width: 2, height: 10)
         editor.setAccessibilityLabel("Kubeconfig YAML")
         let ruler = ConfigLineNumbers(scrollView: scroll, orientation: .verticalRuler)
         ruler.clientView = editor
-        ruler.ruleThickness = 42
+        ruler.ruleThickness = 26
         scroll.verticalRulerView = ruler
         scroll.hasVerticalRuler = true
         scroll.rulersVisible = true
@@ -107,6 +111,9 @@ private struct ConfigTextView: NSViewRepresentable {
             editor.setTextColor(color, range: NSRange(location: 0, length: (text as NSString).length))
         }
         scroll.backgroundColor = editor.backgroundColor
+        (scroll.verticalScroller as? SlimScroller)?.updateKnobColor(
+            theme.isDark ? NSColor.white.withAlphaComponent(0.28) : NSColor.black.withAlphaComponent(0.25)
+        )
         scroll.drawsBackground = true
         editor.needsDisplay = true
         if let ruler = scroll.verticalRulerView as? ConfigLineNumbers {
@@ -119,7 +126,7 @@ private struct ConfigTextView: NSViewRepresentable {
 private final class ConfigLineNumbers: NSRulerView {
     var numberColor = NSColor.secondaryLabelColor
 
-    override func drawHashMarksAndLabels(in rect: NSRect) {
+    override func draw(_ dirtyRect: NSRect) {
         guard let editor = clientView as? NSTextView, let layout = editor.layoutManager else { return }
         editor.backgroundColor.setFill()
         bounds.fill()
@@ -144,7 +151,7 @@ private final class ConfigLineNumbers: NSRulerView {
             if y >= -20 {
                 let label = String(line) as NSString
                 let width = label.size(withAttributes: attributes).width
-                label.draw(at: NSPoint(x: ruleThickness - width - 8, y: y), withAttributes: attributes)
+                label.draw(at: NSPoint(x: ruleThickness - width - 5, y: y), withAttributes: attributes)
             }
             if offset == source.length { break }
             let range = source.lineRange(for: NSRange(location: offset, length: 0))
