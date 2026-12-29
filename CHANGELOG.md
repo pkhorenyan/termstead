@@ -13,7 +13,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Show cluster navigation in the K8S sidebar and open pod details in the main pane.
+- Show cluster navigation in the K8S sidebar and open resource details in a
+  sliding panel on the right, keeping the list in place.
 
 ### Added
 

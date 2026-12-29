@@ -2,6 +2,7 @@ import SwiftUI
 
 struct KubernetesPane: View {
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KubernetesBrowser
     let openShell: (KubernetesCommand, String) -> Void
     let settings: () -> Void
@@ -19,21 +20,18 @@ struct KubernetesPane: View {
                     Divider()
                     if model.showsDashboard {
                         KubernetesDashboardView(model: model)
-                    } else if let resource = model.selected, resource.kind == .pods {
-                        KubernetesActions(model: model, resource: resource, openShell: openShell)
-                            .id(resource.id)
-                        Divider()
-                        PodDetailsView(client: client, context: context.name, pod: resource, revision: model.revision)
-                            .id(resource.id)
                     } else {
                         listing
-                        if let resource = model.selected {
-                            Divider()
-                            KubernetesActions(model: model, resource: resource, openShell: openShell)
-                                .id(resource.id)
-                        }
                     }
                 }
+                .overlay(alignment: .trailing) {
+                    if let resource = model.selected {
+                        details(resource, client: client, context: context)
+                            .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+                    }
+                }
+                .clipped()
+                .animation(.easeInOut(duration: 0.22), value: model.selected != nil)
             } else if let error = model.error {
                 VStack(spacing: 12) {
                     Text(error)
@@ -52,6 +50,25 @@ struct KubernetesPane: View {
                                                   set: { if !$0 { model.operationError = nil } })) {
             Button("OK") { model.operationError = nil }
         } message: { Text(model.operationError ?? "") }
+    }
+
+    private func details(_ resource: KubernetesResource, client: KubernetesClient,
+                         context: KubernetesContext) -> some View {
+        VStack(spacing: 0) {
+            KubernetesActions(model: model, resource: resource, openShell: openShell)
+            Divider1(theme.border)
+            if resource.kind == .pods {
+                PodDetailsView(client: client, context: context.name, pod: resource, revision: model.revision)
+            } else {
+                ResourceDetailsView(resource: resource)
+            }
+        }
+        .id(resource.id)
+        .frame(maxWidth: 480, maxHeight: .infinity, alignment: .top)
+        .background(theme.chrome.color)
+        .overlay(alignment: .leading) { Divider1(theme.borderStrong, vertical: true) }
+        .shadow(color: .black.opacity(0.24), radius: 12, x: -5)
+        .onExitCommand { model.selected = nil }
     }
 
     private func toolbar(_ context: KubernetesContext) -> some View {
@@ -98,14 +115,10 @@ struct KubernetesPane: View {
             if !model.showsDashboard || !model.forwards.isEmpty {
                 HStack {
                     if model.showsDashboard { Spacer() }
-                    else if model.selected?.kind == .pods {
-                        Button("Back to Pods") { model.selected = nil }
-                            .buttonStyle(SecondaryButtonStyle(theme: theme))
-                        Spacer()
-                    } else {
+                    else {
                         SBTextField(text: $model.search, placeholder: "Search " + model.kind.title, font: .system(size: 13))
                     }
-                    if !model.checkedPods.isEmpty && model.selected == nil {
+                    if !model.checkedPods.isEmpty {
                         Button("Copy names (\(model.checkedPods.count))") {
                             let names = model.resources.filter { model.checkedPods.contains($0.id) }
                                 .map { "\($0.namespace)/\($0.name)" }
@@ -376,13 +389,16 @@ private struct KubernetesActions: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(resource.name).font(.system(size: 13, weight: .medium)).textSelection(.enabled)
+                Text(resource.name).font(.system(size: 15, weight: .medium)).textSelection(.enabled)
+                    .lineLimit(2).truncationMode(.middle).help(resource.name)
                 if dismiss != nil {
                     Button("Details") { dismiss?(); model.selected = resource }
                 }
                 Spacer()
                 Button { if let dismiss { dismiss() } else { model.selected = nil } } label: { Image(systemName: "xmark") }
                     .buttonStyle(IconButtonStyle(theme: theme))
+                    .accessibilityLabel("Close details")
+                    .help("Close details")
             }
             HStack(spacing: 6) {
                 if resource.kind == .pods { StatusDot(color: podColor(resource, theme: theme)) }
@@ -390,13 +406,13 @@ private struct KubernetesActions: View {
                     .foregroundStyle(theme.textSecondary.color)
                     .lineLimit(3).textSelection(.enabled)
             }
+            if resource.kind == .pods && resource.containers.count > 1 {
+                Picker("Container", selection: $container) {
+                    ForEach(resource.containers, id: \.self) { Text($0).tag($0) }
+                }
+            }
             HStack {
                 if resource.kind == .pods {
-                    if resource.containers.count > 1 {
-                        Picker("Container", selection: $container) {
-                            ForEach(resource.containers, id: \.self) { Text($0).tag($0) }
-                        }.labelsHidden().frame(maxWidth: 170)
-                    }
                     Button("Logs") { showLogs = true }
                         .popover(isPresented: $showLogs) {
                             if let client = model.client, let context = model.context {

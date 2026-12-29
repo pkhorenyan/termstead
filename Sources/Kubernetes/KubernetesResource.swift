@@ -43,6 +43,9 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     let status: String
     let detail: String
     let age: String
+    let created: String?
+    let labels: [String: String]
+    private(set) var details: [KubernetesPodDetails.Row] = []
     let containers: [String]
     let ports: [Int]
     private(set) var ready = ""
@@ -118,6 +121,8 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         let uid = metadata["uid"] as? String ?? "\(kind.rawValue)/\(namespace)/\(name)"
         id = uid
         let creation = metadata["creationTimestamp"] as? String
+        created = creation
+        labels = metadata["labels"] as? [String: String] ?? [:]
         age = Self.age(of: kind == .events ? Self.eventTime(item) : creation, now: now)
 
         let spec = item["spec"] as? Object ?? [:]
@@ -205,6 +210,87 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             let object = item["involvedObject"] as? Object
             detail = [object?["name"], item["reason"], item["message"]].compactMap { $0 as? String }.joined(separator: " · ")
         }
+        if kind != .pods {
+            details = Self.resourceDetails(kind: kind, item: item, spec: spec, state: state)
+        }
+    }
+
+    private static func resourceDetails(kind: KubernetesKind, item: Object, spec: Object,
+                                        state: Object) -> [KubernetesPodDetails.Row] {
+        var rows: [KubernetesPodDetails.Row] = []
+        func add(_ label: String, _ value: Any?) {
+            guard let value else { return }
+            let text = String(describing: value)
+            if !text.isEmpty { rows.append(.init(label: label, value: text)) }
+        }
+        switch kind {
+        case .deployments, .daemonSets, .statefulSets:
+            add("Desired", spec["replicas"] ?? state["desiredNumberScheduled"])
+            add("Ready", state["readyReplicas"] ?? state["numberReady"])
+            add("Available", state["availableReplicas"] ?? state["numberAvailable"])
+            add("Updated", state["updatedReplicas"] ?? state["updatedNumberScheduled"])
+            add("Unavailable", state["unavailableReplicas"] ?? state["numberUnavailable"])
+            add("Strategy", (spec["strategy"] as? Object ?? spec["updateStrategy"] as? Object)?["type"])
+        case .services:
+            add("Cluster IP", spec["clusterIP"])
+            add("External name", spec["externalName"])
+            for port in spec["ports"] as? [Object] ?? [] {
+                guard let number = port["port"] as? Int else { continue }
+                let target = port["targetPort"].map { String(describing: $0) } ?? String(number)
+                add(port["name"] as? String ?? "Port", "\(number)/\(port["protocol"] as? String ?? "TCP") → \(target)")
+                add("Node port", port["nodePort"])
+            }
+        case .jobs:
+            add("Active", state["active"])
+            add("Succeeded", state["succeeded"])
+            add("Failed", state["failed"])
+            add("Parallelism", spec["parallelism"])
+            add("Started", state["startTime"])
+            add("Completed", state["completionTime"])
+        case .cronJobs:
+            add("Schedule", spec["schedule"])
+            add("Time zone", spec["timeZone"])
+            add("Concurrency", spec["concurrencyPolicy"])
+            add("Last run", state["lastScheduleTime"])
+            add("Last success", state["lastSuccessfulTime"])
+        case .nodes:
+            let info = state["nodeInfo"] as? Object ?? [:]
+            add("OS", info["osImage"])
+            add("Architecture", info["architecture"])
+            add("Runtime", info["containerRuntimeVersion"])
+            for address in state["addresses"] as? [Object] ?? [] {
+                add(address["type"] as? String ?? "Address", address["address"])
+            }
+            let capacity = state["allocatable"] as? Object ?? [:]
+            add("CPU", capacity["cpu"])
+            add("Memory", capacity["memory"])
+            add("Pod capacity", capacity["pods"])
+        case .ingresses:
+            for rule in spec["rules"] as? [Object] ?? [] {
+                let paths = (rule["http"] as? Object)?["paths"] as? [Object] ?? []
+                for path in paths {
+                    let service = (path["backend"] as? Object)?["service"] as? Object
+                    add(rule["host"] as? String ?? "Route", [path["path"], service?["name"]].compactMap { $0 as? String }.joined(separator: " → "))
+                }
+            }
+        case .configMaps:
+            add("Keys", (item["data"] as? Object)?.keys.sorted().joined(separator: ", "))
+            add("Binary keys", (item["binaryData"] as? Object)?.keys.sorted().joined(separator: ", "))
+        case .persistentVolumeClaims:
+            add("Volume", spec["volumeName"])
+            add("Storage class", spec["storageClassName"])
+            add("Access modes", (spec["accessModes"] as? [String])?.joined(separator: ", "))
+            add("Requested", ((spec["resources"] as? Object)?["requests"] as? Object)?["storage"])
+        case .events:
+            add("Reason", item["reason"])
+            add("Message", item["message"])
+            add("Count", item["count"])
+            add("Last seen", eventTime(item))
+            add("Source", (item["source"] as? Object)?["component"])
+        case .pods:
+            break
+        }
+        return rows
     }
 
     // Metrics Server commonly reports CPU in nanocores and memory in KiB.

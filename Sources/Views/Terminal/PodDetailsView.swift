@@ -20,19 +20,7 @@ struct PodDetailsView: View {
                             Text(section.title)
                                 .font(.system(size: 15, weight: .semibold))
                             Divider1(theme.border)
-                            ForEach(section.rows.indices, id: \.self) { index in
-                                let row = section.rows[index]
-                                HStack(alignment: .firstTextBaseline, spacing: 16) {
-                                    Text(row.label)
-                                        .foregroundStyle(theme.textSecondary.color)
-                                        .frame(width: 160, alignment: .leading)
-                                    Text(verbatim: row.value)
-                                        .lineSpacing(3)
-                                        .textSelection(.enabled)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
+                            ResourceDetailRows(rows: section.rows)
                         }
                     }
                 } else {
@@ -50,6 +38,61 @@ struct PodDetailsView: View {
                 error = nil
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+}
+
+
+struct ResourceDetailsView: View {
+    @Environment(\.theme) private var theme
+    let resource: KubernetesResource
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Metadata").font(.system(size: 15, weight: .semibold))
+                Divider1(theme.border)
+                ResourceDetailRows(rows: metadata)
+                if !resource.details.isEmpty {
+                    Text(resource.kind.title).font(.system(size: 15, weight: .semibold))
+                    Divider1(theme.border)
+                    ResourceDetailRows(rows: resource.details)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var metadata: [KubernetesPodDetails.Row] {
+        var rows: [KubernetesPodDetails.Row] = [.init(label: "Name", value: resource.name)]
+        if !resource.namespace.isEmpty { rows.append(.init(label: "Namespace", value: resource.namespace)) }
+        if let created = resource.created { rows.append(.init(label: "Created", value: created)) }
+        rows.append(.init(label: "UID", value: resource.id))
+        for key in resource.labels.keys.sorted() {
+            rows.append(.init(label: "Label", value: "\(key)=\(resource.labels[key] ?? "")"))
+        }
+        return rows
+    }
+}
+
+private struct ResourceDetailRows: View {
+    @Environment(\.theme) private var theme
+    let rows: [KubernetesPodDetails.Row]
+
+    var body: some View {
+        ForEach(rows.indices, id: \.self) { index in
+            let row = rows[index]
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(row.label)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .frame(width: 124, alignment: .leading)
+                Text(verbatim: row.value)
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
