@@ -18,7 +18,10 @@ for file access and [terminal](terminal.md) for display, input and process exit.
   The **Agent** badge shows an explicit request in the form and on the
   connected shell. The status bar uses the launch setting for that shell,
   even if the saved session changes. The key list runs `ssh-add -l` on the Mac
-  on demand. It cannot confirm server-side forwarding.
+  on demand. It lists the default agent. SSH config can override the agent
+  for a host, and the list cannot confirm server-side forwarding.
+  If settings change during Vault login, SSH uses the updated forwarding
+  policy when it launches.
   Jump processes, tunnel-only connections and file channels disable agent forwarding.
 - **A jump host** is `user@host:port`, or the name of a saved session, which then
   connects the way that session does. "Same as session" uses the target's

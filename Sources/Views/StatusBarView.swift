@@ -188,8 +188,10 @@ private struct AgentKeysPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Local SSH agent")
+            Text("Default local SSH agent")
                 .font(SBFont.ui(14, .semibold))
+            Text("SSH config can select a different agent for this host.")
+                .foregroundStyle(theme.textSecondary.color)
             if requested {
                 Text("Forwarding requested. The server may deny access.")
                     .foregroundStyle(theme.textSecondary.color)

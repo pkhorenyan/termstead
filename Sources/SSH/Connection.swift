@@ -399,6 +399,8 @@ final class Connection: Identifiable {
                 }
                 guard let self, !didClose else { return }
                 preparationTask = nil
+                // Session settings may have changed while Vault was resolving credentials.
+                resolved.agentForwarding = self.plan?.agentForwarding ?? .off
                 launchSSH(resolved, passwords: passwords, certificates: certificates)
             } catch {
                 guard let self, !Task.isCancelled else { return }

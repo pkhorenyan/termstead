@@ -118,6 +118,24 @@ final class TestLabTests {
         try await expectShell(on: "lab-vault", reaching: "direct")
     }
 
+    @Test func disablingAgentForwardingDuringVaultLoginAppliesBeforeLaunch() async throws {
+        let session = try #require(sessions["lab-vault"])
+        var launch = try plan(session.id)
+        launch.agentForwarding = .on
+        let connection = Connection(sessionID: session.id, title: session.id, address: "",
+                                    keyDescription: "", keychain: keychain)
+        defer { connection.close() }
+        connection.startVault(session, plan: launch)
+        launch.agentForwarding = .off
+        connection.refreshSSHForwarding(from: launch)
+        let deadline = Date().addingTimeInterval(15)
+        while !connection.terminalView.process.running && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try #require(connection.terminalView.process.running)
+        #expect(!connection.agentForwardingRequested)
+    }
+
     @Test func vaultCertificateOpensSSHAndSFTP() async throws {
         try await expectShell(on: "lab-vault-cert", reaching: "direct") { connection in
             let client = try #require(connection.sftp)
