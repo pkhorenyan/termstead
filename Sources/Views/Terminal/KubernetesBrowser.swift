@@ -86,7 +86,14 @@ final class KubernetesBrowser {
         reload(reset: true)
     }
 
-    func reload(reset: Bool = false) {
+    func openPod(_ target: KubernetesResource.PodTarget) {
+        showsDashboard = false
+        kind = .pods
+        namespace = target.namespace
+        reload(reset: true, target: target)
+    }
+
+    func reload(reset: Bool = false, target: KubernetesResource.PodTarget? = nil) {
         guard let client, let context else { return }
         request?.cancel()
         if reset {
@@ -114,7 +121,14 @@ final class KubernetesBrowser {
                 resources = rows
                 checkedPods.formIntersection(rows.map(\.id))
                 revision += 1
-                if let id = selected?.id { selected = rows.first { $0.id == id } }
+                if let target {
+                    selected = rows.first(where: target.matches)
+                    if selected == nil {
+                        operationError = "This pod has been removed or replaced. Check the latest events."
+                    }
+                } else if let id = selected?.id {
+                    selected = rows.first { $0.id == id }
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 self.error = error.localizedDescription

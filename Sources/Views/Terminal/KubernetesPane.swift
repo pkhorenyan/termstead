@@ -406,6 +406,10 @@ private struct KubernetesActions: View {
                     .foregroundStyle(theme.textSecondary.color)
                     .lineLimit(3).textSelection(.enabled)
             }
+            if let target = resource.podTarget {
+                Button("Open Pod") { model.openPod(target) }
+                    .buttonStyle(SecondaryButtonStyle(theme: theme))
+            }
             if resource.kind == .pods && resource.containers.count > 1 {
                 Picker("Container", selection: $container) {
                     ForEach(resource.containers, id: \.self) { Text($0).tag($0) }

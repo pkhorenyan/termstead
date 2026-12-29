@@ -91,6 +91,19 @@ struct KubernetesTests {
         #expect(pod.cpu.isEmpty && pod.memory.isEmpty)
     }
 
+    @Test func warningLinksOnlyToTheOriginalPodInItsNamespace() throws {
+        let events = Data("""
+        {"items":[{"metadata":{"name":"api.1","namespace":"tools"},"type":"Warning",
+        "involvedObject":{"kind":"Pod","name":"api","uid":"p1"}}]}
+        """.utf8)
+        let warning = try #require(KubernetesResource.warnings(events).first)
+        let target = try #require(warning.podTarget)
+        let list = try KubernetesResource.parseList(pods, kind: .pods)
+        #expect(list.filter(target.matches).map(\.id) == ["p1"])
+        let replaced = KubernetesResource.PodTarget(namespace: "tools", name: "api", uid: "old")
+        #expect(!list.contains(where: replaced.matches))
+    }
+
     @Test func podListSumsContainerUsageWithinEachNamespace() throws {
         let metrics = Data("""
         {"items":[

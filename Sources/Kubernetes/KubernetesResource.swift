@@ -51,6 +51,17 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     private(set) var ready = ""
     private(set) var containerReadiness: [String: Bool] = [:]
     private(set) var warning: String?
+    private(set) var podTarget: PodTarget?
+
+    struct PodTarget: Hashable, Sendable {
+        let namespace: String
+        let name: String
+        let uid: String
+
+        func matches(_ resource: KubernetesResource) -> Bool {
+            resource.kind == .pods && resource.namespace == namespace && resource.name == name && resource.id == uid
+        }
+    }
     private(set) var restarts = ""
     private(set) var controller = ""
     private(set) var node = ""
@@ -208,6 +219,12 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         case .events:
             status = item["type"] as? String ?? "Event"
             let object = item["involvedObject"] as? Object
+            if object?["kind"] as? String == "Pod", let name = object?["name"] as? String,
+               let uid = object?["uid"] as? String, !uid.isEmpty,
+               let targetNamespace = object?["namespace"] as? String ?? metadata["namespace"] as? String,
+               !targetNamespace.isEmpty {
+                podTarget = PodTarget(namespace: targetNamespace, name: name, uid: uid)
+            }
             detail = [object?["name"], item["reason"], item["message"]].compactMap { $0 as? String }.joined(separator: " · ")
         }
         if kind != .pods {

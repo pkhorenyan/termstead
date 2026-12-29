@@ -42,14 +42,14 @@ struct KubernetesDashboardView: View {
                     if let warnings = data.warnings {
                         if warnings.isEmpty { Text("No warnings").foregroundStyle(theme.textSecondary.color) }
                         ForEach(warnings.prefix(8)) { warning in
-                            HStack(alignment: .top, spacing: 10) {
-                                Image(systemName: "exclamationmark.triangle").foregroundStyle(theme.ansiYellow.color)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(warning.namespace).font(.system(size: 13, weight: .medium))
-                                    Text(warning.detail).lineSpacing(3).foregroundStyle(theme.text.color).textSelection(.enabled)
+                            if let target = warning.podTarget {
+                                Button { model.openPod(target) } label: {
+                                    warningRow(warning)
                                 }
-                                Spacer()
-                                Text(warning.age).foregroundStyle(theme.textSecondary.color)
+                                .buttonStyle(.plain)
+                                .help("Open " + target.namespace + "/" + target.name)
+                            } else {
+                                warningRow(warning)
                             }
                             Divider1(theme.border)
                         }
@@ -63,6 +63,22 @@ struct KubernetesDashboardView: View {
             ProgressView("Loading cluster…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private func warningRow(_ warning: KubernetesResource) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(theme.ansiYellow.color)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(warning.namespace).font(.system(size: 13, weight: .medium))
+                Text(warning.detail).lineSpacing(3).foregroundStyle(theme.text.color)
+            }
+            Spacer()
+            Text(warning.age).foregroundStyle(theme.textSecondary.color)
+            if warning.podTarget != nil {
+                Image(systemName: "chevron.right").foregroundStyle(theme.textSecondary.color)
+            }
+        }
+        .contentShape(Rectangle())
     }
 
     private func health(_ title: String, _ value: KubernetesDashboard.Health?, kind: KubernetesKind) -> some View {
