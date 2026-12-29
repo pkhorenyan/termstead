@@ -17,7 +17,7 @@ struct KubernetesDashboardView: View {
                             ByteCountFormatter.string(fromByteCount: Int64(min(max(0, $0), 9e18)), countStyle: .binary)
                         })
                     }
-                    Text("Workloads").font(SBFont.ui(14, .semibold))
+                    Text("Workloads").font(SBFont.ui(15, .semibold))
                     LazyVGrid(columns: columns, spacing: 8) {
                         ForEach(KubernetesDashboard.workloadKinds) { kind in
                             Button {
@@ -34,7 +34,7 @@ struct KubernetesDashboardView: View {
                         }
                     }
                     HStack {
-                        Text("Recent warnings").font(SBFont.ui(14, .semibold))
+                        Text("Recent warnings").font(SBFont.ui(15, .semibold))
                         Spacer()
                         Button("Events") { model.selectKind(.events, allNamespaces: true) }
                             .buttonStyle(SecondaryButtonStyle(theme: theme))
@@ -45,11 +45,11 @@ struct KubernetesDashboardView: View {
                             HStack(alignment: .top, spacing: 10) {
                                 Image(systemName: "exclamationmark.triangle").foregroundStyle(theme.ansiYellow.color)
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(warning.namespace).font(SBFont.ui(12, .medium))
-                                    Text(warning.detail).foregroundStyle(theme.textSecondary.color).textSelection(.enabled)
+                                    Text(warning.namespace).font(SBFont.ui(13, .medium))
+                                    Text(warning.detail).lineSpacing(3).foregroundStyle(theme.text.color).textSelection(.enabled)
                                 }
                                 Spacer()
-                                Text(warning.age).foregroundStyle(theme.textFaint.color)
+                                Text(warning.age).foregroundStyle(theme.textSecondary.color)
                             }
                             Divider1(theme.border)
                         }
@@ -76,7 +76,7 @@ struct KubernetesDashboardView: View {
                         if value.succeeded > 0 { Text("\(value.succeeded) completed") }
                         Text("\(value.unhealthy) unhealthy")
                             .foregroundStyle(value.unhealthy > 0 ? theme.ansiYellow.color : theme.textSecondary.color)
-                    }.font(SBFont.ui(12))
+                    }.font(SBFont.ui(13))
                 } else {
                     Text("Unavailable").foregroundStyle(theme.textSecondary.color)
                 }
@@ -93,7 +93,7 @@ struct KubernetesDashboardView: View {
             }
             let used = value.used.map(format) ?? "—"
             let capacity = value.allocatable.map(format) ?? "—"
-            Text("\(used) / \(capacity)").font(SBFont.ui(12)).foregroundStyle(theme.textSecondary.color)
+            Text("\(used) / \(capacity)").font(SBFont.ui(13)).foregroundStyle(theme.textSecondary.color)
         }
     }
 

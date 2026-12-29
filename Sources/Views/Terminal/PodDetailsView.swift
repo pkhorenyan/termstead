@@ -18,15 +18,16 @@ struct PodDetailsView: View {
                     ForEach(details.sections) { section in
                         VStack(alignment: .leading, spacing: 8) {
                             Text(section.title)
-                                .font(SBFont.ui(14, .semibold))
+                                .font(SBFont.ui(15, .semibold))
                             Divider1(theme.border)
                             ForEach(section.rows.indices, id: \.self) { index in
                                 let row = section.rows[index]
                                 HStack(alignment: .firstTextBaseline, spacing: 16) {
                                     Text(row.label)
                                         .foregroundStyle(theme.textSecondary.color)
-                                        .frame(width: 142, alignment: .leading)
+                                        .frame(width: 160, alignment: .leading)
                                     Text(verbatim: row.value)
+                                        .lineSpacing(3)
                                         .textSelection(.enabled)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .fixedSize(horizontal: false, vertical: true)
