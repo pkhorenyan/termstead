@@ -5,6 +5,8 @@ struct KubernetesPane: View {
     @Bindable var model: KubernetesBrowser
     let openShell: (KubernetesCommand, String) -> Void
     let settings: () -> Void
+    @State private var hoveredID: String?
+    @State private var actionPod: KubernetesResource?
     @State private var showForwards = false
     @State private var customNamespace = ""
     @State private var choosingNamespace = false
@@ -42,7 +44,7 @@ struct KubernetesPane: View {
                 ProgressView("Opening kubeconfig…")
             }
         }
-        .font(.system(size: 14))
+        .font(.system(size: 13))
         .foregroundStyle(theme.text.color)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.chrome.color)
@@ -101,7 +103,15 @@ struct KubernetesPane: View {
                             .buttonStyle(SecondaryButtonStyle(theme: theme))
                         Spacer()
                     } else {
-                        SBTextField(text: $model.search, placeholder: "Search " + model.kind.title, font: .system(size: 14))
+                        SBTextField(text: $model.search, placeholder: "Search " + model.kind.title, font: .system(size: 13))
+                    }
+                    if !model.checkedPods.isEmpty && model.selected == nil {
+                        Button("Copy names (\(model.checkedPods.count))") {
+                            let names = model.resources.filter { model.checkedPods.contains($0.id) }
+                                .map { "\($0.namespace)/\($0.name)" }
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(names.joined(separator: "\n"), forType: .string)
+                        }.buttonStyle(SecondaryButtonStyle(theme: theme))
                     }
                     if !model.forwards.isEmpty {
                         Button("Ports (\(model.forwards.count))") { showForwards = true }
@@ -144,20 +154,17 @@ struct KubernetesPane: View {
                 GeometryReader { geometry in
                     ScrollView([.vertical, .horizontal]) {
                         LazyVStack(spacing: 0) {
-                            row(nil)
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(theme.text.color)
-                                .overlay(alignment: .bottom) { Divider1(theme.border) }
+                            tableRow(nil, visible: rows)
+                                .font(.system(size: 13, weight: .medium))
                             ForEach(rows) { resource in
-                                Button { model.selected = resource } label: {
-                                    row(resource)
-                                        .background(model.selected == resource ? theme.selectedStrong.color : .clear)
-                                        .overlay(alignment: .bottom) { Divider1(theme.border) }
-                                        .contentShape(Rectangle())
-                                }.buttonStyle(.plain)
+                                tableRow(resource, visible: rows)
+                                    .onHover { inside in
+                                        if inside { hoveredID = resource.id }
+                                        else if hoveredID == resource.id { hoveredID = nil }
+                                    }
                             }
                         }
-                        .frame(width: max(geometry.size.width, model.kind == .pods ? (model.namespace == nil ? 1230 : 1110) : 440))
+                        .frame(width: max(geometry.size.width, model.kind == .pods ? 1220 : 440))
                     }
                 }
             }
@@ -166,41 +173,120 @@ struct KubernetesPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    private func row(_ resource: KubernetesResource?) -> some View {
+    private func tableRow(_ resource: KubernetesResource?, visible: [KubernetesResource]) -> some View {
+        let selected = resource != nil && model.selected == resource
+        let highlighted = resource != nil && hoveredID == resource?.id
+        return HStack(spacing: 8) {
+            if model.kind == .pods {
+                checkbox(resource, visible: visible)
+            }
+            if let resource {
+                Button { model.selected = resource } label: {
+                    fields(resource).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            } else {
+                fields(nil)
+            }
+            if model.kind == .pods {
+                if let resource {
+                    Button { actionPod = resource } label: { Image(systemName: "ellipsis") }
+                        .buttonStyle(IconButtonStyle(theme: theme))
+                        .help("Pod actions")
+                        .popover(isPresented: Binding(get: { actionPod?.id == resource.id },
+                                                      set: { if !$0 { actionPod = nil } })) {
+                            KubernetesActions(model: model, resource: resource, openShell: openShell,
+                                              dismiss: { actionPod = nil })
+                                .frame(width: 350)
+                                .foregroundStyle(theme.text.color)
+                        }
+                } else {
+                    Color.clear.frame(width: 22)
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: resource == nil ? 40 : 35)
+        .background(selected ? theme.selectedStrong.color : highlighted ? theme.selected.color : .clear)
+        .overlay(alignment: .bottom) { Divider1(theme.border) }
+    }
+
+    private func checkbox(_ resource: KubernetesResource?, visible: [KubernetesResource]) -> some View {
+        let checked = resource.map { model.checkedPods.contains($0.id) }
+            ?? visible.allSatisfy { model.checkedPods.contains($0.id) }
+        return Button {
+            let ids = resource.map { [$0.id] } ?? visible.map(\.id)
+            if checked { model.checkedPods.subtract(ids) }
+            else { model.checkedPods.formUnion(ids) }
+        } label: {
+            Image(systemName: checked ? "checkmark.square.fill" : "square")
+                .foregroundStyle(checked ? theme.accent.color : theme.textSecondary.color)
+                .frame(width: 22, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(resource.map { "Select " + $0.name } ?? "Select visible pods")
+        .accessibilityValue(checked ? "Selected" : "Not selected")
+    }
+
+    private func fields(_ resource: KubernetesResource?) -> some View {
         HStack(spacing: 8) {
             let name = resource?.name ?? "Name"
-            Text(name)
-                .truncationMode(.middle).help(name)
+            Text(name).truncationMode(.middle).help(name)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if model.kind.namespaced && model.namespace == nil {
-                column(resource?.namespace, "Namespace", width: 112)
+            if model.kind == .pods {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(resource?.warning == nil ? theme.textFaint.color : theme.ansiYellow.color)
+                    .opacity(resource == nil || resource?.warning != nil ? 1 : 0)
+                    .help(resource?.warning ?? "Warnings")
+                    .frame(width: 22)
+                column(resource?.namespace, "Namespace", width: 110)
                     .foregroundStyle(resource == nil ? theme.text.color : theme.accent.color)
+                column(resource?.cpu, "CPU", width: 64)
+                column(resource?.memory, "Memory", width: 78)
+                containers(resource)
+                column(resource?.restarts, "Restarts", width: 58)
+                column(resource?.controller, "Controlled by", width: 128)
+                column(resource?.node, "Node", width: 102)
+                column(resource?.qos, "QoS", width: 80)
+            } else if model.kind.namespaced && model.namespace == nil {
+                column(resource?.namespace, "Namespace", width: 112)
             }
             if let resource, resource.kind == .pods {
                 HStack(spacing: 6) {
                     StatusDot(color: podColor(resource, theme: theme))
-                    Text(resource.status)
-                        .foregroundStyle(podColor(resource, theme: theme))
+                    Text(resource.status).foregroundStyle(podColor(resource, theme: theme))
                 }
-                .frame(width: 144, alignment: .leading)
+                .frame(width: 140, alignment: .leading)
                 .help(resource.status)
             } else {
-                column(resource?.status, "Status", width: 144)
+                column(resource?.status, "Status", width: 140)
             }
-            if model.kind == .pods {
-                column(resource?.ready, "Ready", width: 50)
-                column(resource?.restarts, "Restarts", width: 58)
-                column(resource?.cpu, "CPU", width: 64)
-                column(resource?.memory, "Memory", width: 78)
-                column(resource?.node, "Node", width: 110)
-                column(resource?.controller, "Controlled by", width: 148)
-                column(resource?.qos, "QoS", width: 88)
-            }
-            column(resource?.age, "Age", width: 52)
+            column(resource?.age, "Age", width: 48)
         }
         .lineLimit(1)
         .monospacedDigit()
-        .padding(.horizontal, 8).frame(height: resource == nil ? 42 : 36)
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private func containers(_ resource: KubernetesResource?) -> some View {
+        if let resource {
+            HStack(spacing: 3) {
+                ForEach(resource.containers.prefix(6), id: \.self) { name in
+                    let ready = resource.containerReadiness[name]
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(ready == nil ? theme.textFaint.color : ready == true ? theme.accent.color : theme.ansiYellow.color)
+                        .frame(width: 8, height: 8)
+                        .help(name + (ready == true ? " · Ready" : " · Not ready"))
+                }
+                if resource.containers.count > 6 { Text("+\(resource.containers.count - 6)") }
+            }
+            .frame(width: 86, alignment: .leading)
+            .help(resource.ready + " ready")
+            .accessibilityLabel(resource.ready + " containers ready")
+        } else {
+            column(nil, "Containers", width: 86)
+        }
     }
 
     private func column(_ value: String?, _ heading: String, width: CGFloat) -> some View {
@@ -228,7 +314,7 @@ struct KubernetesNavigation: View {
 
     var body: some View {
         if let client = model.client {
-            navigation(client).font(.system(size: 14)).foregroundStyle(theme.text.color)
+            navigation(client).font(.system(size: 13)).foregroundStyle(theme.text.color)
         }
         else if model.loading { ProgressView().controlSize(.small) }
     }
@@ -239,7 +325,7 @@ struct KubernetesNavigation: View {
                 Text("Clusters").font(.system(size: 13, weight: .medium)).foregroundStyle(theme.textSecondary.color).padding(.bottom, 5)
                 ForEach(Set(client.contexts.map(\.cluster)).sorted(), id: \.self) { cluster in
                     Label(cluster, systemImage: "shippingbox")
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .lineLimit(1).help(cluster)
                         .padding(.top, 6)
                     ForEach(client.contexts.filter { $0.cluster == cluster }) { context in
@@ -261,7 +347,7 @@ struct KubernetesNavigation: View {
 
     private func navRow(_ name: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(name).font(.system(size: 14, weight: selected ? .medium : .regular))
+            Text(name).font(.system(size: 13, weight: selected ? .medium : .regular))
                 .foregroundStyle(theme.text.color).lineLimit(1)
                 .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 31, alignment: .leading)
                 .background(selected ? theme.selectedStrong.color : .clear, in: RoundedRectangle(cornerRadius: 6))
@@ -278,6 +364,7 @@ private struct KubernetesActions: View {
     let model: KubernetesBrowser
     let resource: KubernetesResource
     let openShell: (KubernetesCommand, String) -> Void
+    var dismiss: (() -> Void)? = nil
     @State private var container = ""
     @State private var showLogs = false
     @State private var showPort = false
@@ -288,9 +375,12 @@ private struct KubernetesActions: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(resource.name).font(.system(size: 14, weight: .medium)).textSelection(.enabled)
+                Text(resource.name).font(.system(size: 13, weight: .medium)).textSelection(.enabled)
+                if dismiss != nil {
+                    Button("Details") { dismiss?(); model.selected = resource }
+                }
                 Spacer()
-                Button { model.selected = nil } label: { Image(systemName: "xmark") }
+                Button { if let dismiss { dismiss() } else { model.selected = nil } } label: { Image(systemName: "xmark") }
                     .buttonStyle(IconButtonStyle(theme: theme))
             }
             HStack(spacing: 6) {
@@ -370,7 +460,7 @@ private struct KubernetesLogs: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(pod.name).font(.system(size: 14, weight: .medium))
+                Text(pod.name).font(.system(size: 13, weight: .medium))
                 Spacer()
                 Toggle("Previous container", isOn: $previous)
                 Button("Refresh") { revision += 1 }

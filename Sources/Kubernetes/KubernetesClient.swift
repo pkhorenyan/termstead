@@ -260,8 +260,9 @@ final class KubernetesClient: Sendable {
         let endpoint = "\(path)/\(kind.rawValue)"
         if kind == .pods {
             async let metrics = try? get("/apis/metrics.k8s.io/v1beta1\(endpoint)", context: context, timeout: 5)
+            async let events = try? get("/api/v1\(path)/events?fieldSelector=type%3DWarning", context: context, timeout: 5)
             let data = try await get(kind.api + endpoint, context: context)
-            return try await KubernetesResource.parseList(data, kind: kind, metrics: metrics)
+            return try await KubernetesResource.parseList(data, kind: kind, metrics: metrics, events: events)
         }
         let data = try await get(kind.api + endpoint, context: context)
         return try KubernetesResource.parseList(data, kind: kind)

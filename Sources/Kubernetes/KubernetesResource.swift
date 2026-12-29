@@ -46,6 +46,8 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     let containers: [String]
     let ports: [Int]
     private(set) var ready = ""
+    private(set) var containerReadiness: [String: Bool] = [:]
+    private(set) var warning: String?
     private(set) var restarts = ""
     private(set) var controller = ""
     private(set) var node = ""
@@ -61,7 +63,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         return items
     }
 
-    static func parseList(_ data: Data, kind: KubernetesKind, metrics: Data? = nil) throws -> [KubernetesResource] {
+    static func parseList(_ data: Data, kind: KubernetesKind, metrics: Data? = nil, events: Data? = nil) throws -> [KubernetesResource] {
         let now = Date()
         var usage: [String: Object] = [:]
         if kind == .pods, let metrics, let samples = try? items(metrics) {
@@ -71,7 +73,19 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
                 usage["\(namespace)/\(name)"] = sample
             }
         }
-        let rows = try items(data).map { try KubernetesResource($0, kind: kind, now: now, usage: usage) }
+        var warnings: [String: String] = [:]
+        if kind == .pods, let events, let entries = try? items(events) {
+            for event in entries where event["type"] as? String == "Warning" {
+                guard let object = event["involvedObject"] as? Object,
+                      object["kind"] as? String == "Pod", let uid = object["uid"] as? String else { continue }
+                warnings[uid] = event["reason"] as? String ?? "Warning"
+            }
+        }
+        let rows = try items(data).map { item in
+            var resource = try KubernetesResource(item, kind: kind, now: now, usage: usage)
+            resource.warning = warnings[resource.id]
+            return resource
+        }
         return rows.sorted { ($0.namespace, $0.name) < ($1.namespace, $1.name) }
     }
 
@@ -120,6 +134,11 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         switch kind {
         case .pods:
             let statuses = state["containerStatuses"] as? [Object] ?? []
+            for container in statuses {
+                if let name = container["name"] as? String {
+                    containerReadiness[name] = container["ready"] as? Bool ?? false
+                }
+            }
             let readyCount = statuses.filter { $0["ready"] as? Bool == true }.count
             ready = "\(readyCount)/\(parts.count)"
             restarts = String(statuses.reduce(0) { $0 + ($1["restartCount"] as? Int ?? 0) })

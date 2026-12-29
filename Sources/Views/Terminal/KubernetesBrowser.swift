@@ -18,6 +18,7 @@ final class KubernetesBrowser {
     private(set) var error: String?
     private(set) var forwards: [KubernetesForward] = []
     var search = ""
+    var checkedPods: Set<String> = []
     var selected: KubernetesResource?
     var operationError: String?
     @ObservationIgnored private var request: Task<Void, Never>?
@@ -91,6 +92,7 @@ final class KubernetesBrowser {
         if reset {
             search = ""
             resources = []
+            checkedPods.removeAll()
             selected = nil
             dashboard = nil
             updatedAt = nil
@@ -110,6 +112,7 @@ final class KubernetesBrowser {
                 let rows = try await client.resources(kind, context: context.name, namespace: namespace)
                 guard !Task.isCancelled else { return }
                 resources = rows
+                checkedPods.formIntersection(rows.map(\.id))
                 revision += 1
                 if let id = selected?.id { selected = rows.first { $0.id == id } }
             } catch {
