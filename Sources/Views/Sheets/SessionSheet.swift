@@ -384,7 +384,8 @@ struct SessionSheet: View {
         .accessibilityLabel("Group: \(groupName)")
         .popover(isPresented: $isGroupPickerOpen, arrowEdge: .bottom) {
             ScrollView {
-                ParentGroupList(options: parentPickerOptions, selection: parentSelection)
+                ParentGroupList(options: parentPickerOptions, selection: parentSelection,
+                                showsFieldBackground: false)
                     .padding(10)
                     .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
             }

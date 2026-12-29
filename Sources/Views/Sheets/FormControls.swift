@@ -260,6 +260,7 @@ struct ParentGroupList: View {
     @Environment(\.theme) private var theme
     var options: [ParentOption]
     @Binding var selection: String?
+    var showsFieldBackground = true
 
     struct ParentOption: Identifiable, Hashable {
         let id: String?
@@ -279,7 +280,11 @@ struct ParentGroupList: View {
             }
         }
         .padding(4)
-        .background(FieldBackground(theme: theme, cornerRadius: 10))
+        .background {
+            if showsFieldBackground {
+                FieldBackground(theme: theme, cornerRadius: 10)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Parent group")
     }
