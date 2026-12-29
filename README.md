@@ -95,7 +95,8 @@
   Ctrl+Alt+Del and the Windows key are in the Session menu. The server's certificate is checked as a browser would, and
   one you have not seen before is asked about in the tab.
 - **K8S.** Choose or paste a self-contained kubeconfig. Switch clusters,
-  contexts and resources in the K8S sidebar. Choose a namespace above the list.
+  contexts and resources in the K8S sidebar. The dashboard shows cluster health,
+  CPU and memory usage, workloads and warnings. Choose a namespace above the list.
   Select a pod to inspect its containers, conditions, events, volumes and CPU
   and memory usage when the Metrics API is available. Read pod logs, open
   a container shell or forward a local port. Termstead includes kubectl.

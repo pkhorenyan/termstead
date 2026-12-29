@@ -15,7 +15,9 @@ struct KubernetesPane: View {
                 VStack(spacing: 0) {
                     toolbar(context)
                     Divider()
-                    if let resource = model.selected, resource.kind == .pods {
+                    if model.showsDashboard {
+                        KubernetesDashboardView(model: model)
+                    } else if let resource = model.selected, resource.kind == .pods {
                         KubernetesActions(model: model, resource: resource, openShell: openShell)
                             .id(resource.id)
                         Divider()
@@ -54,9 +56,14 @@ struct KubernetesPane: View {
         VStack(spacing: 10) {
             HStack {
                 Text(context.name).font(SBFont.ui(14, .semibold)).lineLimit(1).help(context.server)
-                Text(model.kind.title).foregroundStyle(theme.textSecondary.color).lineLimit(1)
+                Text(model.showsDashboard ? "Dashboard" : model.kind.title)
+                    .foregroundStyle(theme.textSecondary.color).lineLimit(1)
                 Spacer()
-                if model.kind.namespaced {
+                if model.showsDashboard {
+                    if let date = model.updatedAt {
+                        Text(date, style: .time).foregroundStyle(theme.textFaint.color)
+                    }
+                } else if model.kind.namespaced {
                     Menu {
                         Button("All namespaces") { model.selectNamespace(nil) }
                         ForEach(model.namespaces, id: \.self) { name in
@@ -86,32 +93,35 @@ struct KubernetesPane: View {
                 Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(IconButtonStyle(theme: theme)).help("Refresh")
             }
-            HStack {
-                if model.selected?.kind == .pods {
-                    Button("Back to Pods") { model.selected = nil }
-                        .buttonStyle(SecondaryButtonStyle(theme: theme))
-                    Spacer()
-                } else {
-                    SBTextField(text: $model.search, placeholder: "Search " + model.kind.title, font: SBFont.ui(13))
-                }
-                if !model.forwards.isEmpty {
-                    Button("Ports (\(model.forwards.count))") { showForwards = true }
-                        .buttonStyle(SecondaryButtonStyle(theme: theme))
-                        .popover(isPresented: $showForwards) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                ForEach(model.forwards) { item in
-                                    HStack {
-                                        VStack(alignment: .leading) {
-                                            Text(item.label)
-                                            Text("127.0.0.1:\(item.local) → \(item.remote) · \(item.status)")
-                                                .foregroundStyle(theme.textSecondary.color)
+            if !model.showsDashboard || !model.forwards.isEmpty {
+                HStack {
+                    if model.showsDashboard { Spacer() }
+                    else if model.selected?.kind == .pods {
+                        Button("Back to Pods") { model.selected = nil }
+                            .buttonStyle(SecondaryButtonStyle(theme: theme))
+                        Spacer()
+                    } else {
+                        SBTextField(text: $model.search, placeholder: "Search " + model.kind.title, font: SBFont.ui(13))
+                    }
+                    if !model.forwards.isEmpty {
+                        Button("Ports (\(model.forwards.count))") { showForwards = true }
+                            .buttonStyle(SecondaryButtonStyle(theme: theme))
+                            .popover(isPresented: $showForwards) {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    ForEach(model.forwards) { item in
+                                        HStack {
+                                            VStack(alignment: .leading) {
+                                                Text(item.label)
+                                                Text("127.0.0.1:\(item.local) → \(item.remote) · \(item.status)")
+                                                    .foregroundStyle(theme.textSecondary.color)
+                                            }
+                                            Spacer()
+                                            Button("Remove") { model.stop(item) }
                                         }
-                                        Spacer()
-                                        Button("Remove") { model.stop(item) }
                                     }
-                                }
-                            }.padding(16).frame(width: 380)
-                        }
+                                }.padding(16).frame(width: 380)
+                            }
+                    }
                 }
             }
         }.padding(14)
@@ -210,9 +220,10 @@ struct KubernetesNavigation: View {
                     }
                 }
                 Divider().padding(.vertical, 10)
-                FormLabel("Resources").padding(.bottom, 5)
+                navRow("Dashboard", selected: model.showsDashboard) { model.showDashboard() }
+                FormLabel("Resources").padding(.top, 10).padding(.bottom, 5)
                 ForEach(KubernetesKind.allCases) { kind in
-                    navRow(kind.title, selected: kind == model.kind) { model.selectKind(kind) }
+                    navRow(kind.title, selected: !model.showsDashboard && kind == model.kind) { model.selectKind(kind) }
                 }
             }
             .padding(12)

@@ -1,0 +1,88 @@
+import Foundation
+
+struct KubernetesDashboard: Sendable {
+    struct Health: Sendable {
+        let total: Int
+        let ready: Int
+        let succeeded: Int
+        var unhealthy: Int { total - ready - succeeded }
+    }
+
+    struct Usage: Sendable {
+        let used: Double?
+        let allocatable: Double?
+
+        var percent: Double? {
+            guard let used, let allocatable, allocatable > 0 else { return nil }
+            let value = used / allocatable * 100
+            return value.isFinite ? value : nil
+        }
+    }
+
+    static let workloadKinds: [KubernetesKind] = [.deployments, .statefulSets, .daemonSets, .jobs, .cronJobs]
+
+    let nodes: Health?
+    let pods: Health?
+    let cpu: Usage
+    let memory: Usage
+    let workloads: [KubernetesKind: Int]
+    let warnings: [KubernetesResource]?
+
+    private typealias Object = [String: Any]
+
+    init(nodes: Data?, metrics: Data?, pods: Data?, events: Data?, workloads: [KubernetesKind: Int]) {
+        self.workloads = workloads
+        warnings = events.flatMap { try? KubernetesResource.warnings($0) }
+        self.pods = pods.flatMap { try? KubernetesResource.items($0) }.map { Self.health($0, pods: true) }
+        let inventory = nodes.flatMap { try? KubernetesResource.items($0) }
+        self.nodes = inventory.map { Self.health($0, pods: false) }
+
+        let capacity = inventory?.map { ($0["status"] as? Object)?["allocatable"] as? Object ?? [:] }
+        let samples = Self.samples(metrics, nodes: inventory)
+        cpu = Usage(used: Self.total(samples, "cpu"), allocatable: Self.total(capacity, "cpu"))
+        memory = Usage(used: Self.total(samples, "memory"), allocatable: Self.total(capacity, "memory"))
+    }
+
+    private static func health(_ items: [Object], pods: Bool) -> Health {
+        var ready = 0, succeeded = 0
+        for item in items {
+            let status = item["status"] as? Object ?? [:]
+            if pods, status["phase"] as? String == "Succeeded" {
+                succeeded += 1
+            } else if KubernetesResource.isReady(status),
+                      !pods || (item["metadata"] as? Object)?["deletionTimestamp"] == nil {
+                ready += 1
+            }
+        }
+        return Health(total: items.count, ready: ready, succeeded: succeeded)
+    }
+
+    // Do not divide a partial metrics sample by the entire cluster's allocatable resources.
+    private static func samples(_ data: Data?, nodes: [Object]?) -> [Object]? {
+        guard let data, let items = try? KubernetesResource.items(data) else { return nil }
+        var byName: [String: Object] = [:]
+        for item in items {
+            guard let name = (item["metadata"] as? Object)?["name"] as? String,
+                  byName[name] == nil, let usage = item["usage"] as? Object else { return nil }
+            byName[name] = usage
+        }
+        guard let nodes else { return Array(byName.values) }
+        var samples: [Object] = []
+        for node in nodes {
+            guard let name = (node["metadata"] as? Object)?["name"] as? String,
+                  let usage = byName.removeValue(forKey: name) else { return nil }
+            samples.append(usage)
+        }
+        return samples
+    }
+
+    private static func total(_ values: [Object]?, _ resource: String) -> Double? {
+        guard let values, !values.isEmpty else { return nil }
+        var total = 0.0
+        for value in values {
+            guard let raw = value[resource] as? String, let amount = KubernetesResource.quantity(raw) else { return nil }
+            total += amount
+        }
+        return total.isFinite ? total : nil
+    }
+}

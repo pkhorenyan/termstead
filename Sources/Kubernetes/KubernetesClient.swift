@@ -221,6 +221,36 @@ final class KubernetesClient: Sendable {
         return namespaces.filter(Self.validName).sorted()
     }
 
+    func dashboard(context: String) async -> KubernetesDashboard {
+        async let metrics = try? get("/apis/metrics.k8s.io/v1beta1/nodes", context: context, timeout: 5)
+        var lists: [KubernetesKind: Data] = [:]
+        var workloads: [KubernetesKind: Int] = [:]
+        // Each request starts a kubectl process. Bound the fan-out while keeping RBAC failures independent.
+        await withTaskGroup(of: (KubernetesKind, Data?).self) { group in
+            var requests = ([.nodes, .pods, .events] + KubernetesDashboard.workloadKinds).makeIterator()
+            func enqueue() {
+                guard !Task.isCancelled, let kind = requests.next() else { return }
+                group.addTask {
+                    let filter = kind == .events ? "?fieldSelector=type%3DWarning" : ""
+                    let data = try? await self.get("\(kind.api)/\(kind.rawValue)\(filter)", context: context, timeout: 5)
+                    return (kind, data)
+                }
+            }
+            for _ in 0..<3 { enqueue() }
+            while let (kind, result) = await group.next() {
+                enqueue()
+                guard let result else { continue }
+                if KubernetesDashboard.workloadKinds.contains(kind) {
+                    workloads[kind] = try? KubernetesResource.items(result).count
+                } else {
+                    lists[kind] = result
+                }
+            }
+        }
+        return await KubernetesDashboard(nodes: lists[.nodes], metrics: metrics, pods: lists[.pods],
+                                         events: lists[.events], workloads: workloads)
+    }
+
     func resources(_ kind: KubernetesKind, context: String, namespace: String?) async throws -> [KubernetesResource] {
         var path = ""
         if let namespace, kind.namespaced {

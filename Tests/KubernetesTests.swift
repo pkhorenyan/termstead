@@ -190,6 +190,76 @@ struct KubernetesTests {
         #expect(!partial.sections.contains { $0.id == "metrics" })
     }
 
+    @Test func dashboardAggregatesClusterHealthAndOrdersWarningsByLatestOccurrence() {
+        let nodes = Data("""
+        {"items":[
+          {"metadata":{"name":"a"},"status":{"allocatable":{"cpu":"1500m","memory":"1Gi"},
+            "conditions":[{"type":"Ready","status":"True"}]}},
+          {"metadata":{"name":"b"},"status":{"allocatable":{"cpu":"2500m","memory":"3072Mi"},
+            "conditions":[{"type":"Ready","status":"Unknown"}]}}
+        ]}
+        """.utf8)
+        let metrics = Data("""
+        {"items":[
+          {"metadata":{"name":"b"},"usage":{"cpu":"500000000n","memory":"524288Ki"}},
+          {"metadata":{"name":"a"},"usage":{"cpu":"500m","memory":"512Mi"}}
+        ]}
+        """.utf8)
+        let pods = Data("""
+        {"items":[
+          {"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}},
+          {"status":{"phase":"Running","conditions":[{"type":"Ready","status":"False"}]}},
+          {"status":{"phase":"Succeeded"}}
+        ]}
+        """.utf8)
+        let events = Data("""
+        {"items":[
+          {"type":"Warning","metadata":{"name":"a"},"lastTimestamp":"2026-12-01T10:00:00Z"},
+          {"type":"Normal","metadata":{"name":"b"}},
+          {"type":"Warning","metadata":{"name":"c"},"series":{"lastObservedTime":"2026-12-01T11:00:00Z"}}
+        ]}
+        """.utf8)
+        let dashboard = KubernetesDashboard(nodes: nodes, metrics: metrics, pods: pods, events: events,
+                                            workloads: [.deployments: 2])
+        #expect(dashboard.nodes?.total == 2)
+        #expect(dashboard.nodes?.ready == 1)
+        #expect(dashboard.cpu.used == 1)
+        #expect(dashboard.cpu.allocatable == 4)
+        #expect(dashboard.cpu.percent == 25)
+        #expect(dashboard.memory.used == 1_073_741_824)
+        #expect(dashboard.memory.percent == 25)
+        #expect(dashboard.pods?.ready == 1)
+        #expect(dashboard.pods?.succeeded == 1)
+        #expect(dashboard.pods?.unhealthy == 1)
+        #expect(dashboard.warnings?.map(\.name) == ["c", "a"])
+    }
+
+    @Test func dashboardDistinguishesMissingAccessAndIncompleteSamplesFromZero() {
+        let nodes = Data("""
+        {"items":[{"metadata":{"name":"a"},"status":{"allocatable":{"cpu":"2"}}},
+                  {"metadata":{"name":"b"},"status":{"allocatable":{"cpu":"2"}}}]}
+        """.utf8)
+        let metrics = Data(#"{"items":[{"metadata":{"name":"a"},"usage":{"cpu":"0"}}]}"#.utf8)
+        let empty = Data(#"{"items":[]}"#.utf8)
+        let partial = KubernetesDashboard(nodes: nodes, metrics: metrics, pods: nil, events: empty,
+                                          workloads: [.jobs: 0])
+        #expect(partial.cpu.allocatable == 4)
+        #expect(partial.cpu.used == nil)
+        #expect(partial.cpu.percent == nil)
+        #expect(partial.pods == nil)
+        #expect(partial.workloads[.jobs] == 0)
+        #expect(partial.workloads[.deployments] == nil)
+        #expect(partial.warnings?.isEmpty == true)
+
+        let restricted = KubernetesDashboard(nodes: nil, metrics: metrics, pods: empty, events: nil, workloads: [:])
+        #expect(restricted.nodes == nil)
+        #expect(restricted.cpu.used == 0)
+        #expect(restricted.cpu.percent == nil)
+        #expect(restricted.memory.used == nil)
+        #expect(restricted.pods?.total == 0)
+        #expect(restricted.warnings == nil)
+    }
+
     @Test func servicePortsAreTheTcpServicePorts() throws {
         let data = Data("""
         {"items":[{"metadata":{"name":"web","namespace":"tools"},

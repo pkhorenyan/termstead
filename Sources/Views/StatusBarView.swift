@@ -27,8 +27,7 @@ struct StatusBarView: View {
                     }
                 }
 
-                Text(tab.kubernetes?.context.map { "\($0.cluster) · \($0.name) · \(tab.kubernetes?.namespace ?? "All namespaces")" }
-                     ?? "\(tab.address) · \(tab.keyDescription)")
+                Text(tab.kubernetes?.location ?? "\(tab.address) · \(tab.keyDescription)")
                     .font(SBFont.mono(11.5))
                     .lineLimit(1)
                     .truncationMode(.middle)

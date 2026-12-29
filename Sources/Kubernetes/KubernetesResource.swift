@@ -75,6 +75,24 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         return rows.sorted { ($0.namespace, $0.name) < ($1.namespace, $1.name) }
     }
 
+    static func warnings(_ data: Data) throws -> [KubernetesResource] {
+        let now = Date()
+        return try items(data).filter { $0["type"] as? String == "Warning" }
+            .sorted { (eventTime($0) ?? "") > (eventTime($1) ?? "") }
+            .map { try KubernetesResource($0, kind: .events, now: now, usage: [:]) }
+    }
+
+    private static func eventTime(_ item: Object) -> String? {
+        (item["series"] as? Object)?["lastObservedTime"] as? String
+            ?? item["lastTimestamp"] as? String ?? item["eventTime"] as? String
+            ?? (item["metadata"] as? Object)?["creationTimestamp"] as? String
+    }
+
+    static func isReady(_ status: [String: Any]) -> Bool {
+        let conditions = status["conditions"] as? [Object] ?? []
+        return conditions.contains { $0["type"] as? String == "Ready" && $0["status"] as? String == "True" }
+    }
+
     private init(_ item: Object, kind: KubernetesKind, now: Date, usage: [String: Object]) throws {
         guard let metadata = item["metadata"] as? Object, let name = metadata["name"] as? String else {
             throw KubernetesError.invalidResponse
@@ -86,8 +104,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         let uid = metadata["uid"] as? String ?? "\(kind.rawValue)/\(namespace)/\(name)"
         id = uid
         let creation = metadata["creationTimestamp"] as? String
-        let lastEvent = item["lastTimestamp"] as? String ?? item["eventTime"] as? String
-        age = Self.age(of: kind == .events ? lastEvent ?? creation : creation, now: now)
+        age = Self.age(of: kind == .events ? Self.eventTime(item) : creation, now: now)
 
         let spec = item["spec"] as? Object ?? [:]
         let state = item["status"] as? Object ?? [:]
@@ -162,8 +179,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             let capacity = state["capacity"] as? Object
             detail = [capacity?["storage"], spec["storageClassName"]].compactMap { $0 as? String }.joined(separator: " · ")
         case .nodes:
-            let ready = conditions.first { $0["type"] as? String == "Ready" }
-            status = ready?["status"] as? String == "True" ? "Ready" : "NotReady"
+            status = Self.isReady(state) ? "Ready" : "NotReady"
             detail = (state["nodeInfo"] as? Object)?["kubeletVersion"] as? String ?? ""
         case .events:
             status = item["type"] as? String ?? "Event"
@@ -179,31 +195,37 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         var total = 0.0
         for container in containers {
             guard let usage = container["usage"] as? Object, let raw = usage[resource] as? String else { return "" }
-            let suffix = raw.reversed().prefix(while: \.isLetter).reversed()
-            guard let number = Double(raw.dropLast(suffix.count)), number >= 0 else { return "" }
-            let scale: Double
-            switch String(suffix) {
-            case "n": scale = 1e-9
-            case "u": scale = 1e-6
-            case "m": scale = 1e-3
-            case "": scale = 1
-            case "k": scale = 1e3
-            case "M": scale = 1e6
-            case "G": scale = 1e9
-            case "T": scale = 1e12
-            case "Ki": scale = 1024
-            case "Mi": scale = 1048576
-            case "Gi": scale = 1073741824
-            case "Ti": scale = 1099511627776
-            default: return ""
-            }
-            total += number * scale
+            guard let value = quantity(raw) else { return "" }
+            total += value
         }
         let value = resource == "cpu" ? total * 1000 : total / 1048576
         guard value.isFinite else { return "" }
         let display = value > 0 && value < 0.01 ? "<0.01" :
             value.formatted(.number.locale(Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.fractionLength(0...2)))
         return display + (resource == "cpu" ? "m" : "Mi")
+    }
+
+    static func quantity(_ raw: String) -> Double? {
+        let suffix = raw.reversed().prefix(while: \.isLetter).reversed()
+        guard let number = Double(raw.dropLast(suffix.count)), number >= 0 else { return nil }
+        let scale: Double
+        switch String(suffix) {
+        case "n": scale = 1e-9
+        case "u": scale = 1e-6
+        case "m": scale = 1e-3
+        case "": scale = 1
+        case "k": scale = 1e3
+        case "M": scale = 1e6
+        case "G": scale = 1e9
+        case "T": scale = 1e12
+        case "Ki": scale = 1024
+        case "Mi": scale = 1048576
+        case "Gi": scale = 1073741824
+        case "Ti": scale = 1099511627776
+        default: return nil
+        }
+        let value = number * scale
+        return value.isFinite ? value : nil
     }
 
     private static func age(of timestamp: String?, now: Date) -> String {

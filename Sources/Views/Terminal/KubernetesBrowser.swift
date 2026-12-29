@@ -9,6 +9,9 @@ final class KubernetesBrowser {
     private(set) var namespaces: [String] = []
     private(set) var namespace: String?
     private(set) var kind: KubernetesKind = .pods
+    private(set) var showsDashboard = true
+    private(set) var dashboard: KubernetesDashboard?
+    private(set) var updatedAt: Date?
     private(set) var resources: [KubernetesResource] = []
     private(set) var revision = 0
     private(set) var loading = false
@@ -19,6 +22,12 @@ final class KubernetesBrowser {
     var operationError: String?
     @ObservationIgnored private var request: Task<Void, Never>?
     @ObservationIgnored private var namespaceRequest: Task<Void, Never>?
+
+    var location: String? {
+        guard let context else { return nil }
+        let scope = showsDashboard || !kind.namespaced ? "Cluster" : namespace ?? "All namespaces"
+        return "\(context.cluster) · \(context.name) · \(scope)"
+    }
 
     func open(account: String, keychain: KeychainStore, lab: String?) {
         loading = true
@@ -49,6 +58,7 @@ final class KubernetesBrowser {
         namespaces = [value.namespace]
         namespace = value.namespace
         kind = .pods
+        showsDashboard = true
         namespaceRequest?.cancel()
         namespaceRequest = Task {
             let names = try? await client.namespaces(context: value.name)
@@ -63,7 +73,14 @@ final class KubernetesBrowser {
         reload(reset: true)
     }
 
-    func selectKind(_ value: KubernetesKind) {
+    func showDashboard() {
+        showsDashboard = true
+        reload(reset: true)
+    }
+
+    func selectKind(_ value: KubernetesKind, allNamespaces: Bool = false) {
+        showsDashboard = false
+        if allNamespaces { namespace = nil }
         kind = value
         reload(reset: true)
     }
@@ -75,10 +92,20 @@ final class KubernetesBrowser {
             search = ""
             resources = []
             selected = nil
+            dashboard = nil
+            updatedAt = nil
         }
         loading = true
         error = nil
         request = Task {
+            if showsDashboard {
+                let result = await client.dashboard(context: context.name)
+                guard !Task.isCancelled else { return }
+                dashboard = result
+                updatedAt = Date()
+                loading = false
+                return
+            }
             do {
                 let rows = try await client.resources(kind, context: context.name, namespace: namespace)
                 guard !Task.isCancelled else { return }

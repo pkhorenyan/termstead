@@ -1,4 +1,5 @@
 """Loopback-only Kubernetes API fixture for the lab-kubernetes session."""
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from urllib.parse import urlsplit
@@ -33,17 +34,39 @@ def metrics(name, namespace):
             "containers": [{"name": "app", "usage": {"cpu": "42m", "memory": "86Mi"}}]}
 
 
+def workload(kind, namespace):
+    name, spec, status = {
+        "deployments": ("web", {"replicas": 1}, {"readyReplicas": 1}),
+        "statefulsets": ("db", {"replicas": 1}, {"readyReplicas": 1}),
+        "daemonsets": ("agent", {}, {"desiredNumberScheduled": 2, "numberReady": 2}),
+        "jobs": ("export", {}, {"succeeded": 1, "conditions": [{"type": "Complete", "status": "True"}]}),
+        "cronjobs": ("backup", {"schedule": "0 3 * * *"}, {}),
+    }[kind]
+    return {"metadata": {"name": name, "namespace": namespace}, "spec": spec, "status": status}
+
+
 class API(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         parts = path.split("/")
-        namespace = parts[4] if len(parts) > 5 and parts[3] == "namespaces" else None
+        namespace = parts[parts.index("namespaces") + 1] if "namespaces" in parts[:-1] else None
         namespaces = ["default", "tools", "monitoring"]
+        nodes = ["lab-node-01", "lab-node-02"]
         if path == "/api/v1/namespaces":
             items = [{"metadata": {"name": name}} for name in namespaces]
+        elif path == "/api/v1/nodes":
+            items = [{"metadata": {"name": name},
+                      "status": {"conditions": [{"type": "Ready", "status": "True"}],
+                                 "allocatable": {"cpu": "4", "memory": "8Gi"},
+                                 "nodeInfo": {"kubeletVersion": "v1.34.0"}}} for name in nodes]
+        elif path == "/apis/metrics.k8s.io/v1beta1/nodes":
+            items = [{"metadata": {"name": name}, "usage": {"cpu": cpu, "memory": memory}}
+                     for name, cpu, memory in zip(nodes, ["1200000000n", "800m"], ["3Gi", "2048Mi"])]
+        elif parts[-1] in ("deployments", "statefulsets", "daemonsets", "jobs", "cronjobs"):
+            selected = namespaces if parts[-1] == "deployments" else ["tools"]
+            items = [workload(parts[-1], ns) for ns in selected if namespace in (None, ns)]
         elif path.startswith("/apis/metrics.k8s.io/") and path.endswith("/pods"):
-            selected = parts[5] if "namespaces" in parts else None
-            items = [metrics(name, ns) for ns in namespaces if selected in (None, ns)
+            items = [metrics(name, ns) for ns in namespaces if namespace in (None, ns)
                      for name in ("web", "worker")]
         elif path.endswith("/pods"):
             items = [pod(name, ns, ready) for ns in namespaces if namespace in (None, ns)
@@ -56,10 +79,13 @@ class API(BaseHTTPRequestHandler):
             self.reply(json.dumps(pod(parts[-1], namespace, parts[-1] == "web")), "application/json")
             return
         elif path.endswith("/events"):
-            items = [{"metadata": {"name": "worker.1", "namespace": namespace},
-                      "involvedObject": {"uid": f"{namespace}-worker", "name": "worker", "kind": "Pod"},
+            now = datetime.now(timezone.utc)
+            items = [{"metadata": {"name": "worker.1", "namespace": ns},
+                      "involvedObject": {"uid": f"{ns}-worker", "name": "worker", "kind": "Pod"},
+                      "lastTimestamp": (now - timedelta(minutes=i + 1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
                       "type": "Warning", "reason": "BackOff", "count": 3,
-                      "message": "Back-off restarting failed container app"}]
+                      "message": "Back-off restarting failed container app"}
+                     for i, ns in enumerate(namespaces) if namespace in (None, ns)]
         elif path.endswith("/log"):
             self.reply("Starting application\nListening on port 8080\n", "text/plain")
             return
