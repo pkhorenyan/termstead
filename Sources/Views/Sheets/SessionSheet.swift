@@ -213,25 +213,33 @@ struct SessionSheet: View {
             HStack(alignment: .top, spacing: 28) {
                 connectionColumn.frame(width: Self.columnWidth)
 
-                // The jump chain is the only part that grows without bound, so
-                // this column scrolls instead of stretching the sheet past the
-                // window and taking the footer buttons with it.
-                //
-                // The bar's lane is taken out of the right margin: the fields
-                // keep a fixed width, and the scroll view is one lane wider.
-                // A legacy scroller takes its lane only on overflow. Match the
-                // document width to the viewport so AppKit never centres it.
-                ScrollView {
-                    authenticationColumn
-                        .frame(width: Self.rightColumnWidth, alignment: .leading)
-                        .onGeometryChange(for: Bool.self, of: { [height = Self.columnHeight] in
-                            $0.size.height > height
-                        }) {
-                            settingsOverflow = $0
+                Group {
+                    if kind == .kubernetes {
+                        // The editor owns scrolling, including wheel and trackpad gestures.
+                        KubeconfigEditor(text: $kubeconfig, error: $kubeError)
+                            .frame(width: Self.rightColumnWidth, height: Self.columnHeight)
+                    } else {
+                        // The jump chain is the only part that grows without bound, so
+                        // this column scrolls instead of stretching the sheet past the
+                        // window and taking the footer buttons with it.
+                        //
+                        // The bar's lane is taken out of the right margin: the fields
+                        // keep a fixed width, and the scroll view is one lane wider.
+                        // A legacy scroller takes its lane only on overflow. Match the
+                        // document width to the viewport so AppKit never centres it.
+                        ScrollView {
+                            authenticationColumn
+                                .frame(width: Self.rightColumnWidth, alignment: .leading)
+                                .onGeometryChange(for: Bool.self, of: { [height = Self.columnHeight] in
+                                    $0.size.height > height
+                                }) {
+                                    settingsOverflow = $0
+                                }
+                                .frame(width: Self.rightColumnWidth + (settingsOverflow ? 0 : SlimScroller.lane),
+                                       alignment: .leading)
+                                .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
                         }
-                        .frame(width: Self.rightColumnWidth + (settingsOverflow ? 0 : SlimScroller.lane),
-                               alignment: .leading)
-                        .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
+                    }
                 }
                 .frame(width: Self.rightColumnWidth + SlimScroller.lane, alignment: .leading)
             }
@@ -760,10 +768,7 @@ struct SessionSheet: View {
 
     @ViewBuilder
     private var authenticationColumn: some View {
-        if kind == .kubernetes {
-            KubeconfigEditor(text: $kubeconfig, error: $kubeError)
-                .frame(height: Self.columnHeight)
-        } else if kind == .serial {
+        if kind == .serial {
             serialColumn
         } else if kind == .s3 {
             s3Fields

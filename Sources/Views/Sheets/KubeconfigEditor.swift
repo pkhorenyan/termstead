@@ -72,6 +72,8 @@ private struct ConfigTextView: NSViewRepresentable {
         let editor = NSTextView(frame: NSRect(origin: .zero, size: scroll.contentSize), textContainer: container)
         editor.drawsBackground = false
         editor.autoresizingMask = [.width]
+        editor.minSize = .zero
+        editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         editor.isVerticallyResizable = true
         editor.isHorizontallyResizable = false
         editor.textContainer?.widthTracksTextView = true
@@ -109,6 +111,7 @@ private struct ConfigTextView: NSViewRepresentable {
             editor.typingAttributes = [.font: font, .foregroundColor: color]
             if editor.string != text { editor.string = text }
             editor.setTextColor(color, range: NSRange(location: 0, length: (text as NSString).length))
+            if let container = editor.textContainer { editor.layoutManager?.ensureLayout(for: container) }
         }
         scroll.backgroundColor = editor.backgroundColor
         (scroll.verticalScroller as? SlimScroller)?.updateKnobColor(
