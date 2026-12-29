@@ -172,7 +172,16 @@ struct KubernetesPane: View {
             if model.kind.namespaced && model.namespace == nil {
                 column(resource?.namespace, "Namespace", width: 100)
             }
-            column(resource?.status, "Status", width: 128)
+            if let resource, resource.kind == .pods {
+                HStack(spacing: 6) {
+                    StatusDot(color: podColor(resource, theme: theme))
+                    Text(resource.status)
+                }
+                .frame(width: 128, alignment: .leading)
+                .help(resource.status)
+            } else {
+                column(resource?.status, "Status", width: 128)
+            }
             if model.kind == .pods {
                 column(resource?.ready, "Ready", width: 50)
                 column(resource?.restarts, "Restarts", width: 58)
@@ -194,6 +203,18 @@ struct KubernetesPane: View {
     }
 
 }
+
+private func podColor(_ pod: KubernetesResource, theme: Theme) -> Color {
+    switch pod.status {
+    case "Running":
+        return (pod.ready == "\(pod.containers.count)/\(pod.containers.count)" ? theme.accent : theme.ansiYellow).color
+    case "Succeeded", "Completed": return theme.ansiBlue.color
+    case "Pending", "ContainerCreating", "PodInitializing": return theme.ansiYellow.color
+    case "Unknown", "Terminating": return theme.textFaint.color
+    default: return theme.ansiRed.color
+    }
+}
+
 
 struct KubernetesNavigation: View {
     @Environment(\.theme) private var theme
@@ -263,9 +284,12 @@ private struct KubernetesActions: View {
                 Button { model.selected = nil } label: { Image(systemName: "xmark") }
                     .buttonStyle(IconButtonStyle(theme: theme))
             }
-            Text([resource.namespace, resource.status, resource.detail].filter { !$0.isEmpty }.joined(separator: " · "))
-                .foregroundStyle(theme.textSecondary.color)
-                .lineLimit(3).textSelection(.enabled)
+            HStack(spacing: 6) {
+                if resource.kind == .pods { StatusDot(color: podColor(resource, theme: theme)) }
+                Text([resource.namespace, resource.status, resource.detail].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .foregroundStyle(theme.textSecondary.color)
+                    .lineLimit(3).textSelection(.enabled)
+            }
             HStack {
                 if resource.kind == .pods {
                     if resource.containers.count > 1 {

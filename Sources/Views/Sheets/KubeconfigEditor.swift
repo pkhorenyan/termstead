@@ -17,6 +17,16 @@ struct KubeconfigEditor: View {
             ConfigTextView(text: $text)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.border.color))
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty {
+                        Text("Paste kubeconfig here…")
+                            .font(SBFont.mono(12))
+                            .foregroundStyle(theme.textFaint.color)
+                            .padding(.leading, 34)
+                            .padding(.top, 10)
+                            .allowsHitTesting(false)
+                    }
+                }
             Text("Use a self-contained kubeconfig with a token or embedded certificates.")
                 .font(SBFont.ui(12))
                 .foregroundStyle(theme.textSecondary.color)
@@ -35,6 +45,7 @@ struct KubeconfigEditor: View {
                 return
             }
             text = config
+            error = nil
         } catch {
             self.error = "Could not read the selected file."
         }
@@ -109,7 +120,11 @@ private struct ConfigTextView: NSViewRepresentable {
             editor.font = font
             editor.textColor = color
             editor.typingAttributes = [.font: font, .foregroundColor: color]
-            if editor.string != text { editor.string = text }
+            if editor.string != text {
+                editor.string = text
+                editor.setSelectedRange(NSRange(location: 0, length: 0))
+                editor.scrollRangeToVisible(NSRange(location: 0, length: 0))
+            }
             editor.setTextColor(color, range: NSRange(location: 0, length: (text as NSString).length))
             if let container = editor.textContainer { editor.layoutManager?.ensureLayout(for: container) }
         }
