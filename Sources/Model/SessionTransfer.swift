@@ -110,7 +110,9 @@ enum SessionTransfer {
         for session in snapshot.sessions {
             guard let identity = session.persistentID else { continue }
             var wanted: [SessionArchive.Credential] = []
-            if session.kind == .s3 {
+            if session.kind == .kubernetes {
+                wanted.append(.init(sessionID: identity, role: "kubeconfig", value: ""))
+            } else if session.kind == .s3 {
                 wanted.append(.init(sessionID: identity, role: "s3Secret", value: ""))
                 wanted.append(.init(sessionID: identity, role: "s3Token", value: ""))
             } else if session.kind != .telnet && session.kind != .serial && session.vault == nil {

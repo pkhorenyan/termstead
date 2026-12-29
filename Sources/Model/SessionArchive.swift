@@ -196,6 +196,11 @@ enum SessionArchive {
                   let identity = session.persistentID, identities.insert(identity).inserted else {
                 throw Problem.invalid("Invalid or duplicate session settings.")
             }
+            if session.kind == .kubernetes {
+                guard session.jumps.isEmpty, session.forwards.isEmpty, session.vault == nil else {
+                    throw Problem.invalid("Invalid Kubernetes settings.")
+                }
+            }
             if session.kind == .serial {
                 guard SerialOptions.validPath(session.host), session.serialOptions?.valid == true,
                       session.jumps.isEmpty, session.vault == nil else {
@@ -255,7 +260,7 @@ enum SessionArchive {
         var accounts: [String: String] = [:]
         let credentials = try doc.credentials.filter { credential in
             guard ["password", "keyPassphrase", "hopPassword", "hopKeyPassphrase", "vncFilePassword", "vncFileKeyPassphrase",
-                   "s3Secret", "s3Token"].contains(credential.role) else { return false }
+                   "s3Secret", "s3Token", "kubeconfig"].contains(credential.role) else { return false }
             // Passwords belonging to an unsupported protocol are skipped too.
             guard let session = known[credential.sessionID] else {
                 if !unsupported.isEmpty { return false }
@@ -274,11 +279,13 @@ enum SessionArchive {
 
     static func credentialAccount(_ credential: Credential, session: Session) -> String? {
         switch credential.role {
+        case "kubeconfig" where credential.hopID == nil && session.kind == .kubernetes:
+            return session.persistentID.map(SessionKind.kubeconfigAccount)
         case "s3Secret" where credential.hopID == nil && session.kind == .s3:
             return session.persistentID.map(S3Options.secretAccount)
         case "s3Token" where credential.hopID == nil && session.kind == .s3:
             return session.persistentID.map(S3Options.tokenAccount)
-        case "password" where credential.hopID == nil && session.kind != .s3 && session.kind != .serial && session.vault == nil:
+        case "password" where credential.hopID == nil && session.kind != .kubernetes && session.kind != .s3 && session.kind != .serial && session.vault == nil:
             return SSHLaunch.sessionPasswordAccount(session.id)
         case "vncFilePassword" where credential.hopID == nil && session.kind == .vnc &&
             session.vnc.fileAccess?.auth == .password:

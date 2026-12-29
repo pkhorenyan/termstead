@@ -19,6 +19,13 @@ For a manual launch from another working directory use an absolute app path.
 A launch without development flags opens the real session tree. Only use
 that mode when testing the installed user experience intentionally.
 
+## Kubernetes
+
+`make setup` downloads pinned macOS kubectl binaries, checks their SHA-256
+digests and combines them into a universal executable in `Vendor/kubectl`.
+The app target embeds and signs it in Contents/MacOS. Run setup before
+building directly in Xcode. No system-installed kubectl is required.
+
 ## Dependencies
 
 - **SwiftTerm is vendored** in `Vendor/SwiftTerm` — 1.11.2, the library

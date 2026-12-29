@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  A native macOS SSH, SFTP, S3, RDP, VNC, Telnet and Serial client for people who keep a lot of servers
+  A native macOS SSH, SFTP, S3, RDP, VNC, Telnet, Serial and Kubernetes client for people who keep a lot of servers
   in their head — sessions in a tree, jump hosts, SFTP next to the terminal,
   remote desktops in tabs, your Mac's own shell beside them, and passwords in
   the macOS Keychain. Built for anyone coming
@@ -94,6 +94,11 @@
   into Explorer and back — a Mac folder can be shared as a drive, and
   Ctrl+Alt+Del and the Windows key are in the Session menu. The server's certificate is checked as a browser would, and
   one you have not seen before is asked about in the tab.
+- **Kubernetes.** Choose or paste a self-contained kubeconfig. Switch clusters,
+  contexts and namespaces, inspect workloads and events, read pod logs, open
+  a container shell or forward a local port. Termstead includes kubectl.
+  Use embedded certificates or a token. External authentication plugins
+  and file references are currently unsupported.
 - **Serial consoles.** Choose **Serial** and select a device such as
   `/dev/cu.usbserial…`. Match the baud rate, line format and flow control
   to your device. Choose CR, LF or CRLF for Enter. The tab menu includes

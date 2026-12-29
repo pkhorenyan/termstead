@@ -18,11 +18,17 @@ struct StatusBarView: View {
                 let groupTextColor = GroupColor.rgb(for: colorID, on: theme)
 
                 HStack(spacing: 6) {
-                    StatusDot(color: tab.state.isRunning ? theme.accent.color : theme.ansiRed.color)
-                    Text(stateLabel(tab.state))
+                    if let browser = tab.kubernetes, browser.loading || browser.error != nil {
+                        StatusDot(color: browser.loading ? theme.textFaint.color : theme.ansiRed.color)
+                        Text(browser.loading ? "Loading" : "Request failed")
+                    } else {
+                        StatusDot(color: tab.state.isRunning ? theme.accent.color : theme.ansiRed.color)
+                        Text(stateLabel(tab.state))
+                    }
                 }
 
-                Text("\(tab.address) · \(tab.keyDescription)")
+                Text(tab.kubernetes?.context.map { "\($0.cluster) · \($0.name) · \(tab.kubernetes?.namespace ?? "All namespaces")" }
+                     ?? "\(tab.address) · \(tab.keyDescription)")
                     .font(SBFont.mono(11.5))
                     .lineLimit(1)
                     .truncationMode(.middle)

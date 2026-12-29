@@ -15,3 +15,4 @@ Config/Signing.local.xcconfig
 Vendor/rdp/
 # The VNC engine's C library: scripts/build-vnc-deps.sh
 Vendor/vnc/
+Vendor/kubectl/

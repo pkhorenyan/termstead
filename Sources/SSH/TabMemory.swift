@@ -46,7 +46,7 @@ struct TabMemory: Codable, Equatable, Sendable {
     init(_ store: ConnectionStore) {
         // A tunnel connection shown as a tab is no shell to reopen: port
         // forwarding is started by hand, and would come back as a terminal.
-        let all = store.connections.filter { !$0.isTunnelOnly }
+        let all = store.connections.filter { !$0.isTunnelOnly && $0.kubernetesShell == nil }
         workspaceID = store.workspaceID
         tabs = all.map { connection in
             var tab = connection.isLocalShell ? Tab(local: true)

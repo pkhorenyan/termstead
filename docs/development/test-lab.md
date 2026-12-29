@@ -94,3 +94,18 @@ app in front.
   A region capture pulls in whatever else is on screen. Note that `sips
   --cropOffset` is measured from the centre, not the top-left, so it is a poor
   tool for cropping a screenshot.
+
+
+## Kubernetes
+
+Run `python3 TestLab/kubernetes.py` and open the sample session
+`lab-kubernetes`. The loopback fixture serves namespaces, pods, services and
+logs. Switch between the two sample contexts and choose All namespaces to
+check the namespace column. Use a real test cluster for exec and port forwarding.
+
+The session form validates a self-contained kubeconfig locally before saving
+it in Keychain under the session UUID. The browser uses a private temporary
+copy with the bundled kubectl and calls Kubernetes API paths via `get --raw`.
+The working directory is removed on normal termination. A crash may leave it
+until system cleanup. Use only a trusted config. External files and credential
+plugins are rejected. Port forwards bind to loopback and stop on tab closure.

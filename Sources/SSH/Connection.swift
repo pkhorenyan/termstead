@@ -677,6 +677,28 @@ final class Connection: Identifiable {
         browser?.stop()
     }
 
+    private(set) var kubernetes: KubernetesBrowser?
+    @ObservationIgnored private(set) var kubernetesShell: KubernetesCommand?
+
+    func startKubernetes(lab: String?) {
+        let browser = KubernetesBrowser()
+        kubernetes = browser
+        guard let sessionIdentity else { return }
+        let account = SessionKind.kubeconfigAccount(sessionIdentity)
+        browser.open(account: account, keychain: keychain, lab: lab)
+    }
+
+    func startKubernetesShell(_ command: KubernetesCommand) {
+        guard !didClose else { return }
+        kubernetesShell = command
+        reconnectsAutomatically = false
+        state = .running
+        let environment = command.environment.map { "\($0.key)=\($0.value)" }
+        terminalView.startProcess(executable: command.executable, args: command.arguments,
+                                  environment: environment, execName: "kubectl")
+        watchForExit(of: terminalView.process.shellPid)
+    }
+
     /// The user's login shell, in their home folder, as Terminal starts it:
     /// a leading "-" in its name makes it a login shell, which reads the
     /// profile — the app's own environment, from Finder, has no `PATH` of
@@ -761,6 +783,10 @@ final class Connection: Identifiable {
     func restart(automatically: Bool = false) {
         reconnect?.cancel()
         reconnect = nil
+        if let kubernetesShell {
+            if !state.isRunning { startKubernetesShell(kubernetesShell) }
+            return
+        }
         if let serialSession {
             guard !state.isRunning else { return }
             terminalView.feed(text: "\r\n")
@@ -838,6 +864,8 @@ final class Connection: Identifiable {
     /// Ends the process and cleans up; the tab is going away.
     func close() {
         didClose = true
+        kubernetes?.close()
+        kubernetes = nil
         preparationTask?.cancel()
         s3Login?.cancel()
         reconnect?.cancel()

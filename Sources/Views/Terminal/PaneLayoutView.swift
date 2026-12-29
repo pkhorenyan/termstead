@@ -220,7 +220,17 @@ struct PaneView: View {
     @ViewBuilder
     private var paneContent: some View {
 
-            if let connection = connectionStore.active(in: pane), let desktop = connection.desktop {
+            if let connection = connectionStore.active(in: pane), let cluster = connection.kubernetes {
+                KubernetesPane(model: cluster, openShell: { command, title in
+                    let tab = Connection(sessionID: nil, title: title, address: title,
+                                         keyDescription: "Kubernetes", kind: .ssh)
+                    connectionStore.add(tab)
+                    tab.startKubernetesShell(command)
+                }, settings: {
+                    if let id = connection.sessionID { appState.route = .sessionSettings(id: id) }
+                })
+                .onTapGesture { connectionStore.focus(pane: pane) }
+            } else if let connection = connectionStore.active(in: pane), let desktop = connection.desktop {
                 RDPPane(connection: connection, desktop: desktop, theme: theme,
                         font: themeStore.terminalFont(size: connection.fontSize),
                         takesFocus: isFocused,

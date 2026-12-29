@@ -325,7 +325,8 @@ final class ConnectionStore {
     }
 
     func supportsBroadcastInput(in pane: Int) -> Bool {
-        active(in: pane)?.kind.hasTerminal == true && active(in: pane)?.kind != .serial
+        guard let tab = active(in: pane) else { return false }
+        return tab.kind.hasTerminal && tab.kind != .serial && tab.kubernetesShell == nil
     }
 
     func toggleBroadcast() {
@@ -450,6 +451,10 @@ final class ConnectionStore {
     private func start(_ connection: Connection, session: Session, in store: SessionStore,
                        oneTimePassword: String?) {
         // Before it starts, so the log has the login too.
+        if session.kind == .kubernetes {
+            connection.startKubernetes(lab: SessionStore.kubeconfigForLab(session))
+            return
+        }
         if session.kind == .s3 {
             do {
                 let tunnel = session.jumps.isEmpty ? nil : try Self.tunnelPlan(for: session, in: store)
@@ -831,6 +836,7 @@ final class ConnectionStore {
             return session.kind.label + (vault.signsKey ? " · Vault SSH Cert" : " · Vault")
         }
         return switch (session.kind, session.auth) {
+        case (.kubernetes, _): "Cluster"
         case (.s3, _): "S3 · " + (session.s3Options?.region ?? "us-east-1")
         case (.rdp, _): "RDP"
         case (.vnc, _): "VNC"

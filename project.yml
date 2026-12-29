@@ -31,6 +31,16 @@ targets:
   Termstead:
     type: application
     platform: macOS
+    postBuildScripts:
+      - name: Embed kubectl
+        inputFiles:
+          - $(SRCROOT)/Vendor/kubectl/kubectl
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/kubectl
+        script: |
+          set -eu
+          install -m 755 "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
+          codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --options runtime "$SCRIPT_OUTPUT_FILE_0"
     sources:
       - path: Sources
       - path: Shared

@@ -122,7 +122,7 @@ struct PortForward: Identifiable, Hashable, Codable, Sendable {
 
 /// What a session opens: a terminal, a file browser, or a remote desktop.
 enum SessionKind: String, CaseIterable, Identifiable, Hashable, Codable, Sendable {
-    case ssh, sftp, rdp, telnet, vnc, s3, serial
+    case ssh, sftp, rdp, telnet, vnc, s3, serial, kubernetes
 
     var id: String { rawValue }
     var label: String {
@@ -130,6 +130,7 @@ enum SessionKind: String, CaseIterable, Identifiable, Hashable, Codable, Sendabl
         case .ssh: "SSH"
         case .sftp: "SFTP"
         case .serial: "Serial"
+        case .kubernetes: "Kubernetes"
         case .s3: "S3"
         case .rdp: "RDP"
         case .telnet: "Telnet"
@@ -140,7 +141,7 @@ enum SessionKind: String, CaseIterable, Identifiable, Hashable, Codable, Sendabl
         switch self {
         case .ssh, .sftp: 22
         case .serial: 22
-        case .s3: 443
+        case .s3, .kubernetes: 443
         case .rdp: 3389
         case .telnet: 23
         case .vnc: 5900
@@ -152,12 +153,15 @@ enum SessionKind: String, CaseIterable, Identifiable, Hashable, Codable, Sendabl
         case .ssh: .server
         case .sftp: .drive
         case .s3: .cloud
+        case .kubernetes: .container
         case .rdp, .vnc: .monitor
         case .telnet, .serial: .router
         }
     }
     /// A terminal tab: typing, Find, broadcast input and snippets apply.
     var hasTerminal: Bool { self == .ssh || self == .telnet || self == .serial }
+
+    static func kubeconfigAccount(_ id: UUID) -> String { "kubernetes:\(id.uuidString):config" }
 
     var isFileBrowser: Bool { self == .sftp || self == .s3 }
     var usesSSHAuthentication: Bool { self == .ssh || self == .sftp }
@@ -378,6 +382,7 @@ struct Session: Identifiable, Hashable, Codable, Sendable {
     }
 
     var address: String {
+        if kind == .kubernetes { return "Kubernetes" }
         if kind == .serial { return host }
         if kind == .s3 {
             let bucket = s3Options?.bucket ?? ""
@@ -403,7 +408,7 @@ struct Session: Identifiable, Hashable, Codable, Sendable {
 
     /// Status bar form, which always shows the port and the key type.
     var statusAddress: String {
-        if kind == .s3 || kind == .serial { return subtitle }
+        if kind == .s3 || kind == .serial || kind == .kubernetes { return subtitle }
         // Telnet has no user of its own: the server asks for one on screen.
         if kind == .telnet || kind == .vnc {
             let base = "\(kind.rawValue) \(host):\(port)"

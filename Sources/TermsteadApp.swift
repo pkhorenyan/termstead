@@ -507,7 +507,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         FileBrowser.cleanClipboardFiles()
         // Quitting bypasses tab closure, including in windows without tab memory.
         // Leave the tabs in place for the snapshot below.
-        for tab in connectionStore?.allTabs ?? [] { tab.stopFileBrowser() }
+        for tab in connectionStore?.allTabs ?? [] {
+            if tab.kubernetes != nil || tab.kubernetesShell != nil { tab.close() }
+            else { tab.stopFileBrowser() }
+        }
+        KubernetesClient.cleanWorkspaces()
         guard let tabMemoryKey, let connectionStore, let themeStore else { return }
         if themeStore.reopenTabsAtLaunch {
             var memory = TabMemory(connectionStore)

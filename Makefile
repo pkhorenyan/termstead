@@ -27,6 +27,7 @@ generate: ## Refresh the generated Xcode project
 setup: generate ## Prepare Xcode and the native RDP/VNC dependencies
 	@scripts/build-rdp-deps.sh
 	@scripts/build-vnc-deps.sh
+	@bash scripts/build-kubectl.sh
 
 build: setup ## Build the Release app
 	@xcodebuild -quiet -project Termstead.xcodeproj -scheme Termstead -configuration Release \

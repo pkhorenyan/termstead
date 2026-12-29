@@ -7,6 +7,29 @@ extension SessionStore {
         return digest.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
     }
 
+    private static let labKubernetes = Session(id: "lab-kubernetes", user: "", host: "", port: 443,
+                                               icon: .container, auth: .password, keyPath: "",
+                                               sessionKind: .kubernetes, persistentID: sampleID("lab-kubernetes"))
+
+    static func kubeconfigForLab(_ session: Session) -> String? {
+        guard DevelopmentLaunch.isActive, session == labKubernetes else { return nil }
+        return """
+        apiVersion: v1
+        kind: Config
+        clusters:
+        - name: production
+          cluster: {server: "http://127.0.0.1:18081"}
+        - name: staging
+          cluster: {server: "http://127.0.0.1:18081"}
+        contexts:
+        - name: prod
+          context: {cluster: production, namespace: tools}
+        - name: stage
+          context: {cluster: staging, namespace: default}
+        current-context: prod
+        """
+    }
+
     // TestLab/s3.py runs independently of the Docker hosts.
     private static let labS3 = Session(id: "lab-s3", user: "example", host: "http://127.0.0.1:19091",
                                        port: 19091, icon: .cloud, auth: .password, keyPath: "",
@@ -151,7 +174,7 @@ extension SessionStore {
         oidc.vault?.profileID = oidcLab.id
         var sessions = [
             sftp, signedSFTP, oidc,
-            labS3, labBuckets, vaultSession, vaultCertificate,
+            labS3, labBuckets, labKubernetes, vaultSession, vaultCertificate,
             Session(id: "lab-direct", user: "lab", host: "127.0.0.1", port: 2201,
                     icon: .server, auth: .key, keyPath: key),
             Session(id: "lab-direct-password", user: "lab", host: "127.0.0.1", port: 2201,
@@ -216,7 +239,7 @@ extension SessionStore {
         let group = SessionGroup(id: "testlab", name: "Test lab", colorID: nil, children: [
             .group(SessionGroup(id: "testlab-direct", name: "Direct", colorID: "mint", children: [
                 .session("lab-direct"), .session("lab-vault"), .session("lab-vault-cert"), .session("lab-vault-oidc"), .session("lab-vault-sftp"), .session("lab-direct-password"), .session("lab-direct-passphrase"), .session("lab-sftp"),
-                .session("lab-s3"), .session("lab-s3-buckets"),
+                .session("lab-s3"), .session("lab-s3-buckets"), .session("lab-kubernetes"),
                 .session("lab-rdp"), .session("lab-vnc"), .session("lab-vnc-ssh"), .session("lab-vnc-tls"), .session("lab-telnet"), .session("lab-telnet-via-bastion"),
             ])),
             .group(SessionGroup(id: "testlab-jump", name: "Through jump hosts", colorID: "blue", children: [

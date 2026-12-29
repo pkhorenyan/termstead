@@ -106,7 +106,7 @@ struct SessionTransferSheet: View {
                 }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
             }
             InsetNote(text: "\(snapshot.sessions.count) sessions. Folder structure, colors, jump hosts and tunnels are included. Required jump-host sessions from other folders are included automatically.")
-            Toggle("Include saved passwords and key passphrases", isOn: $includePasswords)
+            Toggle("Include saved credentials and kubeconfigs", isOn: $includePasswords)
                 .toggleStyle(.checkbox).tint(theme.accent.color)
             if includePasswords {
                 passwordField("File password", text: $password)

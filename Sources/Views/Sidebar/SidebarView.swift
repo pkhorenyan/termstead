@@ -163,6 +163,9 @@ struct SidebarView: View {
         pendingDeletion = nil
         for session in sessionStore.delete(items) {
             KeychainStore.shared.delete(SSHLaunch.sessionPasswordAccount(session.id))
+            if session.kind == .kubernetes, let identity = session.persistentID {
+                KeychainStore.shared.delete(SessionKind.kubeconfigAccount(identity))
+            }
             if session.kind == .s3, let identity = session.persistentID {
                 KeychainStore.shared.delete(S3Options.secretAccount(identity))
                 KeychainStore.shared.delete(S3Options.tokenAccount(identity))

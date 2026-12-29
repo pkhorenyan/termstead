@@ -18,6 +18,7 @@ struct SessionSheet: View {
     private static let verticalInset: CGFloat = 20
     private static let columnWidth: CGFloat = 330
     /// The fields' width. Their scroll view is a lane wider, for the bar.
+    static let protocolPickerWidth: CGFloat = 590
     private static let rightColumnWidth: CGFloat = 406
     private static let columnHeight = contentSize.height - headerHeight - footerHeight - 2 * verticalInset
     @State private var settingsOverflow = false
@@ -32,6 +33,10 @@ struct SessionSheet: View {
 
     @State private var kind: SessionKind = .ssh
     @State private var name = ""
+    @State private var kubeconfig = ""
+    @State private var kubeError: String?
+    @State private var validatingConfig = false
+    @State private var configTask: Task<Void, Never>?
     @State private var serial = SerialOptions()
     @State private var customFormat = false
     @State private var devices: [String] = []
@@ -201,8 +206,8 @@ struct SessionSheet: View {
                 horizontalPadding: 28
             ) {
                 SegmentedPicker(options: SessionKind.allCases, selection: kindSelection,
-                                label: \.label, title: "Session type")
-                    .frame(width: 406)
+                                label: \.label, title: "Session type", fontSize: 12.5)
+                    .frame(width: Self.protocolPickerWidth)
             }
             .frame(height: Self.headerHeight)
             HStack(alignment: .top, spacing: 28) {
@@ -242,6 +247,12 @@ struct SessionSheet: View {
         .frame(width: Self.contentSize.width, height: Self.contentSize.height)
         .background(theme.chrome.color)
         .onAppear(perform: load)
+        .onDisappear { configTask?.cancel() }
+        .alert("Kubeconfig", isPresented: Binding(get: { kubeError != nil }, set: { if !$0 { kubeError = nil } })) {
+            Button("OK") { kubeError = nil }
+        } message: {
+            Text(kubeError ?? "")
+        }
         .alert("Could not save credentials in Keychain.", isPresented: $keychainFailure) {
             Button("OK") {}
         }
@@ -262,7 +273,9 @@ struct SessionSheet: View {
                             font: SBFont.ui(14))
             }
 
-            if kind == .serial {
+            if kind == .kubernetes {
+                InsetNote(text: "Choose a kubeconfig file or paste its contents. Termstead stores the configuration in Keychain.")
+            } else if kind == .serial {
                 FormField(label: "Serial device") {
                     SBTextField(text: $host, placeholder: "/dev/cu.usbserial…", font: SBFont.mono(13))
                 }
@@ -747,7 +760,10 @@ struct SessionSheet: View {
 
     @ViewBuilder
     private var authenticationColumn: some View {
-        if kind == .serial {
+        if kind == .kubernetes {
+            KubeconfigEditor(text: $kubeconfig, error: $kubeError)
+                .frame(height: Self.columnHeight)
+        } else if kind == .serial {
             serialColumn
         } else if kind == .s3 {
             s3Fields
@@ -1505,6 +1521,9 @@ struct SessionSheet: View {
     private var isValid: Bool {
         let trimmedName = name.trimmingCharacters(in: .whitespaces)
         guard !trimmedName.isEmpty, trimmedName == editingSessionID || sessionStore.session(trimmedName) == nil else { return false }
+        if kind == .kubernetes {
+            return !validatingConfig && !kubeconfig.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
         if kind == .serial {
             return serial.valid && SerialOptions.validPath(host.trimmingCharacters(in: .whitespaces))
         }
@@ -1583,6 +1602,10 @@ struct SessionSheet: View {
             forwards = session.forwards
             agentForwarding = session.agentForwarding
             kind = session.kind
+            if session.kind == .kubernetes, let id = session.persistentID {
+                kubeconfig = SessionStore.kubeconfigForLab(session) ??
+                    KeychainStore.shared.secret(for: SessionKind.kubeconfigAccount(id)) ?? ""
+            }
             if session.kind == .s3 {
                 s3 = session.s3Options ?? S3Options()
                 endpoint = session.host
@@ -1664,6 +1687,28 @@ struct SessionSheet: View {
 
     private func save(thenConnect: Bool) {
         guard isValid else { return }
+        guard kind == .kubernetes else {
+            saveValidated(thenConnect: thenConnect)
+            return
+        }
+        let config = kubeconfig
+        validatingConfig = true
+        configTask = Task {
+            defer { validatingConfig = false }
+            do {
+                _ = try await KubernetesClient.open(config: config)
+                guard !Task.isCancelled, config == kubeconfig, kind == .kubernetes else { return }
+                validatingConfig = false
+                saveValidated(thenConnect: thenConnect)
+            } catch {
+                guard !Task.isCancelled else { return }
+                kubeError = error.localizedDescription
+            }
+        }
+    }
+
+    private func saveValidated(thenConnect: Bool) {
+        guard isValid else { return }
         let trimmedName = name.trimmingCharacters(in: .whitespaces)
         var session = Session(
             id: trimmedName,
@@ -1700,6 +1745,13 @@ struct SessionSheet: View {
         case .ssh:
             session.forwards = forwards
             session.agentForwarding = agentForwarding
+        case .kubernetes:
+            session.user = ""
+            session.host = ""
+            session.port = kind.defaultPort
+            session.jumps = []
+            session.keyPath = ""
+            session.auth = .password
         case .serial:
             session.serialOptions = serial
             session.user = ""
@@ -1740,13 +1792,16 @@ struct SessionSheet: View {
                     keychain.delete(S3Options.tokenAccount(identity))
                 }
             }
-        } else {
-            if let editingSessionID, sessionStore.session(editingSessionID)?.kind == .s3 {
-                KeychainStore.shared.delete(S3Options.secretAccount(identity))
-                KeychainStore.shared.delete(S3Options.tokenAccount(identity))
+        }
+        let previous = editingSessionID.flatMap { sessionStore.session($0) }
+        if kind == .kubernetes {
+            guard SessionStore.kubeconfigForLab(session) == kubeconfig ||
+                  KeychainStore.shared.set(kubeconfig, for: SessionKind.kubeconfigAccount(identity)) else {
+                keychainFailure = true
+                return
             }
         }
-        guard kind == .serial || storeSecrets(for: trimmedName, identity: identity) else {
+        guard kind == .kubernetes || kind == .serial || storeSecrets(for: trimmedName, identity: identity) else {
             keychainFailure = true
             return
         }
@@ -1761,6 +1816,23 @@ struct SessionSheet: View {
             applyPin(to: created)
             sessionStore.selectedID = created
             savedID = created
+        }
+        if savedID != nil, let previous, previous.kind != kind {
+            let keychain = KeychainStore.shared
+            if previous.kind == .s3 {
+                keychain.delete(S3Options.secretAccount(identity))
+                keychain.delete(S3Options.tokenAccount(identity))
+            }
+            if previous.kind == .kubernetes {
+                keychain.delete(SessionKind.kubeconfigAccount(identity))
+            }
+            if kind == .kubernetes {
+                keychain.delete(SSHLaunch.sessionPasswordAccount(previous.id))
+                keychain.delete(SSHLaunch.vncFilePasswordAccount(identity))
+                for hop in previous.jumps {
+                    keychain.delete(SSHLaunch.hopPasswordAccount(hop.id))
+                }
+            }
         }
         if let savedID, isEditing, !thenConnect {
             connectionStore.refreshSSHForwarding(sessionID: savedID, in: sessionStore)

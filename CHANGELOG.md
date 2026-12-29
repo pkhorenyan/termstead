@@ -7,6 +7,12 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Connect to Kubernetes with a file or pasted kubeconfig. Browse clusters,
+  namespaces and resources, inspect pod logs, open container shells and
+  forward ports with the bundled kubectl.
+
 ## [0.21.0] - 2026-12-29
 
 ### Added

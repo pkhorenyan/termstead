@@ -67,9 +67,10 @@ struct FormModalityTests {
         let initial = window.frame
         #expect(window.contentLayoutRect.size == SessionSheet.contentSize)
         let protocols = SessionKind.allCases
+        let pickerWidth = SessionSheet.protocolPickerWidth
         var reference: [NSColor]?
         for index in protocols.indices.reversed() {
-            let x = content.bounds.width - 28 - 406 + (CGFloat(index) + 0.5) * 406 / CGFloat(protocols.count)
+            let x = content.bounds.width - 28 - pickerWidth + (CGFloat(index) + 0.5) * pickerWidth / CGFloat(protocols.count)
             let y = window.contentLayoutRect.maxY - 24
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 window.sendEvent(try #require(NSEvent.mouseEvent(
@@ -105,7 +106,7 @@ struct FormModalityTests {
             let row = Int((content.bounds.height - y + 10) * scale)
             let selected = try #require(image.colorAt(x: Int(x * scale), y: row))
             let other = index == 0 ? 1 : 0
-            let otherX = content.bounds.width - 28 - 406 + (CGFloat(other) + 0.5) * 406 / CGFloat(protocols.count)
+            let otherX = content.bounds.width - 28 - pickerWidth + (CGFloat(other) + 0.5) * pickerWidth / CGFloat(protocols.count)
             #expect(selected != image.colorAt(x: Int(otherX * scale), y: row),
                     "Protocol selector did not change for \(protocols[index])")
         }
