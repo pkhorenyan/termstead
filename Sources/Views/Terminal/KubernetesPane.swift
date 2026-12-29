@@ -165,6 +165,7 @@ struct KubernetesPane: View {
                             }
                         }
                         .frame(width: max(geometry.size.width, model.kind == .pods ? 1220 : 440))
+                        .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true, includesHorizontal: true))
                     }
                 }
             }

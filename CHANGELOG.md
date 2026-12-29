@@ -9,7 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Scroll long kubeconfigs within the session editor.
+- Scroll long kubeconfigs within the session preview.
 
 ### Changed
 
@@ -19,7 +19,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Show cluster health, node resource usage, workload counts and recent warnings on the K8S dashboard.
 
-- Connect to Kubernetes with a file or pasted kubeconfig. Browse clusters,
+- Connect to Kubernetes with a kubeconfig file. Browse clusters,
   namespaces and resources, inspect pod logs, open container shells and
   forward ports with the bundled kubectl.
 

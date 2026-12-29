@@ -216,7 +216,7 @@ struct SessionSheet: View {
                 Group {
                     if kind == .kubernetes {
                         // The editor owns scrolling, including wheel and trackpad gestures.
-                        KubeconfigEditor(text: $kubeconfig, error: $kubeError)
+                        KubeconfigPreview(text: $kubeconfig, error: $kubeError)
                             .frame(width: Self.rightColumnWidth, height: Self.columnHeight)
                     } else {
                         // The jump chain is the only part that grows without bound, so
@@ -282,7 +282,7 @@ struct SessionSheet: View {
             }
 
             if kind == .kubernetes {
-                InsetNote(text: "Choose a kubeconfig file or paste its contents. Termstead stores the configuration in Keychain.")
+                InsetNote(text: "Choose a kubeconfig file. Termstead stores the configuration in Keychain.")
             } else if kind == .serial {
                 FormField(label: "Serial device") {
                     SBTextField(text: $host, placeholder: "/dev/cu.usbserial…", font: SBFont.mono(13))

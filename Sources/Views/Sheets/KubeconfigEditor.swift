@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-struct KubeconfigEditor: View {
+struct KubeconfigPreview: View {
     @Environment(\.theme) private var theme
     @Binding var text: String
     @Binding var error: String?
@@ -14,19 +14,13 @@ struct KubeconfigEditor: View {
                 Button("Choose File…", action: chooseFile)
                     .buttonStyle(SecondaryButtonStyle(theme: theme))
             }
-            ConfigTextView(text: $text)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.border.color))
-                .overlay(alignment: .topLeading) {
-                    if text.isEmpty {
-                        Text("Paste kubeconfig here…")
-                            .font(SBFont.mono(12))
-                            .foregroundStyle(theme.textFaint.color)
-                            .padding(.leading, 34)
-                            .padding(.top, 10)
-                            .allowsHitTesting(false)
-                    }
-                }
+            if text.isEmpty {
+                Spacer()
+            } else {
+                ConfigTextView(text: text)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.border.color))
+            }
             Text("Use a self-contained kubeconfig with a token or embedded certificates.")
                 .font(SBFont.ui(12))
                 .foregroundStyle(theme.textSecondary.color)
@@ -54,20 +48,7 @@ struct KubeconfigEditor: View {
 
 private struct ConfigTextView: NSViewRepresentable {
     @Environment(\.theme) private var theme
-    @Binding var text: String
-
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        var text: Binding<String>
-        init(_ text: Binding<String>) { self.text = text }
-
-        func textDidChange(_ notification: Notification) {
-            guard let editor = notification.object as? NSTextView else { return }
-            text.wrappedValue = editor.string
-            editor.enclosingScrollView?.verticalRulerView?.needsDisplay = true
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator($text) }
+    let text: String
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 406, height: 400))
@@ -89,7 +70,8 @@ private struct ConfigTextView: NSViewRepresentable {
         editor.isHorizontallyResizable = false
         editor.textContainer?.widthTracksTextView = true
         scroll.documentView = editor
-        editor.delegate = context.coordinator
+        editor.isEditable = false
+        editor.isSelectable = true
         editor.isRichText = false
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
@@ -97,7 +79,6 @@ private struct ConfigTextView: NSViewRepresentable {
         editor.isAutomaticSpellingCorrectionEnabled = false
         editor.isContinuousSpellCheckingEnabled = false
         editor.isAutomaticLinkDetectionEnabled = false
-        editor.allowsUndo = true
         editor.textContainerInset = NSSize(width: 2, height: 10)
         editor.setAccessibilityLabel("Kubeconfig YAML")
         let ruler = ConfigLineNumbers(scrollView: scroll, orientation: .verticalRuler)
@@ -111,9 +92,7 @@ private struct ConfigTextView: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let editor = scroll.documentView as! NSTextView
-        context.coordinator.text = $text
         editor.backgroundColor = theme.terminal.nsColor
-        editor.insertionPointColor = theme.accent.nsColor
         let font = SBFont.nsMono(12)
         let color = theme.text.nsColor
         if editor.string != text || editor.textColor != color || editor.font != font {
