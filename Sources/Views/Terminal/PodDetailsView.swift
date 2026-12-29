@@ -18,7 +18,7 @@ struct PodDetailsView: View {
                     ForEach(details.sections) { section in
                         VStack(alignment: .leading, spacing: 8) {
                             Text(section.title)
-                                .font(SBFont.ui(15, .semibold))
+                                .font(.system(size: 15, weight: .semibold))
                             Divider1(theme.border)
                             ForEach(section.rows.indices, id: \.self) { index in
                                 let row = section.rows[index]

@@ -42,7 +42,7 @@ struct KubernetesPane: View {
                 ProgressView("Opening kubeconfig…")
             }
         }
-        .font(SBFont.ui(14))
+        .font(.system(size: 14))
         .foregroundStyle(theme.text.color)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.chrome.color)
@@ -55,7 +55,7 @@ struct KubernetesPane: View {
     private func toolbar(_ context: KubernetesContext) -> some View {
         VStack(spacing: 10) {
             HStack {
-                Text(context.name).font(SBFont.ui(14, .semibold)).lineLimit(1).help(context.server)
+                Text(context.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).help(context.server)
                 Text(model.showsDashboard ? "Dashboard" : model.kind.title)
                     .foregroundStyle(theme.textSecondary.color).lineLimit(1)
                 Spacer()
@@ -101,7 +101,7 @@ struct KubernetesPane: View {
                             .buttonStyle(SecondaryButtonStyle(theme: theme))
                         Spacer()
                     } else {
-                        SBTextField(text: $model.search, placeholder: "Search " + model.kind.title, font: SBFont.ui(14))
+                        SBTextField(text: $model.search, placeholder: "Search " + model.kind.title, font: .system(size: 14))
                     }
                     if !model.forwards.isEmpty {
                         Button("Ports (\(model.forwards.count))") { showForwards = true }
@@ -143,14 +143,16 @@ struct KubernetesPane: View {
             if !rows.isEmpty {
                 GeometryReader { geometry in
                     ScrollView([.vertical, .horizontal]) {
-                        LazyVStack(spacing: 2) {
+                        LazyVStack(spacing: 0) {
                             row(nil)
-                                .font(SBFont.ui(13, .medium)).foregroundStyle(theme.textSecondary.color)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(theme.text.color)
+                                .overlay(alignment: .bottom) { Divider1(theme.border) }
                             ForEach(rows) { resource in
                                 Button { model.selected = resource } label: {
                                     row(resource)
-                                        .background(model.selected == resource ? theme.selectedStrong.color : .clear,
-                                                    in: RoundedRectangle(cornerRadius: 6))
+                                        .background(model.selected == resource ? theme.selectedStrong.color : .clear)
+                                        .overlay(alignment: .bottom) { Divider1(theme.border) }
                                         .contentShape(Rectangle())
                                 }.buttonStyle(.plain)
                             }
@@ -167,16 +169,18 @@ struct KubernetesPane: View {
     private func row(_ resource: KubernetesResource?) -> some View {
         HStack(spacing: 8) {
             let name = resource?.name ?? "Name"
-            Text(name).font(SBFont.ui(resource == nil ? 13 : 14, .medium))
+            Text(name)
                 .truncationMode(.middle).help(name)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if model.kind.namespaced && model.namespace == nil {
                 column(resource?.namespace, "Namespace", width: 112)
+                    .foregroundStyle(resource == nil ? theme.text.color : theme.accent.color)
             }
             if let resource, resource.kind == .pods {
                 HStack(spacing: 6) {
                     StatusDot(color: podColor(resource, theme: theme))
                     Text(resource.status)
+                        .foregroundStyle(podColor(resource, theme: theme))
                 }
                 .frame(width: 144, alignment: .leading)
                 .help(resource.status)
@@ -195,7 +199,8 @@ struct KubernetesPane: View {
             column(resource?.age, "Age", width: 52)
         }
         .lineLimit(1)
-        .padding(.horizontal, 8).frame(height: 36)
+        .monospacedDigit()
+        .padding(.horizontal, 8).frame(height: resource == nil ? 42 : 36)
     }
 
     private func column(_ value: String?, _ heading: String, width: CGFloat) -> some View {
@@ -222,17 +227,19 @@ struct KubernetesNavigation: View {
     let model: KubernetesBrowser
 
     var body: some View {
-        if let client = model.client { navigation(client) }
+        if let client = model.client {
+            navigation(client).font(.system(size: 14)).foregroundStyle(theme.text.color)
+        }
         else if model.loading { ProgressView().controlSize(.small) }
     }
 
     private func navigation(_ client: KubernetesClient) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 3) {
-                FormLabel("Clusters").padding(.bottom, 5)
+                Text("Clusters").font(.system(size: 13, weight: .medium)).foregroundStyle(theme.textSecondary.color).padding(.bottom, 5)
                 ForEach(Set(client.contexts.map(\.cluster)).sorted(), id: \.self) { cluster in
                     Label(cluster, systemImage: "shippingbox")
-                        .font(SBFont.ui(14, .medium))
+                        .font(.system(size: 14, weight: .medium))
                         .lineLimit(1).help(cluster)
                         .padding(.top, 6)
                     ForEach(client.contexts.filter { $0.cluster == cluster }) { context in
@@ -243,7 +250,7 @@ struct KubernetesNavigation: View {
                 }
                 Divider().padding(.vertical, 10)
                 navRow("Dashboard", selected: model.showsDashboard) { model.showDashboard() }
-                FormLabel("Resources").padding(.top, 10).padding(.bottom, 5)
+                Text("Resources").font(.system(size: 13, weight: .medium)).foregroundStyle(theme.textSecondary.color).padding(.top, 10).padding(.bottom, 5)
                 ForEach(KubernetesKind.allCases) { kind in
                     navRow(kind.title, selected: !model.showsDashboard && kind == model.kind) { model.selectKind(kind) }
                 }
@@ -254,7 +261,7 @@ struct KubernetesNavigation: View {
 
     private func navRow(_ name: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(name).font(SBFont.ui(14, selected ? .medium : .regular))
+            Text(name).font(.system(size: 14, weight: selected ? .medium : .regular))
                 .foregroundStyle(theme.text.color).lineLimit(1)
                 .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 31, alignment: .leading)
                 .background(selected ? theme.selectedStrong.color : .clear, in: RoundedRectangle(cornerRadius: 6))
@@ -281,7 +288,7 @@ private struct KubernetesActions: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(resource.name).font(SBFont.ui(14, .medium)).textSelection(.enabled)
+                Text(resource.name).font(.system(size: 14, weight: .medium)).textSelection(.enabled)
                 Spacer()
                 Button { model.selected = nil } label: { Image(systemName: "xmark") }
                     .buttonStyle(IconButtonStyle(theme: theme))
@@ -363,7 +370,7 @@ private struct KubernetesLogs: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(pod.name).font(SBFont.ui(14, .medium))
+                Text(pod.name).font(.system(size: 14, weight: .medium))
                 Spacer()
                 Toggle("Previous container", isOn: $previous)
                 Button("Refresh") { revision += 1 }
