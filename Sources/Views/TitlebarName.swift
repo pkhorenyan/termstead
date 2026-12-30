@@ -34,19 +34,21 @@ struct SidebarToggle {
 
 /// Keep hover feedback inside the existing hit area and preserve the
 /// selected layout and broadcast colors under the pointer.
-private struct TitlebarHover: ViewModifier {
+struct TitlebarHover: ViewModifier {
     let theme: Theme
-    var width: CGFloat = 24
+    var width: CGFloat? = 24
+    var height: CGFloat? = 20
+    var enabled = true
     @State private var hovered = false
 
     func body(content: Content) -> some View {
         content
-            .onHover { hovered = $0 }
+            .onHover { hovered = enabled && $0 }
             .overlay {
                 if hovered {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .fill(theme.text.color.opacity(0.1))
-                        .frame(width: width, height: 20)
+                        .frame(width: width, height: height)
                         .allowsHitTesting(false)
                 }
             }

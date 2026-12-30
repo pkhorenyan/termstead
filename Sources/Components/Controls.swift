@@ -95,6 +95,7 @@ struct IconButtonStyle: ButtonStyle {
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .modifier(TitlebarHover(theme: theme, width: nil, height: nil, enabled: bordered))
     }
 }
 

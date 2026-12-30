@@ -9,6 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Highlight bordered action icons and the Kubernetes pod menu on hover.
 - Open active Kubernetes port forwards in the browser and use bordered action buttons.
 - Follow Deployments to their ReplicaSets and pods, and inspect rollout progress.
 - Copy forwarded addresses and see port forwarding errors in K8S. Shell tabs show the container name.

@@ -465,6 +465,7 @@ struct KubernetesPane: View {
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
+                    .modifier(TitlebarHover(theme: theme, width: nil, height: nil))
                     .overlay {
                         RoundedRectangle(cornerRadius: 6).strokeBorder(theme.borderStronger.color)
                             .allowsHitTesting(false)
