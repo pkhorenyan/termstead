@@ -108,6 +108,8 @@
   Drag the divider to the right of a column heading to resize the column.
   Click a heading to sort, then click again to reverse the order. Right-click
   a pod for details, logs, a container shell or port forwarding.
+  The pod menu also opens its node, controller and previous logs when available.
+  **Delete Pod** asks for confirmation and checks the pod UID on the server.
   Select a pod to inspect its containers, conditions, events, volumes and CPU
   and memory usage when the Metrics API is available. Read pod logs, open
   a container shell in a new tab or forward a local port. **Previous container**

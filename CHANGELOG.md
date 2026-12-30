@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Add Kubernetes sidebar icons and pod actions for previous logs, navigation and confirmed deletion with a UID precondition.
+
 - Group Kubernetes resources in the sidebar and add 16 resource types across networking, storage, configuration and access control.
 
 - Show failed container exits in Kubernetes pod details and open the affected container's logs directly.

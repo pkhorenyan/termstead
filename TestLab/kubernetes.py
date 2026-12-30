@@ -4,6 +4,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import time
 from copy import deepcopy
+from threading import Lock
+from uuid import uuid4
 from urllib.parse import parse_qs, urlsplit
 
 
@@ -57,7 +59,18 @@ def failed_run(reason, code):
                            "finishedAt": finished.strftime("%Y-%m-%dT%H:%M:%SZ")}}
 
 
+replacement_ids = {}
+deletion_lock = Lock()
+
+
 def sample_pods(namespace):
+    for item in initial_pods(namespace):
+        metadata = item["metadata"]
+        metadata["uid"] = replacement_ids.get((namespace, metadata["name"]), metadata["uid"])
+        yield item
+
+
+def initial_pods(namespace):
     offset = {"default": 12, "tools": 14, "monitoring": 16}[namespace]
     for index, name in enumerate(("web", "worker")):
         item = pod(name, namespace, name == "web")
@@ -339,6 +352,40 @@ def container_logs(name, container):
 
 
 class API(BaseHTTPRequestHandler):
+    def request_body(self):
+        if self.headers.get("Transfer-Encoding") != "chunked":
+            return self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        body = bytearray()
+        while size := int(self.rfile.readline().split(b";", 1)[0], 16):
+            body.extend(self.rfile.read(size))
+            self.rfile.readline()
+        self.rfile.readline()
+        return body
+
+    def do_DELETE(self):
+        parts = urlsplit(self.path).path.split("/")
+        if len(parts) != 7 or parts[1:4] != ["api", "v1", "namespaces"] or parts[5] != "pods":
+            self.send_error(404)
+            return
+        namespace, name = parts[4], parts[6]
+        if namespace not in ("tools", "monitoring", "default"):
+            self.send_error(404)
+            return
+        options = json.loads(self.request_body() or "{}")
+        with deletion_lock:
+            pod = next((p for p in sample_pods(namespace) if p["metadata"]["name"] == name), None)
+            if not pod:
+                self.send_error(404)
+                return
+            if options.get("preconditions", {}).get("uid") != pod["metadata"]["uid"]:
+                self.send_response(409)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Conflict","code":409}')
+                return
+            replacement_ids[namespace, name] = str(uuid4())
+        self.reply('{"kind":"Status","apiVersion":"v1","status":"Success","code":200}', "application/json")
+
     def do_GET(self):
         path = urlsplit(self.path).path
         parts = path.split("/")

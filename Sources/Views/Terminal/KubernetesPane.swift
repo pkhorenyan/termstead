@@ -116,7 +116,27 @@ struct KubernetesPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.chrome.color)
         .overlay {
-            if let change = model.workloadChange, let context = model.context {
+            if let pod = model.pendingPodDeletion, let context = model.context {
+                SwiftUI.Color.black.opacity(0.35).onTapGesture { model.pendingPodDeletion = nil }
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Delete Pod").font(SBFont.ui(16, .semibold))
+                    Text(context.cluster + " · " + context.name).foregroundStyle(theme.textSecondary.color)
+                    Text(pod.namespace + "/" + pod.name).textSelection(.enabled)
+                    Text(pod.owner == nil
+                         ? "This stops all containers. The pod has no controller and may not be recreated."
+                         : "This stops all containers. The controller may create a replacement pod.")
+                    HStack {
+                        Spacer()
+                        Button("Cancel") { model.pendingPodDeletion = nil }.keyboardShortcut(.cancelAction)
+                        Button("Delete", role: .destructive) { model.deletePod(pod) }
+                            .foregroundStyle(theme.ansiRed.color)
+                    }
+                    .buttonStyle(SecondaryButtonStyle(theme: theme))
+                }
+                .padding(20).frame(width: 410)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .shadow(radius: 12)
+            } else if let change = model.workloadChange, let context = model.context {
                 SwiftUI.Color.black.opacity(0.35).onTapGesture { model.workloadChange = nil }
                 WorkloadConfirmation(model: model, change: change, context: context)
                     .id(change.resource.id)
@@ -318,6 +338,10 @@ struct KubernetesPane: View {
                         Label("Node · " + resource.node, systemImage: "server.rack")
                             .lineLimit(1).truncationMode(.middle)
                     }.help("Open node " + resource.node)
+                }
+                if resource.kind == .pods {
+                    Menu("Actions") { podActions(resource) }
+                        .menuStyle(.borderlessButton).fixedSize()
                 }
                 if resource.kind == .deployments {
                     Button("ReplicaSets") { model.showChildren(of: resource, kind: .replicaSets) }
@@ -615,7 +639,32 @@ struct KubernetesPane: View {
                 Button("Shell") { openPodShell(model, resource, container: resource.containers.first, openShell: openShell) }
             }
             Button("Forward Port…") { model.portPod = resource }
+            if let owner = resource.owner {
+                Button("Open " + owner.kind.singularTitle) {
+                    model.openRelated(owner.kind, name: owner.name, namespace: resource.namespace, uid: owner.uid)
+                }
+            }
+            if !resource.node.isEmpty {
+                Button("Open Node") { model.openRelated(.nodes, name: resource.node, namespace: nil) }
+            }
+            podActions(resource)
         }
+    }
+
+    @ViewBuilder
+    private func podActions(_ pod: KubernetesResource) -> some View {
+        if pod.previousContainers.count == 1, let name = pod.previousContainers.first {
+            Button("Previous Logs · " + name) { openLogs(pod, name, previous: true) }
+        } else if !pod.previousContainers.isEmpty {
+            Menu("Previous Logs") {
+                ForEach(pod.previousContainers, id: \.self) { name in
+                    Button(name) { openLogs(pod, name, previous: true) }
+                }
+            }
+        }
+        Divider()
+        Button("Delete Pod…", role: .destructive) { model.pendingPodDeletion = pod }
+            .disabled(!pod.canDeletePod || model.deletingPod)
     }
 
     private func checkbox(_ resource: KubernetesResource?, visible: [KubernetesResource]) -> some View {
@@ -832,7 +881,7 @@ struct KubernetesNavigation: View {
     private func navigation(_ client: KubernetesClient) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 3) {
-                sectionHeading("Clusters")
+                sectionHeading("Clusters", symbol: "shippingbox")
                 ForEach(Set(client.contexts.map(\.cluster)).sorted(), id: \.self) { cluster in
                     Label(cluster, systemImage: "shippingbox")
                         .font(.system(size: 13, weight: .medium))
@@ -846,9 +895,9 @@ struct KubernetesNavigation: View {
                 }
                 Divider().padding(.vertical, 10)
                 navRow("Overview", selected: model.showsDashboard) { model.showDashboard() }
-                ForEach(KubernetesKind.groups, id: \.0) { group in
-                    sectionHeading(group.0).padding(.top, 12)
-                    ForEach(group.1) { kind in
+                ForEach(KubernetesKind.groups, id: \.title) { group in
+                    sectionHeading(group.title, symbol: group.symbol).padding(.top, 12)
+                    ForEach(group.kinds) { kind in
                         navRow(kind.title, selected: !model.showsDashboard && kind == model.kind) {
                             model.selectKind(kind)
                         }.padding(.leading, 12)
@@ -860,10 +909,12 @@ struct KubernetesNavigation: View {
         }
     }
 
-    private func sectionHeading(_ title: String) -> some View {
-        Text(title.uppercased())
+    private func sectionHeading(_ title: String, symbol: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol).frame(width: 14)
+            Text(title.uppercased()).kerning(0.88)
+        }
             .font(SBFont.ui(12, .semibold))
-            .kerning(0.88)
             .foregroundStyle(theme.textMuted.color)
             .padding(.horizontal, 8)
             .padding(.bottom, 2)

@@ -30,14 +30,14 @@ enum KubernetesKind: String, CaseIterable, Identifiable, Sendable {
     case clusterRoles = "clusterroles"
     case clusterRoleBindings = "clusterrolebindings"
 
-    static let groups: [(String, [Self])] = [
-        ("Cluster", [.nodes, .namespaces, .events]),
-        ("Workloads", [.pods, .deployments, .replicaSets, .statefulSets, .daemonSets, .jobs, .cronJobs]),
-        ("Network", [.services, .ingresses, .ingressClasses, .endpointSlices, .networkPolicies]),
-        ("Storage", [.persistentVolumeClaims, .persistentVolumes, .storageClasses]),
+    static let groups: [(title: String, kinds: [Self], symbol: String)] = [
+        ("Cluster", [.nodes, .namespaces, .events], "server.rack"),
+        ("Workloads", [.pods, .deployments, .replicaSets, .statefulSets, .daemonSets, .jobs, .cronJobs], "square.stack.3d.up"),
+        ("Network", [.services, .ingresses, .ingressClasses, .endpointSlices, .networkPolicies], "network"),
+        ("Storage", [.persistentVolumeClaims, .persistentVolumes, .storageClasses], "externaldrive"),
         ("Configuration", [.configMaps, .resourceQuotas, .limitRanges, .horizontalPodAutoscalers,
-                           .podDisruptionBudgets, .priorityClasses]),
-        ("Access", [.serviceAccounts, .roles, .roleBindings, .clusterRoles, .clusterRoleBindings])
+                           .podDisruptionBudgets, .priorityClasses], "gearshape"),
+        ("Access", [.serviceAccounts, .roles, .roleBindings, .clusterRoles, .clusterRoleBindings], "person.badge.key")
     ]
 
     var id: String { rawValue }
@@ -250,6 +250,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         return result
     }
 
+    private(set) var previousContainers: [String] = []
     private(set) var restarts = ""
     private(set) var controller = ""
     private(set) var node = ""
@@ -377,6 +378,11 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
                 if let name = container["name"] as? String {
                     containerReadiness[name] = container["ready"] as? Bool ?? false
                 }
+            }
+            previousContainers = statuses.compactMap { [containers] status in
+                guard let name = status["name"] as? String, containers.contains(name),
+                      (status["restartCount"] as? Int ?? 0) > 0 else { return nil }
+                return name
             }
             let readyCount = statuses.filter { $0["ready"] as? Bool == true }.count
             ready = "\(readyCount)/\(parts.count)"
@@ -951,6 +957,17 @@ extension KubernetesResource {
               metadata["namespace"] as? String == namespace, let uid = metadata["uid"] as? String,
               !uid.isEmpty, uid != id else { throw KubernetesError.invalidResponse }
         return try KubernetesResource(item, kind: .jobs, now: Date(), usage: [:])
+    }
+
+    var canDeletePod: Bool {
+        kind == .pods && status != "Terminating" && uid?.isEmpty == false
+    }
+
+    func podDeletionOptions() throws -> Data {
+        guard canDeletePod, let uid else { throw KubernetesError.invalidTarget }
+        return try JSONSerialization.data(withJSONObject: [
+            "apiVersion": "v1", "kind": "DeleteOptions", "preconditions": ["uid": uid]
+        ] as Object)
     }
 
     func manifest(_ data: Data) throws -> String {

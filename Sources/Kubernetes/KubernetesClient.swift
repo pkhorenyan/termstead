@@ -388,6 +388,13 @@ final class KubernetesClient: Sendable {
         return try service.endpoints(from: data)
     }
 
+    func deletePod(_ pod: KubernetesResource, context: String) async throws {
+        try validate(pod, container: nil)
+        let path = "/api/v1/namespaces/\(pod.namespace)/pods/\(pod.name)"
+        let request = try command(["delete", "--raw=\(path)", "-f", "-", "--request-timeout=20s"], context: context)
+        _ = try await request.run(failure: .requestFailed, input: pod.podDeletionOptions())
+    }
+
     func updateWorkload(_ resource: KubernetesResource, context: String,
                         action: WorkloadAction) async throws -> KubernetesResource {
         try validate(resource, container: nil)

@@ -4,11 +4,27 @@ import Testing
 
 struct KubernetesTests {
     @Test func sidebarCoversEveryResourceOnce() {
-        let kinds = KubernetesKind.groups.flatMap { $0.1 }
+        let kinds = KubernetesKind.groups.flatMap(\.kinds)
         #expect(Set(kinds) == Set(KubernetesKind.allCases))
         #expect(kinds.count == KubernetesKind.allCases.count)
         #expect(!KubernetesKind.persistentVolumes.namespaced)
         #expect(KubernetesKind.resourceQuotas.namespaced)
+    }
+
+    @Test func podDeletionRequiresServerIdentity() throws {
+        let data = Data("""
+        {"items":[{"metadata":{"namespace":"tools","name":"worker","uid":"original"}},
+                  {"metadata":{"namespace":"tools","name":"unknown"}},
+                  {"metadata":{"namespace":"tools","name":"closing","uid":"closing","deletionTimestamp":"now"}}]}
+        """.utf8)
+        let pods = try KubernetesResource.parseList(data, kind: .pods)
+        let pod = try #require(pods.first { $0.name == "worker" })
+        let options = try JSONSerialization.jsonObject(with: pod.podDeletionOptions()) as? [String: Any]
+        #expect(options?["kind"] as? String == "DeleteOptions")
+        #expect(options?["preconditions"] as? [String: String] == ["uid": "original"])
+        for other in pods where other.name != pod.name {
+            #expect(throws: KubernetesError.invalidTarget) { try other.podDeletionOptions() }
+        }
     }
 
     @Test func resourceQuotaShowsUsageAgainstLimits() throws {

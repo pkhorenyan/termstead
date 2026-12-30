@@ -113,12 +113,36 @@ final class KubernetesBrowser {
         }
     }
 
+    var pendingPodDeletion: KubernetesResource?
+    private(set) var deletingPod = false
+    @ObservationIgnored private var deletionTask: Task<Void, Never>?
+
+    func deletePod(_ pod: KubernetesResource) {
+        guard let client, let context, pendingPodDeletion == pod, !deletingPod else { return }
+        pendingPodDeletion = nil
+        deletingPod = true
+        deletionTask = Task {
+            defer { deletingPod = false }
+            do {
+                try await client.deletePod(pod, context: context.name)
+                guard !Task.isCancelled, self.context == context else { return }
+                if selected?.id == pod.id { selected = nil }
+                checkedResources.remove(pod.id)
+                reload()
+            } catch {
+                guard !Task.isCancelled, self.context == context else { return }
+                operationError = error.localizedDescription
+            }
+        }
+    }
+
     var showForwards = false
     var portPod: KubernetesResource?
     var selected: KubernetesResource?
 
     func dismissTopPanel() -> Bool {
-        if workloadChange != nil { workloadChange = nil }
+        if pendingPodDeletion != nil { pendingPodDeletion = nil }
+        else if workloadChange != nil { workloadChange = nil }
         else if showForwards { showForwards = false }
         else if portPod != nil { portPod = nil }
         else if selected != nil { selected = nil }
@@ -223,6 +247,7 @@ final class KubernetesBrowser {
             manifestWindow?.close()
             portPod = nil
             workloadChange = nil
+            pendingPodDeletion = nil
             scrollTarget = nil
             dashboard = nil
             updatedAt = nil
@@ -293,6 +318,8 @@ final class KubernetesBrowser {
     }
 
     func close() {
+        deletionTask?.cancel()
+        pendingPodDeletion = nil
         dismissRollout()
         workloadChange = nil
         manifestWindow?.close()
