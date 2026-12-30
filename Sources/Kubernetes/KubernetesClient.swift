@@ -347,6 +347,14 @@ final class KubernetesClient: Sendable {
         return try KubernetesResource.parseList(data, kind: kind)
     }
 
+    func relatedResources(_ resource: KubernetesResource, context: String,
+                          kind: KubernetesKind) async throws -> [KubernetesResource] {
+        try validate(resource, container: nil)
+        return try await resource.relatedResources(kind: kind) { target, namespace in
+            try await resources(target, context: context, namespace: namespace)
+        }
+    }
+
     private func validate(_ resource: KubernetesResource, container: String?) throws {
         guard Self.validName(resource.name),
               resource.kind.namespaced ? Self.validName(resource.namespace) : resource.namespace.isEmpty else {

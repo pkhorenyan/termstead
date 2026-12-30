@@ -1084,7 +1084,12 @@ final class Connection: Identifiable {
             scheduleReconnect()
             return
         }
-        let reason = desktopEndReason ?? (isLocalShell ? "The shell exited\(detail)." : "Connection closed\(detail).")
+        let reason: String
+        if kubernetesShell != nil, let exitCode, exitCode != 0 {
+            reason = "Container shell exited\(detail). Check the error above, exec access and whether /bin/sh is available."
+        } else {
+            reason = desktopEndReason ?? (isLocalShell ? "The shell exited\(detail)." : "Connection closed\(detail).")
+        }
         let again = isLocalShell ? "start it again" : "reconnect"
         desktopEndReason = nil
         terminalView.feed(text: "\r\n\u{1b}[2m\(reason) Press Return to \(again).\u{1b}[0m\r\n")

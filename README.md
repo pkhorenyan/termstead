@@ -106,7 +106,9 @@
   a pod for details, logs, a container shell or port forwarding.
   Select a pod to inspect its containers, conditions, events, volumes and CPU
   and memory usage when the Metrics API is available. Read pod logs, open
-  a container shell or forward a local port. Drag the top edge of the logs
+  a container shell in a new tab or forward a local port. Use **Ports** to
+  check status, copy the local address or stop forwarding. From a Deployment,
+  open its ReplicaSets or pods across revisions. Drag the top edge of the logs
   panel to resize it. Each pod and container opens in its own read-only
   terminal tab. Drag log tabs to reorder them. Click an underlined namespace
   to filter the list. Termstead includes kubectl.

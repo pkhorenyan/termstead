@@ -7,7 +7,6 @@ struct KubernetesPane: View {
     @Bindable var model: KubernetesBrowser
     let openShell: (KubernetesCommand, String) -> Void
     let settings: () -> Void
-    @State private var showForwards = false
     @State private var customNamespace = ""
     @State private var choosingNamespace = false
 
@@ -97,7 +96,38 @@ struct KubernetesPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.chrome.color)
         .overlay {
-            if let portPod = model.portPod {
+            if model.showForwards {
+                SwiftUI.Color.black.opacity(0.35).onTapGesture { model.showForwards = false }
+                VStack(alignment: .trailing, spacing: 0) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(model.forwards) { item in
+                                HStack {
+                                    VStack(alignment: .leading) {
+                                        Text(item.label)
+                                        Text("\(item.address) → \(String(item.remote))").monospacedDigit()
+                                        Text(item.status).foregroundStyle(theme.textSecondary.color)
+                                    }
+                                    Spacer()
+                                    Button {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(item.address, forType: .string)
+                                    } label: { Image(systemName: "doc.on.doc") }
+                                    .help("Copy local address")
+                                    .accessibilityLabel("Copy local address")
+                                    Button("Stop") { model.stop(item) }
+                                }
+                            }
+                        }
+                        .padding(16)
+                    }
+                    .frame(width: 400, height: min(360, CGFloat(model.forwards.count) * 92 + 32))
+                    Button("Close") { model.showForwards = false }.keyboardShortcut(.cancelAction)
+                        .padding([.bottom, .trailing], 16)
+                }
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .shadow(radius: 12)
+            } else if let portPod = model.portPod {
                 SwiftUI.Color.black.opacity(0.35).onTapGesture { model.portPod = nil }
                 VStack(alignment: .trailing, spacing: 0) {
                     PortForm(model: model, resource: portPod) { model.portPod = nil }
@@ -109,6 +139,7 @@ struct KubernetesPane: View {
                 .shadow(radius: 12)
             }
         }
+        .onChange(of: model.forwards.count) { if model.forwards.isEmpty { model.showForwards = false } }
         .onExitCommand { _ = model.dismissTopPanel() }
         .onChange(of: model.context) {
             logTabs.removeAll()
@@ -236,6 +267,12 @@ struct KubernetesPane: View {
                 if !resource.node.isEmpty {
                     Button(resource.node) { model.openRelated(.nodes, name: resource.node, namespace: nil) }
                 }
+                if resource.kind == .deployments {
+                    Button("ReplicaSets") { model.showChildren(of: resource, kind: .replicaSets) }
+                }
+                if resource.kind == .deployments || resource.kind == .replicaSets {
+                    Button("Pods") { model.showChildren(of: resource, kind: .pods) }
+                }
                 if resource.kind == .nodes {
                     Button("Pods on this node") { model.showPods(on: resource.name) }
                 }
@@ -312,6 +349,13 @@ struct KubernetesPane: View {
                 HStack {
                     if model.showsDashboard { Spacer() }
                     else {
+                        if let workload = model.workload {
+                            Button { model.selectKind(model.kind) } label: {
+                                Label(workload.name, systemImage: "xmark").lineLimit(1)
+                            }
+                            .buttonStyle(SecondaryButtonStyle(theme: theme))
+                            .help("Show all " + model.kind.title)
+                        }
                         if model.unhealthyOnly {
                             Button { model.unhealthyOnly = false } label: {
                                 Label("Unhealthy", systemImage: "xmark")
@@ -333,23 +377,8 @@ struct KubernetesPane: View {
                         }.buttonStyle(SecondaryButtonStyle(theme: theme))
                     }
                     if !model.forwards.isEmpty {
-                        Button("Ports (\(model.forwards.count))") { showForwards = true }
+                        Button("Ports (\(model.forwards.count))") { model.showForwards = true }
                             .buttonStyle(SecondaryButtonStyle(theme: theme))
-                            .popover(isPresented: $showForwards) {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    ForEach(model.forwards) { item in
-                                        HStack {
-                                            VStack(alignment: .leading) {
-                                                Text(item.label)
-                                                Text("127.0.0.1:\(item.local) → \(item.remote) · \(item.status)")
-                                                    .foregroundStyle(theme.textSecondary.color)
-                                            }
-                                            Spacer()
-                                            Button("Remove") { model.stop(item) }
-                                        }
-                                    }
-                                }.padding(16).frame(width: 380)
-                            }
                     }
                 }
             }
@@ -707,7 +736,6 @@ private struct KubernetesActions: View {
     let openShell: (KubernetesCommand, String) -> Void
     let openLogs: (KubernetesResource, String?) -> Void
     @State private var container = ""
-    @State private var showPort = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -751,10 +779,9 @@ private struct KubernetesActions: View {
                     }
                 }
                 if resource.kind == .pods || resource.kind == .services {
-                    Button { showPort = true } label: {
+                    Button { model.portPod = resource } label: {
                         Label("Forward Port…", systemImage: "arrow.left.arrow.right")
                     }
-                        .popover(isPresented: $showPort) { PortForm(model: model, resource: resource) { showPort = false } }
                 }
             }
             .buttonStyle(SecondaryButtonStyle(theme: theme))
@@ -772,7 +799,8 @@ private func openPodShell(_ model: KubernetesBrowser, _ resource: KubernetesReso
     guard let client = model.client, let context = model.context else { return }
     do {
         let command = try client.shell(pod: resource, context: context.name, container: container, command: "/bin/sh")
-        openShell(command, "\(context.name) · \(resource.namespace)/\(resource.name)")
+        let title = [context.name, resource.namespace + "/" + resource.name, container].compactMap { $0 }
+        openShell(command, title.joined(separator: " · "))
     } catch { model.operationError = error.localizedDescription }
 }
 

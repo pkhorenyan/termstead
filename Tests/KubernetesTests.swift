@@ -233,6 +233,71 @@ struct KubernetesTests {
         #expect(api.node == "node-a")
     }
 
+    @Test func workloadLinksFollowOnlyCurrentControllersAcrossRolloutRevisions() async throws {
+        let data = Data(#"{"items":[{"metadata":{"name":"api","namespace":"tools","uid":"d1"}}]}"#.utf8)
+        let deployment = try #require(KubernetesResource.parseList(data, kind: .deployments).first)
+        let sets = Data("""
+        {"items":[
+          {"metadata":{"name":"api-1","namespace":"tools","uid":"r1","ownerReferences":[
+            {"kind":"Deployment","name":"api","uid":"d1","controller":true}]}},
+          {"metadata":{"name":"api-2","namespace":"tools","uid":"r2","ownerReferences":[
+            {"kind":"Deployment","name":"api","uid":"d1","controller":true}]}},
+          {"metadata":{"name":"api-3","namespace":"tools","uid":"r3","ownerReferences":[
+            {"kind":"Deployment","name":"api","uid":"old","controller":true}]}},
+          {"metadata":{"name":"api-4","namespace":"default","uid":"r4","ownerReferences":[
+            {"kind":"Deployment","name":"api","uid":"d1","controller":true}]}}
+        ]}
+        """.utf8)
+        let pods = Data("""
+        {"items":[
+          {"metadata":{"name":"a","namespace":"tools","ownerReferences":[
+            {"kind":"ReplicaSet","name":"api-1","uid":"r1","controller":true}]}},
+          {"metadata":{"name":"b","namespace":"tools","ownerReferences":[
+            {"kind":"ReplicaSet","name":"api-2","uid":"r2","controller":true}]}},
+          {"metadata":{"name":"c","namespace":"tools","ownerReferences":[
+            {"kind":"ReplicaSet","name":"api-3","uid":"r3","controller":true}]}},
+          {"metadata":{"name":"d","namespace":"default","ownerReferences":[
+            {"kind":"ReplicaSet","name":"api-1","uid":"r1","controller":true}]}},
+          {"metadata":{"name":"e","namespace":"tools","ownerReferences":[
+            {"kind":"ReplicaSet","name":"api-1","uid":"old","controller":true}]}},
+          {"metadata":{"name":"f","namespace":"tools","ownerReferences":[
+            {"kind":"ReplicaSet","name":"api-1","controller":true}]}},
+          {"metadata":{"name":"g","namespace":"tools","ownerReferences":[
+            {"kind":"ReplicaSet","name":"api-1","uid":"r1","controller":false}]}}
+        ]}
+        """.utf8)
+        func load(_ kind: KubernetesKind, _ namespace: String) throws -> [KubernetesResource] {
+            #expect(namespace == "tools")
+            return try KubernetesResource.parseList(kind == .replicaSets ? sets : pods, kind: kind)
+        }
+        let revisions = try await deployment.relatedResources(kind: .replicaSets, load: load)
+        #expect(revisions.map(\.id) == ["r1", "r2"])
+        let allPods = try await deployment.relatedResources(kind: .pods, load: load)
+        #expect(allPods.map(\.name) == ["a", "b"])
+        let first = try #require(revisions.first)
+        let firstPods = try await first.relatedResources(kind: .pods, load: load)
+        #expect(firstPods.map(\.name) == ["a"])
+    }
+
+    @Test func deploymentDetailsExposeRolloutProgressAndObservedGeneration() throws {
+        let data = Data("""
+        {"items":[{"metadata":{"name":"web","generation":8},
+          "spec":{"replicas":3,"strategy":{"type":"RollingUpdate"}},
+          "status":{"observedGeneration":7,"replicas":4,"updatedReplicas":2,"availableReplicas":3,
+                    "conditions":[{"type":"Progressing","status":"False","reason":"ProgressDeadlineExceeded"},
+                                  {"type":"Available","status":"True"}]}}]}
+        """.utf8)
+        let deployment = try #require(KubernetesResource.parseList(data, kind: .deployments).first)
+        let rows = deployment.details
+        #expect(rows.first { $0.label == "Generation" }?.value == "8")
+        #expect(rows.first { $0.label == "Observed generation" }?.value == "7")
+        #expect(rows.first { $0.label == "Total replicas" }?.value == "4")
+        #expect(rows.first { $0.label == "Updated" }?.value == "2")
+        #expect(rows.filter { $0.label == "Condition" }.map(\.value) == [
+            "Progressing · False · ProgressDeadlineExceeded", "Available · True"
+        ])
+    }
+
     @Test func dashboardAggregatesClusterHealthAndOrdersWarningsByLatestOccurrence() {
         let nodes = Data("""
         {"items":[

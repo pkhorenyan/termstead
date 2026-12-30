@@ -42,7 +42,8 @@ enum KubernetesKind: String, CaseIterable, Identifiable, Sendable {
 }
 
 struct KubernetesResource: Identifiable, Hashable, Sendable {
-    let id: String
+    private let uid: String?
+    var id: String { uid ?? "\(kind.rawValue)/\(namespace)/\(name)" }
     let name: String
     let namespace: String
     let kind: KubernetesKind
@@ -66,6 +67,38 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         let kind: KubernetesKind
         let name: String
         let uid: String?
+    }
+
+    private var ownerReference: Owner? {
+        guard let uid, !uid.isEmpty else { return nil }
+        return Owner(kind: kind, name: name, uid: uid)
+    }
+
+    func relatedResources(
+        kind target: KubernetesKind,
+        load: (KubernetesKind, String) async throws -> [KubernetesResource]
+    ) async throws -> [KubernetesResource] {
+        guard let parent = ownerReference, !namespace.isEmpty else { throw KubernetesError.invalidTarget }
+        let controllers: Set<Owner>
+        switch (kind, target) {
+        case (.deployments, .replicaSets), (.deployments, .pods):
+            let sets = try await load(.replicaSets, namespace).filter {
+                $0.namespace == namespace && $0.owner == parent
+            }
+            if target == .replicaSets { return sets }
+            // A rolling update can leave pods under several revisions at once.
+            controllers = Set(sets.compactMap(\.ownerReference))
+        case (.replicaSets, .pods):
+            controllers = [parent]
+        default:
+            throw KubernetesError.invalidTarget
+        }
+        guard !controllers.isEmpty else { return [] }
+        try Task.checkCancellation()
+        return try await load(.pods, namespace).filter { pod in
+            guard pod.namespace == namespace, let owner = pod.owner else { return false }
+            return controllers.contains(owner)
+        }
     }
 
     struct PodTarget: Hashable, Sendable {
@@ -153,8 +186,8 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         self.name = name
         self.namespace = namespace
         self.kind = kind
-        let uid = metadata["uid"] as? String ?? "\(kind.rawValue)/\(namespace)/\(name)"
-        id = uid
+        let uid = metadata["uid"] as? String
+        self.uid = uid
         let creation = metadata["creationTimestamp"] as? String
         created = creation
         labels = metadata["labels"] as? [String: String] ?? [:]
@@ -277,6 +310,16 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             add("Updated", state["updatedReplicas"] ?? state["updatedNumberScheduled"])
             add("Unavailable", state["unavailableReplicas"] ?? state["numberUnavailable"])
             add("Strategy", (spec["strategy"] as? Object ?? spec["updateStrategy"] as? Object)?["type"])
+            if kind == .deployments {
+                add("Generation", (item["metadata"] as? Object)?["generation"])
+                add("Observed generation", state["observedGeneration"])
+                add("Total replicas", state["replicas"])
+                if spec["paused"] as? Bool == true { add("Paused", "Yes") }
+                for condition in state["conditions"] as? [Object] ?? [] {
+                    let fields = ["type", "status", "reason", "lastTransitionTime"]
+                    add("Condition", fields.compactMap { condition[$0] as? String }.joined(separator: " · "))
+                }
+            }
         case .services:
             add("Cluster IP", spec["clusterIP"])
             add("External name", spec["externalName"])

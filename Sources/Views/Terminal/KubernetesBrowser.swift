@@ -21,6 +21,14 @@ final class KubernetesBrowser {
     var search = ""
     var unhealthyOnly = false
     var nodeFilter: String?
+    private(set) var workload: KubernetesResource?
+
+    func showChildren(of resource: KubernetesResource, kind: KubernetesKind) {
+        showsDashboard = false
+        self.kind = kind
+        namespace = resource.namespace
+        reload(reset: true, workload: resource)
+    }
 
     func showUnhealthyPods() {
         selectKind(.pods)
@@ -40,11 +48,13 @@ final class KubernetesBrowser {
     }
     var checkedPods: Set<String> = []
     @ObservationIgnored var manifestWindow: ManifestWindow?
+    var showForwards = false
     var portPod: KubernetesResource?
     var selected: KubernetesResource?
 
     func dismissTopPanel() -> Bool {
-        if portPod != nil { portPod = nil }
+        if showForwards { showForwards = false }
+        else if portPod != nil { portPod = nil }
         else if selected != nil { selected = nil }
         else { return false }
         return true
@@ -132,13 +142,14 @@ final class KubernetesBrowser {
     }
 
     func reload(reset: Bool = false, target: KubernetesResource.PodTarget? = nil,
-                related: (name: String, uid: String?)? = nil) {
+                related: (name: String, uid: String?)? = nil, workload: KubernetesResource? = nil) {
         guard let client, let context else { return }
         request?.cancel()
         if reset {
             search = ""
             unhealthyOnly = false
             nodeFilter = nil
+            self.workload = workload
             resources = []
             checkedPods.removeAll()
             selected = nil
@@ -160,7 +171,12 @@ final class KubernetesBrowser {
                 return
             }
             do {
-                let rows = try await client.resources(kind, context: context.name, namespace: namespace)
+                let rows: [KubernetesResource]
+                if let workload = self.workload {
+                    rows = try await client.relatedResources(workload, context: context.name, kind: kind)
+                } else {
+                    rows = try await client.resources(kind, context: context.name, namespace: namespace)
+                }
                 guard !Task.isCancelled else { return }
                 resources = rows
                 checkedPods.formIntersection(rows.map(\.id))
@@ -218,6 +234,9 @@ final class KubernetesForward: Identifiable {
     let local: Int
     let remote: Int
     private(set) var status = "Starting…"
+    var address: String { "127.0.0.1:\(local)" }
+    private var diagnostic = ""
+    private var failure: String?
     @ObservationIgnored private let command: KubernetesCommand
     @ObservationIgnored private let process = Process()
 
@@ -235,22 +254,45 @@ final class KubernetesForward: Identifiable {
         process.environment = command.environment
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
+        process.standardError = output
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            if data.isEmpty { handle.readabilityHandler = nil }
-            if String(decoding: data, as: UTF8.self).contains("Forwarding from 127.0.0.1:") {
-                Task { @MainActor in
-                    if self?.process.isRunning == true { self?.status = "Active" }
-                }
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
             }
+            let chunk = String(decoding: data, as: UTF8.self)
+            Task { @MainActor in self?.receive(chunk) }
         }
         process.terminationHandler = { [weak self, command] process in
             let success = process.terminationStatus == 0
-            Task { @MainActor in self?.status = success ? "Stopped" : "Failed" }
+            Task { @MainActor in
+                guard let self else { return }
+                self.status = success ? "Stopped" : self.failure ?? "Failed · Check access and pod availability"
+            }
             withExtendedLifetime(command) {}
         }
         try process.run()
+    }
+
+    private func receive(_ chunk: String) {
+        diagnostic = String((diagnostic + chunk).suffix(4096))
+        if diagnostic.contains("Forwarding from 127.0.0.1:") && process.isRunning {
+            status = "Active"
+        }
+        let message = diagnostic.lowercased()
+        if message.contains("address already in use") {
+            failure = "Local port already in use"
+        } else if message.contains("forbidden") || message.contains("unauthorized") {
+            failure = "Access denied"
+        } else if message.contains("connection refused") {
+            failure = "Connection refused · Check the target port"
+        } else if message.contains("not found") || message.contains("lost connection to pod") {
+            failure = "Pod or service unavailable"
+        } else if message.contains("not running") {
+            failure = "Pod is not running"
+        }
+        if let failure { status = failure }
     }
 
     func stop() {

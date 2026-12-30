@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Follow Deployments to their ReplicaSets and pods, and inspect rollout progress.
+- Copy forwarded addresses and see port forwarding errors in K8S. Shell tabs show the container name.
 - Open the YAML viewer in a separate resizable window and use a wider hit area for the K8S horizontal scrollbar.
 - Highlight YAML syntax, color namespace links and use a native menu for pod actions.
 - Reorder K8S log tabs by dragging and identify namespace filters by their underlined names.
