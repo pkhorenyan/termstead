@@ -7,11 +7,24 @@ from copy import deepcopy
 from urllib.parse import parse_qs, urlsplit
 
 
+KINDS = {
+    "pods": "Pod", "services": "Service", "configmaps": "ConfigMap", "nodes": "Node", "events": "Event",
+    "persistentvolumeclaims": "PersistentVolumeClaim", "ingresses": "Ingress", "deployments": "Deployment",
+    "replicasets": "ReplicaSet", "statefulsets": "StatefulSet", "daemonsets": "DaemonSet",
+    "jobs": "Job", "cronjobs": "CronJob",
+}
+
+
+def owner(namespace, kind, name):
+    return {"apiVersion": "batch/v1" if kind in ("Job", "CronJob") else "apps/v1",
+            "kind": kind, "name": name, "uid": f"{namespace}-{kind.lower()}-{name}", "controller": True}
+
+
 def pod(name, namespace, ready):
     return {
         "metadata": {"name": name, "namespace": namespace, "uid": f"{namespace}-{name}",
                      "labels": {"app": name, "tier": "backend"}, "creationTimestamp": "2026-12-28T10:00:00Z",
-                     "ownerReferences": [{"kind": "ReplicaSet", "name": f"{name}-7c854", "controller": True}]},
+                     "ownerReferences": [owner(namespace, "ReplicaSet", f"{name}-7c854")]},
         "spec": {"nodeName": "lab-node-01", "serviceAccountName": "default",
                  "restartPolicy": "Always", "schedulerName": "default-scheduler",
                  "volumes": [{"name": "cache", "emptyDir": {}}],
@@ -45,7 +58,7 @@ def sample_pods(namespace):
             item = pod(name, namespace, True)
             metadata, spec, status = item["metadata"], item["spec"], item["status"]
             metadata["labels"]["app"] = group
-            metadata["ownerReferences"][0]["name"] = f"{group}-7c854"
+            metadata["ownerReferences"] = [owner(namespace, "ReplicaSet", f"{group}-7c854")]
             status["podIP"] = f"10.42.{index % 2}.{offset + index}"
             if index % 2:
                 spec["nodeName"] = "lab-node-02"
@@ -61,7 +74,7 @@ def sample_pods(namespace):
                 status["containerStatuses"].append({"name": "proxy", "ready": True,
                                                      "restartCount": 0, "state": {"running": {}}})
             if group == "export":
-                metadata["ownerReferences"][0].update(kind="Job", name="export")
+                metadata["ownerReferences"] = [owner(namespace, "Job", "export")]
                 spec["restartPolicy"] = "Never"
                 status["phase"] = "Succeeded"
                 current["state"] = {"terminated": {"reason": "Completed", "exitCode": 0}}
@@ -153,7 +166,19 @@ def workload(kind, namespace):
 
 
 def workloads(kind, namespace):
+    if kind == "replicasets":
+        for item in workloads("deployments", namespace):
+            name = item["metadata"]["name"]
+            item["metadata"].update(name=f"{name}-7c854", ownerReferences=[owner(namespace, "Deployment", name)])
+            yield item
+        return
     yield workload(kind, namespace)
+    if kind == "deployments":
+        item = workload(kind, namespace)
+        item["metadata"]["name"] = "worker"
+        item["status"]["readyReplicas"] = 0
+        item["spec"]["template"]["spec"]["containers"] = pod("worker", namespace, False)["spec"]["containers"]
+        yield item
     if namespace != "tools":
         return
     if kind == "deployments":
@@ -168,6 +193,7 @@ def workloads(kind, namespace):
         item = workload(kind, namespace)
         item["metadata"]["name"] = "cleanup"
         if kind == "jobs":
+            item["metadata"]["ownerReferences"] = [owner(namespace, "CronJob", "cleanup")]
             item.update(spec={"completions": 2}, status={"active": 1, "succeeded": 1})
         else:
             item["spec"].update(schedule="0 0 * * 0", suspend=True)
@@ -205,6 +231,12 @@ class API(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         parts = path.split("/")
+        name_filter = None
+        if len(parts) >= 3 and parts[-2] in KINDS and parts[-3] != "namespaces":
+            name_filter = parts.pop()
+            path = "/".join(parts)
+        kind = parts[-1]
+        is_metrics = path.startswith("/apis/metrics.k8s.io/")
         namespace = parts[parts.index("namespaces") + 1] if "namespaces" in parts[:-1] else None
         namespaces = ["default", "tools", "monitoring"]
         selected = [ns for ns in namespaces if namespace in (None, ns)]
@@ -226,24 +258,15 @@ class API(BaseHTTPRequestHandler):
                 cpu = sum(int(usage["cpu"][:-1]) for usage in samples)
                 memory = sum(int(usage["memory"][:-2]) for usage in samples)
                 items.append({"metadata": {"name": name}, "usage": {"cpu": f"{cpu}m", "memory": f"{memory}Mi"}})
-        elif parts[-1] in ("deployments", "statefulsets", "daemonsets", "jobs", "cronjobs"):
-            selected = namespaces if parts[-1] == "deployments" else ["tools"]
-            items = [item for ns in selected if namespace in (None, ns) for item in workloads(parts[-1], ns)]
+        elif kind in ("deployments", "replicasets", "statefulsets", "daemonsets", "jobs", "cronjobs"):
+            selected = namespaces if kind in ("deployments", "replicasets") else ["tools"]
+            items = [item for ns in selected if namespace in (None, ns) for item in workloads(kind, ns)]
         elif path.endswith("/pods"):
             pods = [item for ns in selected for item in sample_pods(ns)]
-            if path.startswith("/apis/metrics.k8s.io/"):
+            if is_metrics:
                 items = [metrics(item) for item in pods if item["status"]["phase"] == "Running"]
             else:
                 items = pods
-        elif "/pods/" in path and not path.endswith("/log"):
-            item = next((item for ns in selected for item in sample_pods(ns)
-                         if item["metadata"]["name"] == parts[-1]), None)
-            if item is None:
-                self.send_error(404)
-                return
-            data = metrics(item) if path.startswith("/apis/metrics.k8s.io/") else item
-            self.reply(json.dumps(data), "application/json")
-            return
         elif path.endswith("/events"):
             selector = parse_qs(urlsplit(self.path).query).get("fieldSelector", [""])[0]
             items = list(events(item for ns in selected for item in sample_pods(ns)))
@@ -276,11 +299,23 @@ class API(BaseHTTPRequestHandler):
                     output = "".join(output.splitlines(keepends=True)[-count:]) if count else ""
                 self.reply(output, "text/plain")
             return
-        elif parts[-1] in ("services", "ingresses", "configmaps", "persistentvolumeclaims"):
-            items = [item for ns in selected for item in resources(parts[-1], ns)]
+        elif kind in ("services", "ingresses", "configmaps", "persistentvolumeclaims"):
+            items = [item for ns in selected for item in resources(kind, ns)]
         else:
             items = []
-        self.reply(json.dumps({"items": items}), "application/json")
+        if kind in KINDS and not is_metrics:
+            for item in items:
+                item.update(kind=KINDS[kind], apiVersion="/".join(parts[2:4]) if parts[1] == "apis" else "v1")
+                meta = item["metadata"]
+                meta.setdefault("uid", f"{meta.get('namespace', '')}-{KINDS[kind].lower()}-{meta['name']}")
+        if name_filter is not None:
+            result = next((item for item in items if item["metadata"]["name"] == name_filter), None)
+            if result is None:
+                self.send_error(404)
+                return
+        else:
+            result = {"items": items}
+        self.reply(json.dumps(result), "application/json")
 
     def reply(self, body, content_type):
         data = body.encode()

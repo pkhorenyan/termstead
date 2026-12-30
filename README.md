@@ -97,6 +97,9 @@
 - **K8S.** Choose a self-contained kubeconfig file. Switch clusters,
   contexts and resources in the K8S sidebar. The dashboard shows cluster health,
   CPU and memory usage, workloads and warnings. Choose a namespace above the list.
+  Click the unhealthy pod count to filter the current namespace. Follow a pod's
+  controller to its ReplicaSet and Deployment, or open its node to see usage
+  and list pods on that node. Use **View YAML** to search and copy a resource.
   Drag the divider to the right of a column heading to resize the column.
   Click a heading to sort, then click again to reverse the order. Right-click
   a pod for details, logs, a container shell or port forwarding.

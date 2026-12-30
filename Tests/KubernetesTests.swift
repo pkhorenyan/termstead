@@ -212,6 +212,27 @@ struct KubernetesTests {
         #expect(!partial.sections.contains { $0.id == "metrics" })
     }
 
+    @Test func unhealthyPodsMatchDashboardAndPreserveOwnerIdentity() throws {
+        let data = Data("""
+        {"items":[
+          {"metadata":{"name":"done","namespace":"tools"},"status":{"phase":"Succeeded"}},
+          {"metadata":{"name":"old","namespace":"tools","deletionTimestamp":"2026-01-01T00:00:00Z"},
+           "status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}},
+          {"metadata":{"name":"api","namespace":"default","ownerReferences":[
+            {"kind":"ReplicaSet","name":"api-4","uid":"rs-4","controller":true}]},
+           "spec":{"nodeName":"node-a"},"status":{"phase":"Pending"}}
+        ]}
+        """.utf8)
+        let rows = try KubernetesResource.parseList(data, kind: .pods)
+        let dashboard = KubernetesDashboard(nodes: nil, metrics: nil, pods: data, events: nil, workloads: [:])
+        #expect(rows.filter(\.isUnhealthy).map(\.name) == ["api", "old"])
+        #expect(dashboard.pods?.unhealthy == rows.filter(\.isUnhealthy).count)
+        let api = try #require(rows.first { $0.name == "api" })
+        #expect(api.owner?.kind == .replicaSets)
+        #expect(api.owner?.uid == "rs-4")
+        #expect(api.node == "node-a")
+    }
+
     @Test func dashboardAggregatesClusterHealthAndOrdersWarningsByLatestOccurrence() {
         let nodes = Data("""
         {"items":[

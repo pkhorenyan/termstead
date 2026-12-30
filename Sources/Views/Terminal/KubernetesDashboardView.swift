@@ -91,28 +91,39 @@ struct KubernetesDashboardView: View {
     }
 
     private func health(_ title: String, _ value: KubernetesDashboard.Health?, kind: KubernetesKind) -> some View {
-        Button {
-            model.selectKind(kind, allNamespaces: true)
-        } label: {
-            card(title) {
-                if let value {
+        card(title) {
+            if let value {
+                Button { model.selectKind(kind, allNamespaces: true) } label: {
                     let total = Double(max(1, value.total))
-                    let ready = Double(value.ready) / total
-                    let finished = Double(value.succeeded) / total
-                    ring(ready: ready, completed: finished, warning: value.unhealthy > 0) {
+                    ring(ready: Double(value.ready) / total, completed: Double(value.succeeded) / total,
+                         warning: value.unhealthy > 0) {
                         Text("\(value.ready)/\(value.total)").font(SBFont.ui(15, .semibold))
                         Text("ready").font(.system(size: 12))
                     }
-                    HStack(spacing: 6) {
-                        if value.succeeded > 0 { Text("\(value.succeeded) completed") }
+                }.buttonStyle(.plain)
+                HStack(spacing: 6) {
+                    if value.succeeded > 0 { Text("\(value.succeeded) completed") }
+                    if kind == .pods && value.unhealthy > 0 {
+                        let count = model.namespace.map { value.unhealthyByNamespace[$0, default: 0] } ?? value.unhealthy
+                        Button { model.showUnhealthyPods() } label: {
+                            HStack(spacing: 4) {
+                                Text("\(count) unhealthy")
+                                if let namespace = model.namespace { Text("· " + namespace).lineLimit(1) }
+                                Image(systemName: "chevron.right")
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(theme.ansiYellow.color)
+                        .help("Show unhealthy pods in " + (model.namespace ?? "all namespaces"))
+                    } else {
                         Text("\(value.unhealthy) unhealthy")
                             .foregroundStyle(value.unhealthy > 0 ? theme.ansiYellow.color : theme.textSecondary.color)
-                    }.font(.system(size: 12))
-                } else {
-                    Text("Unavailable").foregroundStyle(theme.textSecondary.color)
-                }
+                    }
+                }.font(.system(size: 12))
+            } else {
+                Text("Unavailable").foregroundStyle(theme.textSecondary.color)
             }
-        }.buttonStyle(.plain)
+        }
     }
 
     private func usage(_ title: String, _ value: KubernetesDashboard.Usage, format: (Double) -> String) -> some View {

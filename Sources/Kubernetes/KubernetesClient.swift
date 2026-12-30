@@ -22,6 +22,7 @@ enum KubernetesError: String, LocalizedError {
     case unauthorized = "Kubernetes rejected the credentials. Check that they are valid and have not expired."
     case invalidResponse = "The Kubernetes API returned an invalid response."
     case replacedPod = "This pod has been replaced. Refresh the pod list and select it again."
+    case replacedResource = "This resource has been replaced. Refresh the list and select it again."
     case tooLarge = "Kubernetes data exceeds the size limit. Try a smaller configuration or namespace."
 
     var errorDescription: String? { rawValue }
@@ -332,8 +333,12 @@ final class KubernetesClient: Sendable {
             path += "/namespaces/\(namespace)"
         }
         let endpoint = "\(path)/\(kind.rawValue)"
-        if kind == .pods {
+        if kind == .pods || kind == .nodes {
             async let metrics = try? get("/apis/metrics.k8s.io/v1beta1\(endpoint)", context: context, timeout: 5)
+            if kind == .nodes {
+                let data = try await get(kind.api + endpoint, context: context)
+                return try await KubernetesResource.parseList(data, kind: kind, metrics: metrics)
+            }
             async let events = try? get("/api/v1\(path)/events?fieldSelector=type%3DWarning", context: context, timeout: 5)
             let data = try await get(kind.api + endpoint, context: context)
             return try await KubernetesResource.parseList(data, kind: kind, metrics: metrics, events: events)
@@ -343,10 +348,22 @@ final class KubernetesClient: Sendable {
     }
 
     private func validate(_ resource: KubernetesResource, container: String?) throws {
-        guard Self.validName(resource.name), Self.validName(resource.namespace) else { throw KubernetesError.invalidTarget }
+        guard Self.validName(resource.name),
+              resource.kind.namespaced ? Self.validName(resource.namespace) : resource.namespace.isEmpty else {
+            throw KubernetesError.invalidTarget
+        }
         if let container, !Self.validName(container) || !resource.containers.contains(container) {
             throw KubernetesError.invalidTarget
         }
+    }
+
+    func manifest(_ resource: KubernetesResource, context: String) async throws -> String {
+        try validate(resource, container: nil)
+        let scope = resource.kind.namespaced ? "/namespaces/\(resource.namespace)" : ""
+        let path = "\(resource.kind.api)\(scope)/\(resource.kind.rawValue)/\(resource.name)"
+        let data = try await get(path, context: context)
+        try Task.checkCancellation()
+        return try resource.manifest(data)
     }
 
     func podDetails(pod: KubernetesResource, context: String) async throws -> KubernetesPodDetails {

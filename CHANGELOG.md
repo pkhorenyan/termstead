@@ -9,6 +9,9 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Filter unhealthy pods from the K8S dashboard, follow workload owners and inspect node usage.
+- Search and copy read-only YAML from K8S resource details or the context menu.
+- Show the arrow cursor over the pod log scrollbar.
 - View Kubernetes logs in separate read-only terminal tabs for each pod and container.
 - Open Kubernetes pod logs in a resizable bottom panel and show pod status next to the name.
 - Sort K8S resource tables by column and right-click a pod for actions.

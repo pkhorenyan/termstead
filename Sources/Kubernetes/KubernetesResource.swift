@@ -2,6 +2,7 @@ import Foundation
 
 enum KubernetesKind: String, CaseIterable, Identifiable, Sendable {
     case pods, deployments
+    case replicaSets = "replicasets"
     case statefulSets = "statefulsets"
     case daemonSets = "daemonsets"
     case jobs
@@ -16,6 +17,7 @@ enum KubernetesKind: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
+        case .replicaSets: "ReplicaSets"
         case .statefulSets: "StatefulSets"
         case .daemonSets: "DaemonSets"
         case .cronJobs: "CronJobs"
@@ -25,9 +27,13 @@ enum KubernetesKind: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    var singularTitle: String {
+        self == .ingresses ? "Ingress" : String(title.dropLast())
+    }
+
     var api: String {
         switch self {
-        case .deployments, .statefulSets, .daemonSets: "/apis/apps/v1"
+        case .deployments, .replicaSets, .statefulSets, .daemonSets: "/apis/apps/v1"
         case .jobs, .cronJobs: "/apis/batch/v1"
         case .ingresses: "/apis/networking.k8s.io/v1"
         default: "/api/v1"
@@ -53,6 +59,14 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     private(set) var containerReadiness: [String: Bool] = [:]
     private(set) var warning: String?
     private(set) var podTarget: PodTarget?
+    private(set) var owner: Owner?
+    private(set) var isUnhealthy = false
+
+    struct Owner: Hashable, Sendable {
+        let kind: KubernetesKind
+        let name: String
+        let uid: String?
+    }
 
     struct PodTarget: Hashable, Sendable {
         let namespace: String
@@ -81,10 +95,11 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     static func parseList(_ data: Data, kind: KubernetesKind, metrics: Data? = nil, events: Data? = nil) throws -> [KubernetesResource] {
         let now = Date()
         var usage: [String: Object] = [:]
-        if kind == .pods, let metrics, let samples = try? items(metrics) {
+        if kind == .pods || kind == .nodes, let metrics, let samples = try? items(metrics) {
             for sample in samples {
                 guard let metadata = sample["metadata"] as? Object,
-                      let namespace = metadata["namespace"] as? String, let name = metadata["name"] as? String else { continue }
+                      let name = metadata["name"] as? String else { continue }
+                let namespace = metadata["namespace"] as? String ?? ""
                 usage["\(namespace)/\(name)"] = sample
             }
         }
@@ -117,9 +132,17 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             ?? (item["metadata"] as? Object)?["creationTimestamp"] as? String
     }
 
-    static func isReady(_ status: [String: Any]) -> Bool {
+    enum Health { case ready, succeeded, unhealthy }
+
+    static func health(_ item: [String: Any], isPod: Bool) -> Health {
+        let status = item["status"] as? Object ?? [:]
+        if isPod {
+            if status["phase"] as? String == "Succeeded" { return .succeeded }
+            if (item["metadata"] as? Object)?["deletionTimestamp"] != nil { return .unhealthy }
+        }
         let conditions = status["conditions"] as? [Object] ?? []
-        return conditions.contains { $0["type"] as? String == "Ready" && $0["status"] as? String == "True" }
+        let ready = conditions.contains { $0["type"] as? String == "Ready" && $0["status"] as? String == "True" }
+        return ready ? .ready : .unhealthy
     }
 
     private init(_ item: Object, kind: KubernetesKind, now: Date, usage: [String: Object]) throws {
@@ -136,6 +159,21 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         created = creation
         labels = metadata["labels"] as? [String: String] ?? [:]
         (age, ageSeconds) = Self.age(of: kind == .events ? Self.eventTime(item) : creation, now: now)
+        let owners = metadata["ownerReferences"] as? [Object] ?? []
+        if let reference = owners.first(where: { $0["controller"] as? Bool == true }),
+           let type = reference["kind"] as? String, let name = reference["name"] as? String {
+            controller = "\(type)/\(name)"
+            if let parent = KubernetesKind.allCases.first(where: { $0.singularTitle == type }) {
+                owner = Owner(kind: parent, name: name, uid: reference["uid"] as? String)
+            }
+        }
+
+        if let sample = usage["\(namespace)/\(name)"],
+           let identity = sample["metadata"] as? Object, (identity["uid"] as? String ?? uid) == uid {
+            let samples = kind == .nodes ? [sample] : sample["containers"] as? [Object] ?? []
+            cpu = Self.totalUsage(samples, resource: "cpu")
+            memory = Self.totalUsage(samples, resource: "memory")
+        }
 
         let spec = item["spec"] as? Object ?? [:]
         let state = item["status"] as? Object ?? [:]
@@ -150,6 +188,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
 
         switch kind {
         case .pods:
+            isUnhealthy = Self.health(item, isPod: true) == .unhealthy
             let statuses = state["containerStatuses"] as? [Object] ?? []
             for container in statuses {
                 if let name = container["name"] as? String {
@@ -161,24 +200,13 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             restarts = String(statuses.reduce(0) { $0 + ($1["restartCount"] as? Int ?? 0) })
             node = spec["nodeName"] as? String ?? ""
             qos = state["qosClass"] as? String ?? ""
-            let owners = metadata["ownerReferences"] as? [Object] ?? []
-            if let owner = owners.first(where: { $0["controller"] as? Bool == true }) {
-                controller = [owner["kind"], owner["name"]].compactMap { $0 as? String }.joined(separator: "/")
-            }
-            if let sample = usage["\(namespace)/\(name)"],
-               let identity = sample["metadata"] as? Object,
-               (identity["uid"] as? String ?? uid) == uid,
-               let samples = sample["containers"] as? [Object] {
-                cpu = Self.totalUsage(samples, resource: "cpu")
-                memory = Self.totalUsage(samples, resource: "memory")
-            }
             let waiting = statuses.compactMap { status -> String? in
                 let state = status["state"] as? Object
                 return (state?["waiting"] as? Object)?["reason"] as? String
             }.first
             status = metadata["deletionTimestamp"] != nil ? "Terminating" : waiting ?? phase
             detail = "\(ready) ready · \(restarts) restarts"
-        case .deployments, .statefulSets, .daemonSets:
+        case .deployments, .replicaSets, .statefulSets, .daemonSets:
             let daemon = kind == .daemonSets
             let desired = daemon ? state["desiredNumberScheduled"] as? Int ?? 0 : spec["replicas"] as? Int ?? 1
             let ready = state[daemon ? "numberReady" : "readyReplicas"] as? Int ?? 0
@@ -215,7 +243,8 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             let capacity = state["capacity"] as? Object
             detail = [capacity?["storage"], spec["storageClassName"]].compactMap { $0 as? String }.joined(separator: " · ")
         case .nodes:
-            status = Self.isReady(state) ? "Ready" : "NotReady"
+            isUnhealthy = Self.health(item, isPod: false) == .unhealthy
+            status = isUnhealthy ? "NotReady" : "Ready"
             detail = (state["nodeInfo"] as? Object)?["kubeletVersion"] as? String ?? ""
         case .events:
             status = item["type"] as? String ?? "Event"
@@ -229,12 +258,11 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             detail = [object?["name"], item["reason"], item["message"]].compactMap { $0 as? String }.joined(separator: " · ")
         }
         if kind != .pods {
-            details = Self.resourceDetails(kind: kind, item: item, spec: spec, state: state)
+            details = resourceDetails(item: item, spec: spec, state: state)
         }
     }
 
-    private static func resourceDetails(kind: KubernetesKind, item: Object, spec: Object,
-                                        state: Object) -> [KubernetesPodDetails.Row] {
+    private func resourceDetails(item: Object, spec: Object, state: Object) -> [KubernetesPodDetails.Row] {
         var rows: [KubernetesPodDetails.Row] = []
         func add(_ label: String, _ value: Any?) {
             guard let value else { return }
@@ -242,7 +270,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             if !text.isEmpty { rows.append(.init(label: label, value: text)) }
         }
         switch kind {
-        case .deployments, .daemonSets, .statefulSets:
+        case .deployments, .replicaSets, .daemonSets, .statefulSets:
             add("Desired", spec["replicas"] ?? state["desiredNumberScheduled"])
             add("Ready", state["readyReplicas"] ?? state["numberReady"])
             add("Available", state["availableReplicas"] ?? state["numberAvailable"])
@@ -280,8 +308,10 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
                 add(address["type"] as? String ?? "Address", address["address"])
             }
             let capacity = state["allocatable"] as? Object ?? [:]
-            add("CPU", capacity["cpu"])
-            add("Memory", capacity["memory"])
+            add("CPU usage", cpu)
+            add("CPU allocatable", capacity["cpu"])
+            add("Memory usage", memory)
+            add("Memory allocatable", capacity["memory"])
             add("Pod capacity", capacity["pods"])
         case .ingresses:
             for rule in spec["rules"] as? [Object] ?? [] {
@@ -303,7 +333,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             add("Reason", item["reason"])
             add("Message", item["message"])
             add("Count", item["count"])
-            add("Last seen", eventTime(item))
+            add("Last seen", Self.eventTime(item))
             add("Source", (item["source"] as? Object)?["component"])
         case .pods:
             break
@@ -361,6 +391,64 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         case 3600..<86400: return ("\(seconds / 3600)h", seconds)
         default: return ("\(seconds / 86400)d", seconds)
         }
+    }
+}
+
+extension KubernetesResource {
+    func manifest(_ data: Data) throws -> String {
+        guard data.count <= 4 * 1024 * 1024 else { throw KubernetesError.tooLarge }
+        guard let item = try? JSONSerialization.jsonObject(with: data) as? Object,
+              item["kind"] as? String == kind.singularTitle,
+              let metadata = item["metadata"] as? Object, metadata["name"] as? String == name,
+              (metadata["namespace"] as? String ?? "") == namespace,
+              let uid = metadata["uid"] as? String, !uid.isEmpty else { throw KubernetesError.invalidResponse }
+        guard uid == id else { throw KubernetesError.replacedResource }
+        var result = ""
+        try Self.writeYAML(item, depth: 0, to: &result)
+        return result
+    }
+
+    // Read JSON via get --raw so masking happens structurally, before any text reaches the UI.
+    // This also covers nested job templates, probes, init containers and last-applied manifests.
+    private static let maskedFields: Set<String> = [
+        "annotations", "data", "binaryData", "stringData", "value", "command", "args", "httpHeaders",
+        "message", "password", "token", "authorization", "client-key-data", "options"
+    ]
+
+    private static func writeYAML(_ value: Any, depth: Int, to output: inout String) throws {
+        guard depth <= 64, output.utf8.count <= 8 * 1024 * 1024 else { throw KubernetesError.tooLarge }
+        let indent = String(repeating: "  ", count: depth)
+        if let object = value as? Object, !object.isEmpty {
+            if depth > 0 { output += "\n" }
+            let first = depth == 0 ? ["apiVersion", "kind", "metadata"].filter { object[$0] != nil } : []
+            for key in first + object.keys.filter({ !first.contains($0) }).sorted() {
+                guard let entry = object[key] else { continue }
+                output += indent + (try yamlScalar(key)) + ":"
+                if maskedFields.contains(key) || key == "managedFields" {
+                    output += " \"<redacted>\"\n"
+                } else {
+                    try writeYAML(entry, depth: depth + 1, to: &output)
+                }
+            }
+        } else if let entries = value as? [Any], !entries.isEmpty {
+            output += "\n"
+            for entry in entries {
+                output += indent + "-"
+                try writeYAML(entry, depth: depth + 1, to: &output)
+            }
+        } else {
+            output += " " + (try yamlScalar(value)) + "\n"
+        }
+    }
+
+    // JSON quoting preserves ambiguous scalars such as "true", numeric strings and multiline text.
+    private static func yamlScalar(_ value: Any) throws -> String {
+        if let string = value as? String, string.wholeMatch(of: /[a-zA-Z_][a-zA-Z0-9_.\/-]*/) != nil,
+           !["y", "n", "yes", "no", "true", "false", "on", "off", "null"].contains(string.lowercased()) {
+            return string
+        }
+        let data = try JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .withoutEscapingSlashes])
+        return String(decoding: data, as: UTF8.self)
     }
 }
 

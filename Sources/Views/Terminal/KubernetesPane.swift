@@ -16,6 +16,7 @@ struct KubernetesPane: View {
     private typealias Column = KubernetesColumn
     @State private var sortColumn: Column?
     @State private var ascending = true
+    @State private var manifest: KubernetesResource?
     @State private var portPod: KubernetesResource?
     @State private var logTabs: [LogTarget] = []
     @State private var activeLog: LogTarget?
@@ -98,7 +99,13 @@ struct KubernetesPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.chrome.color)
         .overlay {
-            if let portPod {
+            if let manifest, let client = model.client, let context = model.context {
+                SwiftUI.Color.black.opacity(0.35).onTapGesture { self.manifest = nil }
+                ManifestView(client: client, context: context.name, resource: manifest) {
+                    self.manifest = nil
+                }
+                .padding(20)
+            } else if let portPod {
                 SwiftUI.Color.black.opacity(0.35).onTapGesture { self.portPod = nil }
                 VStack(alignment: .trailing, spacing: 0) {
                     PortForm(model: model, resource: portPod) { self.portPod = nil }
@@ -111,6 +118,7 @@ struct KubernetesPane: View {
             }
         }
         .onChange(of: model.context) {
+            manifest = nil
             logTabs.removeAll()
             activeLog = nil
         }
@@ -197,6 +205,23 @@ struct KubernetesPane: View {
                          context: KubernetesContext) -> some View {
         VStack(spacing: 0) {
             KubernetesActions(model: model, resource: resource, openShell: openShell, openLogs: openLogs)
+            HStack(spacing: 8) {
+                if let owner = resource.owner {
+                    Button(owner.name) {
+                        model.openRelated(owner.kind, name: owner.name, namespace: resource.namespace, uid: owner.uid)
+                    }.help(owner.kind.title)
+                }
+                if !resource.node.isEmpty {
+                    Button(resource.node) { model.openRelated(.nodes, name: resource.node, namespace: nil) }
+                }
+                if resource.kind == .nodes {
+                    Button("Pods on this node") { model.showPods(on: resource.name) }
+                }
+                Spacer()
+                Button { manifest = resource } label: { Label("YAML", systemImage: "doc.text") }
+            }
+            .buttonStyle(SecondaryButtonStyle(theme: theme, height: 27, horizontalPadding: 8))
+            .padding(.horizontal, 14).padding(.bottom, 10)
             Divider1(theme.border)
             if resource.kind == .pods {
                 PodDetailsView(client: client, context: context.name, pod: resource, revision: model.revision)
@@ -265,6 +290,16 @@ struct KubernetesPane: View {
                 HStack {
                     if model.showsDashboard { Spacer() }
                     else {
+                        if model.unhealthyOnly {
+                            Button { model.unhealthyOnly = false } label: {
+                                Label("Unhealthy", systemImage: "xmark")
+                            }.buttonStyle(SecondaryButtonStyle(theme: theme))
+                        }
+                        if let node = model.nodeFilter {
+                            Button { model.nodeFilter = nil } label: {
+                                Label(node, systemImage: "xmark")
+                            }.buttonStyle(SecondaryButtonStyle(theme: theme))
+                        }
                         SBTextField(text: $model.search, placeholder: "Search " + model.kind.title, font: .system(size: 13))
                     }
                     if !model.checkedPods.isEmpty {
@@ -300,9 +335,12 @@ struct KubernetesPane: View {
     }
 
     private var listing: some View {
-        let filtered = model.resources.filter { model.search.isEmpty ||
-            $0.name.localizedCaseInsensitiveContains(model.search) ||
-            $0.status.localizedCaseInsensitiveContains(model.search) }
+        let filtered = model.resources.filter { resource in
+            if model.unhealthyOnly && !resource.isUnhealthy { return false }
+            if let node = model.nodeFilter, resource.node != node { return false }
+            return model.search.isEmpty || resource.name.localizedCaseInsensitiveContains(model.search)
+                || resource.status.localizedCaseInsensitiveContains(model.search)
+        }
         let rows = sortColumn?.sorted(filtered, ascending: ascending) ?? filtered
         return VStack(spacing: 0) {
             if model.loading {
@@ -344,9 +382,10 @@ struct KubernetesPane: View {
                 checkbox(resource, visible: visible)
             }
             if let resource {
-                Button { model.selected = resource } label: {
-                    fields(resource).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                fields(resource).contentShape(Rectangle())
+                    .onTapGesture { model.selected = resource }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { model.selected = resource }
             } else {
                 fields(nil)
             }
@@ -370,8 +409,11 @@ struct KubernetesPane: View {
         .padding(.horizontal, 8)
         .contentShape(Rectangle())
         .contextMenu {
-            if let resource, resource.kind == .pods {
+            if let resource {
                 Button("Details") { model.selected = resource }
+                Button("View YAML") { manifest = resource }
+            }
+            if let resource, resource.kind == .pods {
                 Divider()
                 if resource.containers.count > 1 {
                     Menu("Logs") {
@@ -447,8 +489,20 @@ struct KubernetesPane: View {
             case .memory: text(resource.memory)
             case .containers: containers(resource)
             case .restarts: text(resource.restarts)
-            case .controller: text(resource.controller)
-            case .node: text(resource.node)
+            case .controller:
+                if let owner = resource.owner {
+                    Button {
+                        model.openRelated(owner.kind, name: owner.name, namespace: resource.namespace, uid: owner.uid)
+                    } label: { text(resource.controller) }
+                    .buttonStyle(.plain).foregroundStyle(theme.accent.color)
+                } else { text(resource.controller) }
+            case .node:
+                if resource.node.isEmpty { text(resource.node) }
+                else {
+                    Button { model.openRelated(.nodes, name: resource.node, namespace: nil) } label: {
+                        text(resource.node)
+                    }.buttonStyle(.plain).foregroundStyle(theme.accent.color)
+                }
             case .qos: text(resource.qos)
             case .status:
                 if resource.kind == .pods {
@@ -792,19 +846,23 @@ private struct LogTerminal: NSViewRepresentable {
     let text: String
     let theme: Theme
 
-    final class Coordinator {
+    @MainActor final class Coordinator {
+        let terminal = SwiftTerm.TerminalView(frame: .zero, font: SBFont.nsMono(13))
         var rendered = ""
         var themeID: String?
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeNSView(context: Context) -> SwiftTerm.TerminalView {
-        SwiftTerm.TerminalView(frame: .zero, font: SBFont.nsMono(13))
+    func makeNSView(context: Context) -> TerminalPane.Container {
+        let container = TerminalPane.Container()
+        container.mount(context.coordinator.terminal)
+        return container
     }
 
-    func updateNSView(_ view: SwiftTerm.TerminalView, context: Context) {
+    func updateNSView(_ container: TerminalPane.Container, context: Context) {
         let state = context.coordinator
+        let view = state.terminal
         if state.themeID != theme.id {
             TerminalStyle.applyPalette(theme: theme, font: SBFont.nsMono(13), to: view)
             state.themeID = theme.id
@@ -821,5 +879,117 @@ private struct LogTerminal: NSViewRepresentable {
         }
         view.feed(text: String(output).replacingOccurrences(of: "\n", with: "\r\n"))
         state.rendered = text
+    }
+}
+
+private struct ManifestView: View {
+    @Environment(\.theme) private var theme
+    let client: KubernetesClient
+    let context: String
+    let resource: KubernetesResource
+    let close: () -> Void
+    @State private var yaml = ""
+    @State private var error: String?
+    @State private var query = ""
+    @State private var match = 0
+
+    private var matches: [NSRange] {
+        guard !query.isEmpty else { return [] }
+        let source = yaml as NSString
+        var results: [NSRange] = []
+        var start = 0
+        while start < source.length {
+            let range = source.range(of: query, options: [.caseInsensitive, .literal],
+                                     range: NSRange(location: start, length: source.length - start))
+            guard range.location != NSNotFound else { break }
+            results.append(range)
+            start = NSMaxRange(range)
+        }
+        return results
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Label(resource.name, systemImage: "doc.text").font(SBFont.ui(14, .semibold))
+                    .lineLimit(1)
+                Spacer()
+                Button("Copy YAML") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(yaml, forType: .string)
+                }.disabled(yaml.isEmpty)
+                Button(action: close) { Image(systemName: "xmark") }
+                    .buttonStyle(IconButtonStyle(theme: theme))
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("Close YAML")
+            }
+            if let error {
+                Text(error).frame(maxHeight: .infinity)
+            } else if yaml.isEmpty {
+                ProgressView().frame(maxHeight: .infinity)
+            } else {
+                let hits = matches
+                HStack {
+                    SBTextField(text: $query, placeholder: "Find in YAML", font: SBFont.ui(13))
+                        .onChange(of: query) { match = 0 }
+                    if !query.isEmpty {
+                        Text(hits.isEmpty ? "0" : "\(match + 1) / \(hits.count)").monospacedDigit()
+                        Button { match = (match + hits.count - 1) % hits.count } label: {
+                            Image(systemName: "chevron.up")
+                        }.disabled(hits.isEmpty).help("Previous match")
+                        Button { match = (match + 1) % hits.count } label: {
+                            Image(systemName: "chevron.down")
+                        }.disabled(hits.isEmpty).help("Next match")
+                    }
+                }
+                ManifestText(yaml: yaml, selection: hits.indices.contains(match) ? hits[match] : nil, theme: theme)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: 820, maxHeight: .infinity)
+        .background(theme.chrome.color, in: RoundedRectangle(cornerRadius: 12))
+        .task(id: resource.id) {
+            do {
+                yaml = try await client.manifest(resource, context: context)
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+}
+
+private struct ManifestText: NSViewRepresentable {
+    let yaml: String
+    let selection: NSRange?
+    let theme: Theme
+
+    final class Coordinator {
+        var selection: NSRange?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        guard let text = scroll.documentView as? NSTextView else { return scroll }
+        text.isEditable = false
+        text.isRichText = false
+        text.textContainerInset = NSSize(width: 8, height: 8)
+        text.string = yaml
+        text.font = SBFont.nsMono(12)
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let text = scroll.documentView as? NSTextView else { return }
+        text.textColor = theme.ansiText.nsColor
+        text.backgroundColor = theme.terminal.nsColor
+        guard context.coordinator.selection != selection else { return }
+        context.coordinator.selection = selection
+        text.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: text.string.utf16.count))
+        if let selection {
+            text.layoutManager?.addTemporaryAttribute(.backgroundColor, value: theme.findMatch.nsColor, forCharacterRange: selection)
+            text.scrollRangeToVisible(selection)
+        }
     }
 }

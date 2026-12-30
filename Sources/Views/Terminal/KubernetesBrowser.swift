@@ -19,6 +19,25 @@ final class KubernetesBrowser {
     private(set) var forwards: [KubernetesForward] = []
     var autoRefresh = false
     var search = ""
+    var unhealthyOnly = false
+    var nodeFilter: String?
+
+    func showUnhealthyPods() {
+        selectKind(.pods)
+        unhealthyOnly = true
+    }
+
+    func showPods(on node: String) {
+        selectKind(.pods, allNamespaces: true)
+        nodeFilter = node
+    }
+
+    func openRelated(_ kind: KubernetesKind, name: String, namespace: String?, uid: String? = nil) {
+        showsDashboard = false
+        self.kind = kind
+        if kind.namespaced { self.namespace = namespace }
+        reload(reset: true, related: (name, uid))
+    }
     var checkedPods: Set<String> = []
     var selected: KubernetesResource?
     var operationError: String?
@@ -102,11 +121,14 @@ final class KubernetesBrowser {
         }
     }
 
-    func reload(reset: Bool = false, target: KubernetesResource.PodTarget? = nil) {
+    func reload(reset: Bool = false, target: KubernetesResource.PodTarget? = nil,
+                related: (name: String, uid: String?)? = nil) {
         guard let client, let context else { return }
         request?.cancel()
         if reset {
             search = ""
+            unhealthyOnly = false
+            nodeFilter = nil
             resources = []
             checkedPods.removeAll()
             selected = nil
@@ -130,7 +152,12 @@ final class KubernetesBrowser {
                 resources = rows
                 checkedPods.formIntersection(rows.map(\.id))
                 revision += 1
-                if let target {
+                if let related {
+                    selected = rows.first {
+                        $0.name == related.name && (related.uid == nil || $0.id == related.uid)
+                    }
+                    if selected == nil { operationError = "Resource unavailable or replaced." }
+                } else if let target {
                     selected = rows.first(where: target.matches)
                     if selected == nil {
                         operationError = "This pod has been removed or replaced. Check the latest events."

@@ -5,6 +5,7 @@ struct KubernetesDashboard: Sendable {
         let total: Int
         let ready: Int
         let succeeded: Int
+        let unhealthyByNamespace: [String: Int]
         var unhealthy: Int { total - ready - succeeded }
     }
 
@@ -19,10 +20,11 @@ struct KubernetesDashboard: Sendable {
         }
     }
 
-    static let workloadKinds: [KubernetesKind] = [.deployments, .statefulSets, .daemonSets, .jobs, .cronJobs]
+    static let workloadKinds: [KubernetesKind] = [.deployments, .replicaSets, .statefulSets, .daemonSets, .jobs, .cronJobs]
 
     let nodes: Health?
     let pods: Health?
+    var unhealthyByNamespace: [String: Int] { pods?.unhealthyByNamespace ?? [:] }
     let cpu: Usage
     let memory: Usage
     let workloads: [KubernetesKind: Int]
@@ -45,16 +47,18 @@ struct KubernetesDashboard: Sendable {
 
     private static func health(_ items: [Object], pods: Bool) -> Health {
         var ready = 0, succeeded = 0
+        var unhealthyByNamespace: [String: Int] = [:]
         for item in items {
-            let status = item["status"] as? Object ?? [:]
-            if pods, status["phase"] as? String == "Succeeded" {
-                succeeded += 1
-            } else if KubernetesResource.isReady(status),
-                      !pods || (item["metadata"] as? Object)?["deletionTimestamp"] == nil {
-                ready += 1
+            switch KubernetesResource.health(item, isPod: pods) {
+            case .succeeded: succeeded += 1
+            case .ready: ready += 1
+            case .unhealthy:
+                if pods, let namespace = (item["metadata"] as? Object)?["namespace"] as? String {
+                    unhealthyByNamespace[namespace, default: 0] += 1
+                }
             }
         }
-        return Health(total: items.count, ready: ready, succeeded: succeeded)
+        return Health(total: items.count, ready: ready, succeeded: succeeded, unhealthyByNamespace: unhealthyByNamespace)
     }
 
     // Do not divide a partial metrics sample by the entire cluster's allocatable resources.
