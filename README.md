@@ -106,7 +106,10 @@
   a pod for details, logs, a container shell or port forwarding.
   Select a pod to inspect its containers, conditions, events, volumes and CPU
   and memory usage when the Metrics API is available. Read pod logs, open
-  a container shell in a new tab or forward a local port. Use **Ports** to
+  a container shell in a new tab or forward a local port. **Previous container**
+  shows logs from the previous run of the same container in the pod.
+  Follow Ingress backends to Services and inspect endpoint readiness, ports
+  and linked pods. Use **Ports** to
   check status, open a web service in the browser, copy the local address or
   stop forwarding. From a Deployment, open its ReplicaSets or pods across
   revisions. Confirm **Restart** or **Scale** after checking the cluster,

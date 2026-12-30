@@ -60,6 +60,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     private(set) var containerReadiness: [String: Bool] = [:]
     private(set) var warning: String?
     private(set) var podTarget: PodTarget?
+    private(set) var backends: [Backend] = []
     private(set) var owner: Owner?
     private(set) var isUnhealthy = false
     private(set) var desiredReplicas: Int?
@@ -116,6 +117,55 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             resource.kind == .pods && resource.namespace == namespace && resource.name == name && resource.id == uid
         }
     }
+
+    struct Backend: Hashable, Sendable {
+        let name: String
+        let port: String
+        let path: String
+    }
+
+    struct Endpoint: Hashable, Sendable {
+        let address: String
+        let port: String
+        let ready: Bool?
+        let podTarget: PodTarget?
+    }
+
+    func endpoints(from data: Data) throws -> [Endpoint] {
+        guard kind == .services else { throw KubernetesError.invalidTarget }
+        var result: [Endpoint] = []
+        var seen: Set<Endpoint> = []
+        for slice in try Self.items(data) {
+            guard let metadata = slice["metadata"] as? Object, metadata["namespace"] as? String == namespace,
+                  (metadata["labels"] as? Object)?["kubernetes.io/service-name"] as? String == name else { continue }
+            // Manually managed slices may have no Service owner. Reject stale references after recreation.
+            let owners = metadata["ownerReferences"] as? [Object] ?? []
+            if let service = owners.first(where: { $0["kind"] as? String == "Service" }),
+               service["name"] as? String != name || service["uid"] as? String != uid { continue }
+            let ports = (slice["ports"] as? [Object] ?? []).map { port in
+                let number = (port["port"] as? Int).map(String.init) ?? "*"
+                let value = "\(number)/\(port["protocol"] as? String ?? "TCP")"
+                let name = port["name"] as? String ?? ""
+                return name.isEmpty ? value : "\(name) \(value)"
+            }.joined(separator: ", ")
+            for entry in slice["endpoints"] as? [Object] ?? [] {
+                let ready = (entry["conditions"] as? Object)?["ready"] as? Bool
+                var target: PodTarget?
+                if let ref = entry["targetRef"] as? Object, ref["kind"] as? String == "Pod",
+                   (ref["namespace"] as? String ?? namespace) == namespace,
+                   let name = ref["name"] as? String, !name.isEmpty,
+                   let uid = ref["uid"] as? String, !uid.isEmpty {
+                    target = PodTarget(namespace: namespace, name: name, uid: uid)
+                }
+                for address in entry["addresses"] as? [String] ?? [] where !address.isEmpty {
+                    let endpoint = Endpoint(address: address, port: ports, ready: ready, podTarget: target)
+                    if seen.insert(endpoint).inserted { result.append(endpoint) }
+                }
+            }
+        }
+        return result
+    }
+
     private(set) var restarts = ""
     private(set) var controller = ""
     private(set) var node = ""
@@ -326,16 +376,15 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             detail = [object?["name"], item["reason"], item["message"]].compactMap { $0 as? String }.joined(separator: " · ")
         }
         if kind != .pods {
-            details = resourceDetails(item: item, spec: spec, state: state)
+            populateDetails(item: item, spec: spec, state: state)
         }
     }
 
-    private func resourceDetails(item: Object, spec: Object, state: Object) -> [KubernetesPodDetails.Row] {
-        var rows: [KubernetesPodDetails.Row] = []
+    private mutating func populateDetails(item: Object, spec: Object, state: Object) {
         func add(_ label: String, _ value: Any?) {
             guard let value else { return }
             let text = String(describing: value)
-            if !text.isEmpty { rows.append(.init(label: label, value: text)) }
+            if !text.isEmpty { details.append(.init(label: label, value: text)) }
         }
         switch kind {
         case .deployments, .replicaSets, .daemonSets, .statefulSets:
@@ -392,11 +441,24 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             add("Memory allocatable", capacity["memory"])
             add("Pod capacity", capacity["pods"])
         case .ingresses:
+            add("Class", spec["ingressClassName"])
+            func addBackend(_ backend: Object?, path: String) {
+                if let service = backend?["service"] as? Object, let name = service["name"] as? String, !name.isEmpty,
+                   let port = service["port"] as? Object,
+                   let value = port["name"] as? String ?? (port["number"] as? Int).map(String.init), !value.isEmpty {
+                    backends.append(Backend(name: name, port: value, path: path))
+                } else if let resource = backend?["resource"] as? Object,
+                          let kind = resource["kind"] as? String, let name = resource["name"] as? String {
+                    add(path, "\(kind)/\(name)")
+                }
+            }
+            addBackend(spec["defaultBackend"] as? Object, path: "Default")
             for rule in spec["rules"] as? [Object] ?? [] {
+                let host = rule["host"] as? String ?? ""
                 let paths = (rule["http"] as? Object)?["paths"] as? [Object] ?? []
                 for path in paths {
-                    let service = (path["backend"] as? Object)?["service"] as? Object
-                    add(rule["host"] as? String ?? "Route", [path["path"], service?["name"]].compactMap { $0 as? String }.joined(separator: " → "))
+                    let route = path["path"] as? String ?? ""
+                    addBackend(path["backend"] as? Object, path: host + (route.isEmpty ? "/" : route))
                 }
             }
         case .configMaps:
@@ -416,7 +478,6 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         case .pods:
             break
         }
-        return rows
     }
 
     // Metrics Server commonly reports CPU in nanocores and memory in KiB.

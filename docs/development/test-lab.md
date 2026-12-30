@@ -105,6 +105,8 @@ in the K8S sidebar and choose All namespaces to
 check the namespace column. Use a real test cluster for exec and port forwarding.
 In `tools`, open `api-00/app`, `api-03/proxy` or `collector-00/app` for long
 log samples. Filter the API requests by `WARN` or `status=503`.
+Open the `api` Ingress and follow `/collect` to the `collector` Service.
+Its EndpointSlice includes the unready `collector-11` pod.
 
 The session form validates a self-contained kubeconfig locally before saving
 it in Keychain under the session UUID. The browser uses a private temporary

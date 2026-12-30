@@ -360,6 +360,16 @@ final class KubernetesClient: Sendable {
         }
     }
 
+    func endpoints(service: KubernetesResource, context: String) async throws -> [KubernetesResource.Endpoint] {
+        guard service.kind == .services else { throw KubernetesError.invalidTarget }
+        try validate(service, container: nil)
+        let path = "/apis/discovery.k8s.io/v1/namespaces/\(service.namespace)/endpointslices"
+        let selector = "?labelSelector=kubernetes.io%2Fservice-name%3D\(service.name)"
+        let data = try await get(path + selector, context: context)
+        try Task.checkCancellation()
+        return try service.endpoints(from: data)
+    }
+
     func updateDeployment(_ resource: KubernetesResource, context: String,
                           replicas: Int?) async throws -> KubernetesResource {
         try validate(resource, container: nil)

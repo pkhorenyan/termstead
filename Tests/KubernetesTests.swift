@@ -451,6 +451,62 @@ struct KubernetesTests {
         #expect(service.detail == "80/TCP · 53/UDP")
     }
 
+    @Test func ingressLinksDefaultAndHTTPServiceBackendsOnly() throws {
+        let data = Data("""
+        {"items":[{"metadata":{"name":"public","namespace":"tools"},"spec":{
+          "defaultBackend":{"service":{"name":"fallback","port":{"number":80}}},
+          "rules":[{"host":"app.example.invalid","http":{"paths":[
+            {"path":"/api","backend":{"service":{"name":"api","port":{"name":"https"}}}},
+            {"path":"/assets","backend":{"resource":{"kind":"Bucket","name":"files"}}}
+          ]}},{"http":{"paths":[{"backend":{"service":{"name":"web","port":{"number":8080}}}}]}}]
+        }}]}
+        """.utf8)
+        let ingress = try #require(KubernetesResource.parseList(data, kind: .ingresses).first)
+        #expect(ingress.backends.map(\.name) == ["fallback", "api", "web"])
+        #expect(ingress.backends.map(\.port) == ["80", "https", "8080"])
+        #expect(ingress.backends.map(\.path) == ["Default", "app.example.invalid/api", "/"])
+        #expect(ingress.details.map(\.value) == ["Bucket/files"])
+    }
+
+    @Test func serviceEndpointsMergeSlicesAndOnlyLinkIdentifiedPodsInTheSameNamespace() throws {
+        let data = Data(#"{"items":[{"metadata":{"name":"api","namespace":"tools","uid":"s1"}}]}"#.utf8)
+        let service = try #require(KubernetesResource.parseList(data, kind: .services).first)
+        let slices = Data("""
+        {"items":[
+          {"metadata":{"namespace":"tools","labels":{"kubernetes.io/service-name":"api"},
+                       "ownerReferences":[{"kind":"Service","name":"api","uid":"s1"}]},
+           "ports":[{"name":"http","port":8080},{"port":53,"protocol":"UDP"}],
+           "endpoints":[
+             {"addresses":["10.0.0.1"],"conditions":{"ready":true},
+              "targetRef":{"kind":"Pod","namespace":"tools","name":"api","uid":"p1"}},
+             {"addresses":["10.0.0.2"],"conditions":{"ready":false},
+              "targetRef":{"kind":"Pod","name":"api","uid":"old"}}]},
+          {"metadata":{"namespace":"tools","labels":{"kubernetes.io/service-name":"api"}},
+           "endpoints":[
+             {"addresses":["fd00::1"],"targetRef":{"kind":"Pod","namespace":"default","name":"api","uid":"p2"}},
+             {"addresses":["fd00::2"],"targetRef":{"kind":"Pod","name":"api"}},
+             {"addresses":["fd00::3"],"targetRef":{"kind":"Node","name":"api","uid":"p1"}},
+             {"addresses":["fd00::4"]}]},
+          {"metadata":{"namespace":"default","labels":{"kubernetes.io/service-name":"api"}},
+           "endpoints":[{"addresses":["other-namespace"]}]},
+          {"metadata":{"namespace":"tools","labels":{"kubernetes.io/service-name":"web"}},
+           "endpoints":[{"addresses":["other-service"]}]},
+          {"metadata":{"namespace":"tools","labels":{"kubernetes.io/service-name":"api"},
+                       "ownerReferences":[{"kind":"Service","name":"api","uid":"replaced"}]},
+           "endpoints":[{"addresses":["old-service"]}]}
+        ]}
+        """.utf8)
+        let endpoints = try service.endpoints(from: slices)
+        #expect(endpoints.map(\.address) == ["10.0.0.1", "10.0.0.2", "fd00::1", "fd00::2", "fd00::3", "fd00::4"])
+        #expect(endpoints.first?.port == "http 8080/TCP, 53/UDP")
+        #expect(endpoints.map(\.ready) == [true, false, nil, nil, nil, nil])
+        let targets = endpoints.compactMap(\.podTarget)
+        #expect(targets.map(\.uid) == ["p1", "old"])
+        let list = try KubernetesResource.parseList(pods, kind: .pods)
+        #expect(targets.flatMap { list.filter($0.matches) }.map(\.id) == ["p1"])
+        #expect(try service.endpoints(from: Data(#"{"items":[]}"#.utf8)).isEmpty)
+    }
+
     @Test func failuresNeverExposeServerText() {
         let error = KubernetesError.requestError("Error from server (Forbidden): sensitive text")
         #expect(error == .forbidden)

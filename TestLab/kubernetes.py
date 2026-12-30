@@ -11,12 +11,13 @@ KINDS = {
     "pods": "Pod", "services": "Service", "configmaps": "ConfigMap", "nodes": "Node", "events": "Event",
     "persistentvolumeclaims": "PersistentVolumeClaim", "ingresses": "Ingress", "deployments": "Deployment",
     "replicasets": "ReplicaSet", "statefulsets": "StatefulSet", "daemonsets": "DaemonSet",
-    "jobs": "Job", "cronjobs": "CronJob",
+    "jobs": "Job", "cronjobs": "CronJob", "endpointslices": "EndpointSlice",
 }
 
 
 def owner(namespace, kind, name):
-    return {"apiVersion": "batch/v1" if kind in ("Job", "CronJob") else "apps/v1",
+    version = "batch/v1" if kind in ("Job", "CronJob") else "apps/v1"
+    return {"apiVersion": "v1" if kind == "Service" else version,
             "kind": kind, "name": name, "uid": f"{namespace}-{kind.lower()}-{name}", "controller": True}
 
 
@@ -127,18 +128,26 @@ def resources(kind, namespace):
         return {"metadata": {"name": name, "namespace": namespace}, **fields}
 
     if kind == "services":
-        yield item("web", spec={"ports": [{"port": 80, "targetPort": 8080}]})
+        yield item("web", spec={"selector": {"app": "web"}, "ports": [{"port": 80, "targetPort": 8080}]})
         if namespace == "tools":
             yield item("api", spec={"type": "LoadBalancer", "clusterIP": "10.43.1.20",
-                                    "ports": [{"port": 443, "targetPort": 8080}]})
+                                    "selector": {"app": "api"},
+                                    "ports": [{"name": "https", "port": 443, "targetPort": 8080}]})
+            yield item("collector", spec={"selector": {"app": "collector"},
+                                          "ports": [{"name": "http", "port": 80, "targetPort": 8080}]})
             yield item("db", spec={"clusterIP": "None", "ports": [{"port": 5432}]})
     elif kind == "ingresses":
         for name in (["web", "api"] if namespace == "tools" else ["web"]):
             host = f"{name}.{namespace}.example.invalid"
-            backend = {"service": {"name": name, "port": {"number": 443 if name == "api" else 80}}}
+            port = {"name": "https"} if name == "api" else {"number": 80}
+            backend = {"service": {"name": name, "port": port}}
             paths = [{"path": "/", "pathType": "Prefix", "backend": backend}]
-            yield item(name, spec={"ingressClassName": "nginx",
-                                   "rules": [{"host": host, "http": {"paths": paths}}]})
+            spec = {"ingressClassName": "nginx", "rules": [{"host": host, "http": {"paths": paths}}]}
+            if name == "api":
+                paths.append({"path": "/collect", "pathType": "Prefix",
+                              "backend": {"service": {"name": "collector", "port": {"name": "http"}}}})
+                spec["defaultBackend"] = {"service": {"name": "web", "port": {"number": 80}}}
+            yield item(name, spec=spec)
     elif kind == "configmaps":
         yield item("web-settings", data={"LOG_LEVEL": "info", "PORT": "8080"})
         yield item("region", immutable=True, data={"REGION": "lab-west"})
@@ -150,6 +159,29 @@ def resources(kind, namespace):
             yield item(name, spec={"storageClassName": "local-path", "accessModes": ["ReadWriteOnce"],
                                    "resources": {"requests": {"storage": size}}}, status=status)
 
+
+
+def endpoint_slices(namespace, selector):
+    for service in resources("services", namespace):
+        name, spec = service["metadata"]["name"], service["spec"]
+        if "selector" not in spec or (selector and selector != f"kubernetes.io/service-name={name}"):
+            continue
+        endpoints = []
+        for item in sample_pods(namespace):
+            meta, status = item["metadata"], item["status"]
+            if meta["labels"]["app"] != spec["selector"]["app"] or "podIP" not in status:
+                continue
+            endpoints.append({"addresses": [status["podIP"]],
+                              "conditions": {"ready": status["conditions"][0]["status"] == "True"},
+                              "targetRef": {"kind": "Pod", "namespace": namespace,
+                                            "name": meta["name"], "uid": meta["uid"]}})
+        ports = [{"name": port.get("name", ""), "port": port["targetPort"], "protocol": "TCP"}
+                 for port in spec["ports"]]
+        for start in range(0, len(endpoints), 10):
+            yield {"metadata": {"name": f"{name}-{start}", "namespace": namespace,
+                                "labels": {"kubernetes.io/service-name": name},
+                                "ownerReferences": [owner(namespace, "Service", name)]},
+                   "addressType": "IPv4", "ports": ports, "endpoints": endpoints[start:start + 10]}
 
 
 def workload(kind, namespace):
@@ -299,6 +331,9 @@ class API(BaseHTTPRequestHandler):
                     output = "".join(output.splitlines(keepends=True)[-count:]) if count else ""
                 self.reply(output, "text/plain")
             return
+        elif kind == "endpointslices" and path.startswith("/apis/discovery.k8s.io/v1/"):
+            selector = parse_qs(urlsplit(self.path).query).get("labelSelector", [""])[0]
+            items = [item for ns in selected for item in endpoint_slices(ns, selector)]
         elif kind in ("services", "ingresses", "configmaps", "persistentvolumeclaims"):
             items = [item for ns in selected for item in resources(kind, ns)]
         else:

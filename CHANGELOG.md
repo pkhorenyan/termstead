@@ -9,6 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Follow Ingress routes to Services and inspect their EndpointSlices, pod logs and ports.
 - Show a pointing hand over Kubernetes resource rows, sidebar entries and workload cards.
 - Restart and scale Kubernetes Deployments with confirmation and rollout progress.
 - Show K8S icon highlights on hover without persistent outlines.

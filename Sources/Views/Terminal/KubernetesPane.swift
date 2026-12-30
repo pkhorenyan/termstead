@@ -314,7 +314,7 @@ struct KubernetesPane: View {
             if resource.kind == .pods {
                 PodDetailsView(client: client, context: context.name, pod: resource, revision: model.revision)
             } else {
-                ResourceDetailsView(resource: resource)
+                ResourceDetailsView(resource: resource, model: model, openLogs: openLogs)
             }
         }
         .id(resource.id)
@@ -972,6 +972,7 @@ private struct KubernetesLogs: View {
                 SBTextField(text: $search, placeholder: "Filter log lines", font: .system(size: 13))
                 Spacer()
                 Toggle("Previous container", isOn: $previous)
+                    .help("Show logs from the previous run of this container in the same pod.")
                     .onChange(of: previous) { live = false; paused = false }
                 Button(live ? "Pause" : paused ? "Resume" : "Live") {
                     paused = live
