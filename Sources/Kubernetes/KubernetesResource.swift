@@ -254,6 +254,35 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     private(set) var previousContainers: [String] = []
     private(set) var restarts = ""
     private(set) var controller = ""
+    struct NodeDetails: Hashable, Sendable {
+        struct Capacity: Hashable, Sendable {
+            let resource: String
+            let total: String
+            let allocatable: String
+        }
+
+        let annotations: [String]
+        let conditions: [KubernetesPodDetails.Row]
+        let capacity: [Capacity]
+
+        init(metadata: [String: Any], state: [String: Any]) {
+            annotations = (metadata["annotations"] as? [String: String] ?? [:]).keys.sorted()
+            conditions = (state["conditions"] as? [[String: Any]] ?? []).compactMap { condition in
+                guard let type = condition["type"] as? String else { return nil }
+                return .init(label: type, value: condition["status"] as? String ?? "Unknown")
+            }
+            let totals = state["capacity"] as? [String: String] ?? [:]
+            let available = state["allocatable"] as? [String: String] ?? [:]
+            let standard = ["cpu", "memory", "ephemeral-storage", "hugepages-1Gi", "hugepages-2Mi", "pods"]
+            let keys = Set(totals.keys).union(available.keys)
+            let ordered = standard.filter(keys.contains) + keys.subtracting(standard).sorted()
+            capacity = ordered.map { key in
+                Capacity(resource: key, total: totals[key] ?? "—", allocatable: available[key] ?? "—")
+            }
+        }
+    }
+
+    private(set) var nodeDetails: NodeDetails?
     private(set) var node = ""
     private(set) var qos = ""
     private(set) var cpu = ""
@@ -564,6 +593,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             }
             detail = [role?["kind"], role?["name"]].compactMap { $0 as? String }.joined(separator: "/")
         case .nodes:
+            nodeDetails = NodeDetails(metadata: metadata, state: state)
             isUnhealthy = Self.health(item, isPod: false) == .unhealthy
             status = isUnhealthy ? "NotReady" : "Ready"
             detail = (state["nodeInfo"] as? Object)?["kubeletVersion"] as? String ?? ""
@@ -677,18 +707,16 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             add("Last success", state["lastSuccessfulTime"])
         case .nodes:
             let info = state["nodeInfo"] as? Object ?? [:]
-            add("OS", info["osImage"])
-            add("Architecture", info["architecture"])
-            add("Runtime", info["containerRuntimeVersion"])
             for address in state["addresses"] as? [Object] ?? [] {
                 add(address["type"] as? String ?? "Address", address["address"])
             }
-            let capacity = state["allocatable"] as? Object ?? [:]
+            add("OS", [info["operatingSystem"], info["architecture"]].compactMap { $0 as? String }.joined(separator: " · "))
+            add("OS image", info["osImage"])
+            add("Kernel version", info["kernelVersion"])
+            add("Container runtime", info["containerRuntimeVersion"])
+            add("Kubelet version", info["kubeletVersion"])
             add("CPU usage", cpu)
-            add("CPU allocatable", capacity["cpu"])
             add("Memory usage", memory)
-            add("Memory allocatable", capacity["memory"])
-            add("Pod capacity", capacity["pods"])
         case .ingresses:
             add("Class", spec["ingressClassName"])
             func addBackend(_ backend: Object?, path: String) {

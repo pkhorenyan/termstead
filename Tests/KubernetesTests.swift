@@ -623,6 +623,24 @@ struct KubernetesTests {
         #expect(KubernetesError.requestError("Error from server (NotFound): private") == .notFound)
     }
 
+    @Test func nodePropertiesKeepCapacityAndAllocatableSeparate() throws {
+        let data = Data("""
+        {"items":[{"metadata":{"name":"node-a","annotations":{"note":"private"}},
+          "status":{"nodeInfo":{"kernelVersion":"6.8","kubeletVersion":"v1.34"},
+                    "capacity":{"cpu":"4","pods":"110","vendor.io/gpu":"1"},
+                    "allocatable":{"cpu":"3500m","memory":"8Gi","pods":"100"},
+                    "conditions":[{"type":"Ready","status":"True"}]}}]}
+        """.utf8)
+        let resource = try #require(KubernetesResource.parseList(data, kind: .nodes).first)
+        let node = try #require(resource.nodeDetails)
+        #expect(node.annotations == ["note"])
+        #expect(node.conditions == [.init(label: "Ready", value: "True")])
+        #expect(node.capacity.map(\.resource) == ["cpu", "memory", "pods", "vendor.io/gpu"])
+        #expect(node.capacity.first?.allocatable == "3500m")
+        #expect(node.capacity.last?.allocatable == "—")
+        #expect(resource.details.contains(.init(label: "Kernel version", value: "6.8")))
+    }
+
     @Test func dashboardAggregatesClusterHealthAndOrdersWarningsByLatestOccurrence() {
         let nodes = Data("""
         {"items":[

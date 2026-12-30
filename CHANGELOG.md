@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Show Kubernetes node properties, conditions, expandable metadata and capacity alongside allocatable resources.
+
 - Link Kubernetes autoscalers to workloads, claims to volumes and role bindings to roles.
 
 - Add Kubernetes sidebar icons and pod actions for previous logs, navigation and confirmed deletion with a UID precondition.

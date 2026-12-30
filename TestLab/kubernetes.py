@@ -405,10 +405,23 @@ class API(BaseHTTPRequestHandler):
             items = [{"metadata": {"name": name}, "status": {"phase": "Active"},
                       "spec": {"finalizers": ["kubernetes"]}} for name in namespaces]
         elif path == "/api/v1/nodes":
-            items = [{"metadata": {"name": name},
-                      "status": {"conditions": [{"type": "Ready", "status": "True"}],
-                                 "allocatable": {"cpu": "4", "memory": "8Gi"},
-                                 "nodeInfo": {"kubeletVersion": "v1.34.0"}}} for name in nodes]
+            items = [{"metadata": {"name": name, "labels": {"kubernetes.io/hostname": name,
+                                  "topology.kubernetes.io/zone": "lab-west", "kubernetes.io/arch": "arm64"},
+                                  "annotations": {"lab.example.invalid/zone": "west"}},
+                      "status": {"conditions": [{"type": "Ready", "status": "True"},
+                                                {"type": "MemoryPressure", "status": "False"},
+                                                {"type": "DiskPressure", "status": "False"}],
+                                 "addresses": [{"type": "InternalIP", "address": f"10.0.0.{index + 5}"},
+                                               {"type": "Hostname", "address": name}],
+                                 "capacity": {"cpu": "4", "memory": "9Gi", "ephemeral-storage": "100Gi",
+                                              "hugepages-1Gi": "0", "hugepages-2Mi": "0", "pods": "110"},
+                                 "allocatable": {"cpu": "4", "memory": "8Gi", "ephemeral-storage": "90Gi",
+                                                 "hugepages-1Gi": "0", "hugepages-2Mi": "0", "pods": "100"},
+                                 "nodeInfo": {"kubeletVersion": "v1.34.0", "operatingSystem": "linux",
+                                              "architecture": "arm64", "osImage": "Ubuntu 24.04 LTS",
+                                              "kernelVersion": "6.8.0-60-generic",
+                                              "containerRuntimeVersion": "containerd://2.0.1"}}}
+                     for index, name in enumerate(nodes)]
         elif path == "/apis/metrics.k8s.io/v1beta1/nodes":
             items = []
             for name in nodes:

@@ -101,8 +101,8 @@
   access rules. Cluster-wide resources use the entire cluster.
   Follow an autoscaler to its workload, a volume claim to its volume or a role binding to its role.
   Click the unhealthy pod count to filter the current namespace. Follow a pod's
-  controller to its ReplicaSet and Deployment, or open its node to see usage
-  and list pods on that node. Pod details show the last failed exit for each
+  controller to its ReplicaSet and Deployment, or open its node to see usage,
+  capacity, allocatable resources, conditions and scheduled pods. Pod details show the last failed exit for each
   affected container. Use **Previous logs** to open that run in a separate tab.
   Use **View YAML** to search and copy a resource
   in a separate window. Move it by its title bar or press Escape to close it.
