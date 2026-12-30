@@ -52,6 +52,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Distinguish Kubernetes sidebar headings from resource rows and expand the Overview warning hover highlight.
 - Show cluster navigation in the K8S sidebar and open resource details in a
   sliding panel on the right, keeping the list in place.
 

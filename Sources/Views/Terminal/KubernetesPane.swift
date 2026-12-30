@@ -832,7 +832,7 @@ struct KubernetesNavigation: View {
     private func navigation(_ client: KubernetesClient) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Clusters").font(.system(size: 13, weight: .medium)).foregroundStyle(theme.textSecondary.color).padding(.bottom, 5)
+                sectionHeading("Clusters")
                 ForEach(Set(client.contexts.map(\.cluster)).sorted(), id: \.self) { cluster in
                     Label(cluster, systemImage: "shippingbox")
                         .font(.system(size: 13, weight: .medium))
@@ -847,18 +847,26 @@ struct KubernetesNavigation: View {
                 Divider().padding(.vertical, 10)
                 navRow("Overview", selected: model.showsDashboard) { model.showDashboard() }
                 ForEach(KubernetesKind.groups, id: \.0) { group in
-                    Text(group.0).font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(theme.textSecondary.color).padding(.top, 10).padding(.bottom, 5)
+                    sectionHeading(group.0).padding(.top, 12)
                     ForEach(group.1) { kind in
                         navRow(kind.title, selected: !model.showsDashboard && kind == model.kind) {
                             model.selectKind(kind)
-                        }
+                        }.padding(.leading, 8)
                     }
                 }
             }
             .padding(.horizontal, 6)
             .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
         }
+    }
+
+    private func sectionHeading(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(SBFont.ui(11, .semibold))
+            .kerning(0.88)
+            .foregroundStyle(theme.textMuted.color)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 2)
     }
 
     @State private var hoveredRow: String?

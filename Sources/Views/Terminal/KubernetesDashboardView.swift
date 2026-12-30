@@ -75,7 +75,7 @@ struct KubernetesDashboardView: View {
                                     .background {
                                         RoundedRectangle(cornerRadius: 6)
                                             .fill(hoveredWarning == warning.id ? theme.selected.color : .clear)
-                                            .padding(.vertical, -6)
+                                            .padding(.vertical, -12)
                                     }
                             }
                             .buttonStyle(.plain)
