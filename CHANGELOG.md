@@ -57,6 +57,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Show pod and controller actions as individual buttons in the Kubernetes details panel.
+- Collapse and expand Kubernetes resource groups from the sidebar.
 
 - Distinguish Kubernetes sidebar headings from resource rows and expand the Overview warning hover highlight.
 - Separate line numbers from YAML with a vertical rule in the kubeconfig preview.

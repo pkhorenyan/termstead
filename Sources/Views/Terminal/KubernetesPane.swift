@@ -885,6 +885,7 @@ private func resourceColor(_ pod: KubernetesResource, theme: Theme) -> SwiftUI.C
 struct KubernetesNavigation: View {
     @Environment(\.theme) private var theme
     let model: KubernetesBrowser
+    @State private var collapsedGroups: Set<String> = []
 
     var body: some View {
         if let client = model.client {
@@ -911,11 +912,32 @@ struct KubernetesNavigation: View {
                 Divider().padding(.vertical, 10)
                 navRow("Overview", selected: model.showsDashboard) { model.showDashboard() }
                 ForEach(KubernetesKind.groups, id: \.title) { group in
-                    sectionHeading(group.title, symbol: group.symbol).padding(.top, 12)
-                    ForEach(group.kinds) { kind in
-                        navRow(kind.title, selected: !model.showsDashboard && kind == model.kind) {
-                            model.selectKind(kind)
-                        }.padding(.leading, 24)
+                    let collapsed = collapsedGroups.contains(group.title)
+                    Button {
+                        if collapsed { collapsedGroups.remove(group.title) }
+                        else { collapsedGroups.insert(group.title) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                                .font(.system(size: 10, weight: .semibold))
+                                .frame(width: 12)
+                            sectionHeading(group.title, symbol: group.symbol)
+                        }
+                        .foregroundStyle(theme.textMuted.color)
+                        .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(group.title)
+                    .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+                    .onHover { inside in (inside ? NSCursor.pointingHand : NSCursor.arrow).set() }
+                    .padding(.top, 8)
+                    if !collapsed {
+                        ForEach(group.kinds) { kind in
+                            navRow(kind.title, selected: !model.showsDashboard && kind == model.kind) {
+                                model.selectKind(kind)
+                            }.padding(.leading, 40)
+                        }
                     }
                 }
             }
@@ -941,6 +963,7 @@ struct KubernetesNavigation: View {
         Button(action: action) {
             Text(name).font(.system(size: 13, weight: selected ? .medium : .regular))
                 .foregroundStyle(theme.text.color).lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 31, alignment: .leading)
                 .background(selected ? theme.selectedStrong.color : hoveredRow == name ? theme.selected.color : .clear,
                             in: RoundedRectangle(cornerRadius: 6))
