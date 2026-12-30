@@ -706,9 +706,9 @@ private struct ResourceRowHighlight: ViewModifier {
         content
             .background(selected ? theme.selectedStrong.color : hovered ? theme.selected.color : .clear)
             .onHover { inside in
-                guard let kind else { return }
+                guard kind != nil else { return }
                 hovered = inside
-                if kind == .pods { (inside ? NSCursor.pointingHand : NSCursor.arrow).set() }
+                (inside ? NSCursor.pointingHand : NSCursor.arrow).set()
             }
     }
 }
@@ -777,6 +777,7 @@ struct KubernetesNavigation: View {
         .buttonStyle(.plain)
         .help(name)
         .onHover { inside in
+            (inside ? NSCursor.pointingHand : NSCursor.arrow).set()
             if inside { hoveredRow = name }
             else if hoveredRow == name { hoveredRow = nil }
         }

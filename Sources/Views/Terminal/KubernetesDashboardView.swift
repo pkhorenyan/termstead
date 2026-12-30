@@ -45,6 +45,7 @@ struct KubernetesDashboardView: View {
                             }
                             .buttonStyle(.plain)
                             .onHover { inside in
+                                (inside ? NSCursor.pointingHand : NSCursor.arrow).set()
                                 if inside { hoveredKind = kind }
                                 else if hoveredKind == kind { hoveredKind = nil }
                             }
