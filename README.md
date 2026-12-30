@@ -107,7 +107,8 @@
   and memory usage when the Metrics API is available. Read pod logs, open
   a container shell or forward a local port. Drag the top edge of the logs
   panel to resize it. Each pod and container opens in its own read-only
-  terminal tab. Termstead includes kubectl.
+  terminal tab. Drag log tabs to reorder them. Click an underlined namespace
+  to filter the list. Termstead includes kubectl.
   Use embedded certificates or a token. External authentication plugins
   and file references are currently unsupported.
 - **Serial consoles.** Choose **Serial** and select a device such as

@@ -9,6 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Reorder K8S log tabs by dragging and identify namespace filters by their underlined names.
 - Filter K8S resources by clicking their namespace and scroll to pods opened from Overview.
 
 - Filter unhealthy pods from the K8S Overview, follow workload owners and inspect node usage.

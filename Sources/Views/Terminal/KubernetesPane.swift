@@ -7,7 +7,6 @@ struct KubernetesPane: View {
     @Bindable var model: KubernetesBrowser
     let openShell: (KubernetesCommand, String) -> Void
     let settings: () -> Void
-    @State private var hoveredID: String?
     @State private var actionPod: KubernetesResource?
     @State private var showForwards = false
     @State private var customNamespace = ""
@@ -18,6 +17,8 @@ struct KubernetesPane: View {
     @State private var ascending = true
     @State private var logTabs: [LogTarget] = []
     @State private var activeLog: LogTarget?
+    @State private var logWidths: [LogTarget: CGFloat] = [:]
+    @State private var logDrag: (target: LogTarget, shift: CGFloat, offset: CGFloat)?
     @State private var logHeight: CGFloat = 240
     @State private var resizeStart: CGFloat?
 
@@ -118,6 +119,8 @@ struct KubernetesPane: View {
         .onExitCommand { _ = model.dismissTopPanel() }
         .onChange(of: model.context) {
             logTabs.removeAll()
+            logWidths.removeAll()
+            logDrag = nil
             activeLog = nil
         }
         .onChange(of: model.kind) { sortColumn = nil }
@@ -139,8 +142,25 @@ struct KubernetesPane: View {
     private func closeLog(_ target: LogTarget) {
         guard let index = logTabs.firstIndex(of: target) else { return }
         logTabs.remove(at: index)
+        logWidths[target] = nil
+        if logDrag?.target == target { logDrag = nil }
         if activeLog == target {
             activeLog = logTabs.isEmpty ? nil : logTabs[min(index, logTabs.count - 1)]
+        }
+    }
+
+    private func dragLog(_ target: LogTarget, travel: CGFloat) {
+        guard let index = logTabs.firstIndex(of: target) else { return }
+        let widths = logTabs.map { (logWidths[$0] ?? 0) + 4 }
+        let shift = logDrag?.target == target ? logDrag?.shift ?? 0 : 0
+        let slot = TabReorder.slot(from: index, offset: travel - shift, widths: widths)
+        let offset = TabReorder.clamped(travel - shift, at: index, widths: widths)
+        logDrag = (target, shift + slot.shift, offset - slot.shift)
+        if slot.index != index {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+                logTabs.remove(at: index)
+                logTabs.insert(target, at: slot.index)
+            }
         }
     }
 
@@ -169,6 +189,14 @@ struct KubernetesPane: View {
                                     .lineLimit(1).truncationMode(.middle).frame(maxWidth: 220)
                             }
                             .buttonStyle(.plain)
+                            .padding(.leading, 10)
+                            .frame(maxHeight: .infinity)
+                            .overlay {
+                                TabInteraction(onSelect: { activeLog = target },
+                                               onMiddleClick: { closeLog(target) },
+                                               onDrag: { dragLog(target, travel: $0) },
+                                               onDragEnd: { logDrag = nil })
+                            }
                             .help(target.pod.namespace + "/" + target.title)
                             Button { closeLog(target) } label: {
                                 Image(systemName: "xmark").font(.system(size: 10))
@@ -176,9 +204,13 @@ struct KubernetesPane: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel("Close logs for " + target.title)
                         }
-                        .padding(.horizontal, 10).frame(height: 27)
+                        .padding(.trailing, 10).frame(height: 27)
                         .background(activeLog == target ? theme.selectedStrong.color : theme.elevated.color,
                                     in: RoundedRectangle(cornerRadius: 6))
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { logWidths[target] = $0 }
+                        .offset(x: logDrag?.target == target ? logDrag?.offset ?? 0 : 0)
+                        .zIndex(logDrag?.target == target ? 1 : 0)
+                        .transaction { if logDrag?.target == target { $0.animation = nil } }
                         .id(target)
                     }
                 }
@@ -358,13 +390,6 @@ struct KubernetesPane: View {
                                 ForEach(rows) { resource in
                                     tableRow(resource, visible: rows)
                                         .id(resource.id)
-                                        .onHover { inside in
-                                            if resource.kind == .pods {
-                                                (inside ? NSCursor.pointingHand : NSCursor.arrow).set()
-                                            }
-                                            if inside { hoveredID = resource.id }
-                                            else if hoveredID == resource.id { hoveredID = nil }
-                                        }
                                 }
                             }
                             .frame(width: max(geometry.size.width, tableWidth))
@@ -383,7 +408,6 @@ struct KubernetesPane: View {
 
     private func tableRow(_ resource: KubernetesResource?, visible: [KubernetesResource]) -> some View {
         let selected = resource != nil && model.selected == resource
-        let highlighted = resource != nil && hoveredID == resource?.id
         return HStack(spacing: 8) {
             if model.kind == .pods {
                 checkbox(resource, visible: visible)
@@ -441,7 +465,7 @@ struct KubernetesPane: View {
             }
         }
         .frame(height: resource == nil ? 40 : 35)
-        .background(selected ? theme.selectedStrong.color : highlighted ? theme.selected.color : .clear)
+        .modifier(ResourceRowHighlight(selected: selected, kind: resource?.kind))
         .overlay(alignment: .bottom) { Divider1(theme.border) }
     }
 
@@ -492,7 +516,7 @@ struct KubernetesPane: View {
             case .name: Text(resource.name).truncationMode(.middle).help(resource.name)
             case .namespace:
                 Button { model.selectNamespace(resource.namespace) } label: {
-                    text(resource.namespace)
+                    Text(resource.namespace).underline()
                 }
                 .buttonStyle(.plain)
                 .help("Filter by " + resource.namespace)
@@ -591,6 +615,23 @@ struct KubernetesPane: View {
         return Text(text).help(text)
     }
 
+}
+
+private struct ResourceRowHighlight: ViewModifier {
+    @Environment(\.theme) private var theme
+    @State private var hovered = false
+    let selected: Bool
+    let kind: KubernetesKind?
+
+    func body(content: Content) -> some View {
+        content
+            .background(selected ? theme.selectedStrong.color : hovered ? theme.selected.color : .clear)
+            .onHover { inside in
+                guard let kind else { return }
+                hovered = inside
+                if kind == .pods { (inside ? NSCursor.pointingHand : NSCursor.arrow).set() }
+            }
+    }
 }
 
 private func podColor(_ pod: KubernetesResource, theme: Theme) -> SwiftUI.Color {
