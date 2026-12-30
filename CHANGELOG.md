@@ -9,6 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Sort K8S resource tables by column and right-click a pod for actions.
 - Resize K8S resource columns by dragging the dividers in the table header.
 - Use IBM Plex Sans for K8S tables, resource details and dashboard values.
 - Follow pod logs, pause the stream and filter lines by text.

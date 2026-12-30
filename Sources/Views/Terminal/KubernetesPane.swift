@@ -12,23 +12,18 @@ struct KubernetesPane: View {
     @State private var customNamespace = ""
     @State private var choosingNamespace = false
 
-    private enum Column: String {
-        case name = "Name", namespace = "Namespace", cpu = "CPU", memory = "Memory"
-        case containers = "Containers", restarts = "Restarts", controller = "Controlled by"
-        case node = "Node", qos = "QoS", status = "Status", age = "Age"
+    private typealias Column = KubernetesColumn
+    @State private var sortColumn: Column?
+    @State private var ascending = true
+    @State private var dialog: PodDialog?
 
-        var initialWidth: CGFloat {
+    private enum PodDialog: Identifiable {
+        case logs(KubernetesResource, String?)
+        case port(KubernetesResource)
+
+        var id: String {
             switch self {
-            case .name: 230
-            case .namespace, .node: 125
-            case .cpu: 64
-            case .memory: 82
-            case .containers: 92
-            case .restarts: 68
-            case .controller: 128
-            case .qos: 80
-            case .status: 152
-            case .age: 54
+            case .logs(let pod, _), .port(let pod): pod.id
             }
         }
     }
@@ -87,6 +82,27 @@ struct KubernetesPane: View {
         .foregroundStyle(theme.text.color)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.chrome.color)
+        .overlay {
+            if let dialog {
+                Color.black.opacity(0.35).onTapGesture { self.dialog = nil }
+                VStack(alignment: .trailing, spacing: 0) {
+                    switch dialog {
+                    case .logs(let pod, let container):
+                        if let client = model.client, let context = model.context {
+                            KubernetesLogs(client: client, context: context.name, pod: pod, container: container)
+                        }
+                    case .port(let pod):
+                        PortForm(model: model, resource: pod) { self.dialog = nil }
+                    }
+                    Button("Close") { self.dialog = nil }.keyboardShortcut(.cancelAction)
+                        .padding([.bottom, .trailing], 16)
+                }
+                .foregroundStyle(theme.text.color)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .shadow(radius: 12)
+            }
+        }
+        .onChange(of: model.kind) { sortColumn = nil }
         .task(id: model.autoRefresh) { await model.refreshWhileVisible() }
         .alert("Kubernetes", isPresented: Binding(get: { model.operationError != nil },
                                                   set: { if !$0 { model.operationError = nil } })) {
@@ -201,9 +217,10 @@ struct KubernetesPane: View {
     }
 
     private var listing: some View {
-        let rows = model.resources.filter { model.search.isEmpty ||
+        let filtered = model.resources.filter { model.search.isEmpty ||
             $0.name.localizedCaseInsensitiveContains(model.search) ||
             $0.status.localizedCaseInsensitiveContains(model.search) }
+        let rows = sortColumn?.sorted(filtered, ascending: ascending) ?? filtered
         return VStack(spacing: 0) {
             if model.loading {
                 ProgressView().controlSize(.small).padding(10)
@@ -268,6 +285,29 @@ struct KubernetesPane: View {
             }
         }
         .padding(.horizontal, 8)
+        .contentShape(Rectangle())
+        .contextMenu {
+            if let resource, resource.kind == .pods {
+                Button("Details") { model.selected = resource }
+                Divider()
+                if resource.containers.count > 1 {
+                    Menu("Logs") {
+                        ForEach(resource.containers, id: \.self) { name in
+                            Button(name) { dialog = .logs(resource, name) }
+                        }
+                    }
+                    Menu("Shell") {
+                        ForEach(resource.containers, id: \.self) { name in
+                            Button(name) { openPodShell(model, resource, container: name, openShell: openShell) }
+                        }
+                    }
+                } else {
+                    Button("Logs") { dialog = .logs(resource, resource.containers.first) }
+                    Button("Shell") { openPodShell(model, resource, container: resource.containers.first, openShell: openShell) }
+                }
+                Button("Forward Port…") { dialog = .port(resource) }
+            }
+        }
         .frame(height: resource == nil ? 40 : 35)
         .background(selected ? theme.selectedStrong.color : highlighted ? theme.selected.color : .clear)
         .overlay(alignment: .bottom) { Divider1(theme.border) }
@@ -340,7 +380,23 @@ struct KubernetesPane: View {
             case .age: text(resource.age)
             }
         } else {
-            Text(column.rawValue)
+            Button {
+                ascending = sortColumn != column || !ascending
+                sortColumn = column
+            } label: {
+                HStack(spacing: 3) {
+                    Text(column.rawValue)
+                    if sortColumn == column {
+                        Image(systemName: ascending ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(theme.accent.color)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(sortColumn == column ? (ascending ? "Ascending" : "Descending") : "Unsorted")
         }
     }
 
@@ -462,9 +518,6 @@ private struct KubernetesActions: View {
     @State private var container = ""
     @State private var showLogs = false
     @State private var showPort = false
-    @State private var local = "8080"
-    @State private var remote = ""
-    @State private var shell = "/bin/sh"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -504,11 +557,11 @@ private struct KubernetesActions: View {
                                                container: container.isEmpty ? nil : container)
                             }
                         }
-                    Button("Shell", action: startShell)
+                    Button("Shell") { openPodShell(model, resource, container: container.isEmpty ? nil : container, openShell: openShell) }
                 }
                 if resource.kind == .pods || resource.kind == .services {
                     Button("Forward Port…") { showPort = true }
-                        .popover(isPresented: $showPort) { portForm }
+                        .popover(isPresented: $showPort) { PortForm(model: model, resource: resource) { showPort = false } }
                 }
             }
             .buttonStyle(SecondaryButtonStyle(theme: theme))
@@ -516,20 +569,29 @@ private struct KubernetesActions: View {
         .padding(14)
         .onAppear {
             container = resource.containers.first ?? ""
-            remote = resource.ports.first.map(String.init) ?? ""
         }
     }
+}
 
-    private func startShell() {
-        guard let client = model.client, let context = model.context else { return }
-        do {
-            let command = try client.shell(pod: resource, context: context.name,
-                                           container: container.isEmpty ? nil : container, command: shell)
-            openShell(command, "\(context.name) · \(resource.namespace)/\(resource.name)")
-        } catch { model.operationError = error.localizedDescription }
-    }
+@MainActor
+private func openPodShell(_ model: KubernetesBrowser, _ resource: KubernetesResource, container: String?,
+                          openShell: (KubernetesCommand, String) -> Void) {
+    guard let client = model.client, let context = model.context else { return }
+    do {
+        let command = try client.shell(pod: resource, context: context.name, container: container, command: "/bin/sh")
+        openShell(command, "\(context.name) · \(resource.namespace)/\(resource.name)")
+    } catch { model.operationError = error.localizedDescription }
+}
 
-    private var portForm: some View {
+private struct PortForm: View {
+    @Environment(\.theme) private var theme
+    let model: KubernetesBrowser
+    let resource: KubernetesResource
+    let dismiss: () -> Void
+    @State private var local = "8080"
+    @State private var remote = ""
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             FormField(label: "Local port · 127.0.0.1") {
                 SBTextField(text: $local, placeholder: "8080", font: SBFont.mono(13))
@@ -540,11 +602,12 @@ private struct KubernetesActions: View {
             Button("Start") {
                 do {
                     try model.forward(resource, local: Int(local) ?? 0, remote: Int(remote) ?? 0)
-                    showPort = false
+                    dismiss()
                 } catch { model.operationError = error.localizedDescription }
             }.buttonStyle(PrimaryButtonStyle(theme: theme))
         }
         .padding(16).frame(width: 250)
+        .onAppear { remote = resource.ports.first.map(String.init) ?? "" }
     }
 }
 
@@ -625,6 +688,23 @@ private struct KubernetesLogs: View {
             } catch {
                 if !Task.isCancelled { message = error.localizedDescription }
             }
+        }
+    }
+}
+
+private extension KubernetesColumn {
+    var initialWidth: CGFloat {
+        switch self {
+        case .name: 230
+        case .namespace, .node: 125
+        case .cpu: 64
+        case .memory: 82
+        case .containers: 92
+        case .restarts: 68
+        case .controller: 128
+        case .qos: 80
+        case .status: 152
+        case .age: 54
         }
     }
 }

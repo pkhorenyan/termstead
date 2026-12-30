@@ -43,6 +43,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     let status: String
     let detail: String
     let age: String
+    let ageSeconds: Int?
     let created: String?
     let labels: [String: String]
     private(set) var details: [KubernetesPodDetails.Row] = []
@@ -134,7 +135,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         let creation = metadata["creationTimestamp"] as? String
         created = creation
         labels = metadata["labels"] as? [String: String] ?? [:]
-        age = Self.age(of: kind == .events ? Self.eventTime(item) : creation, now: now)
+        (age, ageSeconds) = Self.age(of: kind == .events ? Self.eventTime(item) : creation, now: now)
 
         let spec = item["spec"] as? Object ?? [:]
         let state = item["status"] as? Object ?? [:]
@@ -350,15 +351,51 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         return value.isFinite ? value : nil
     }
 
-    private static func age(of timestamp: String?, now: Date) -> String {
+    private static func age(of timestamp: String?, now: Date) -> (String, Int?) {
         guard let timestamp, let date = (try? Date(timestamp, strategy: .iso8601))
-            ?? (try? Date(timestamp, strategy: .iso8601.time(includingFractionalSeconds: true))) else { return "—" }
+            ?? (try? Date(timestamp, strategy: .iso8601.time(includingFractionalSeconds: true))) else { return ("—", nil) }
         let seconds = max(0, Int(now.timeIntervalSince(date)))
         switch seconds {
-        case 0..<60: return "\(seconds)s"
-        case 60..<3600: return "\(seconds / 60)m"
-        case 3600..<86400: return "\(seconds / 3600)h"
-        default: return "\(seconds / 86400)d"
+        case 0..<60: return ("\(seconds)s", seconds)
+        case 60..<3600: return ("\(seconds / 60)m", seconds)
+        case 3600..<86400: return ("\(seconds / 3600)h", seconds)
+        default: return ("\(seconds / 86400)d", seconds)
         }
+    }
+}
+
+enum KubernetesColumn: String {
+    case name = "Name", namespace = "Namespace", cpu = "CPU", memory = "Memory"
+    case containers = "Containers", restarts = "Restarts", controller = "Controlled by"
+    case node = "Node", qos = "QoS", status = "Status", age = "Age"
+
+    func sorted(_ rows: [KubernetesResource], ascending: Bool) -> [KubernetesResource] {
+        func ordered<T: Comparable>(_ lhs: T?, _ rhs: T?) -> Bool {
+            guard let lhs else { return false }
+            guard let rhs else { return true }
+            return ascending ? lhs < rhs : lhs > rhs
+        }
+
+        return rows.sorted { a, b in
+            switch self {
+            case .cpu: return ordered(KubernetesResource.quantity(a.cpu), KubernetesResource.quantity(b.cpu))
+            case .memory: return ordered(KubernetesResource.quantity(a.memory), KubernetesResource.quantity(b.memory))
+            case .age: return ordered(a.ageSeconds, b.ageSeconds)
+            case .containers: return ordered(a.containers.count, b.containers.count)
+            case .restarts: return ordered(Int(a.restarts), Int(b.restarts))
+            case .name: return compare(a.name, b.name, ascending)
+            case .namespace: return compare(a.namespace, b.namespace, ascending)
+            case .controller: return compare(a.controller, b.controller, ascending)
+            case .node: return compare(a.node, b.node, ascending)
+            case .qos: return compare(a.qos, b.qos, ascending)
+            case .status: return compare(a.status, b.status, ascending)
+            }
+        }
+    }
+
+    private func compare(_ lhs: String, _ rhs: String, _ ascending: Bool) -> Bool {
+        guard !lhs.isEmpty else { return false }
+        guard !rhs.isEmpty else { return true }
+        return lhs.localizedStandardCompare(rhs) == (ascending ? .orderedAscending : .orderedDescending)
     }
 }
