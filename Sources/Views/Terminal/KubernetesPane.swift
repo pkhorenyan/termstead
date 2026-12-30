@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftTerm
 
 struct KubernetesPane: View {
     @Environment(\.theme) private var theme
@@ -16,13 +17,27 @@ struct KubernetesPane: View {
     @State private var sortColumn: Column?
     @State private var ascending = true
     @State private var portPod: KubernetesResource?
-    @State private var logs: LogTarget?
+    @State private var logTabs: [LogTarget] = []
+    @State private var activeLog: LogTarget?
     @State private var logHeight: CGFloat = 240
     @State private var resizeStart: CGFloat?
 
     private struct LogTarget: Hashable {
         let pod: KubernetesResource
         let container: String?
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.pod.id == rhs.pod.id && lhs.container == rhs.container
+        }
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(pod.id)
+            hasher.combine(container)
+        }
+
+        var title: String {
+            [pod.name, container].compactMap { $0 }.joined(separator: " / ")
+        }
     }
 
     @State private var widths: [Column: CGFloat] = [:]
@@ -65,8 +80,8 @@ struct KubernetesPane: View {
                 }
                 .clipped()
                 .animation(.easeInOut(duration: 0.22), value: model.selected != nil)
-                if let logs {
-                    logPanel(logs, client: client, context: context)
+                if !logTabs.isEmpty {
+                    logPanel(client: client, context: context)
                 }
             } else if let error = model.error {
                 VStack(spacing: 12) {
@@ -84,7 +99,7 @@ struct KubernetesPane: View {
         .background(theme.chrome.color)
         .overlay {
             if let portPod {
-                Color.black.opacity(0.35).onTapGesture { self.portPod = nil }
+                SwiftUI.Color.black.opacity(0.35).onTapGesture { self.portPod = nil }
                 VStack(alignment: .trailing, spacing: 0) {
                     PortForm(model: model, resource: portPod) { self.portPod = nil }
                     Button("Close") { self.portPod = nil }.keyboardShortcut(.cancelAction)
@@ -95,7 +110,10 @@ struct KubernetesPane: View {
                 .shadow(radius: 12)
             }
         }
-        .onChange(of: model.context) { logs = nil }
+        .onChange(of: model.context) {
+            logTabs.removeAll()
+            activeLog = nil
+        }
         .onChange(of: model.kind) { sortColumn = nil }
         .task(id: model.autoRefresh) { await model.refreshWhileVisible() }
         .alert("Kubernetes", isPresented: Binding(get: { model.operationError != nil },
@@ -106,10 +124,21 @@ struct KubernetesPane: View {
 
     private func openLogs(_ pod: KubernetesResource, _ container: String?) {
         actionPod = nil
-        logs = LogTarget(pod: pod, container: container)
+        model.selected = nil
+        let target = LogTarget(pod: pod, container: container)
+        if !logTabs.contains(target) { logTabs.append(target) }
+        activeLog = target
     }
 
-    private func logPanel(_ target: LogTarget, client: KubernetesClient, context: KubernetesContext) -> some View {
+    private func closeLog(_ target: LogTarget) {
+        guard let index = logTabs.firstIndex(of: target) else { return }
+        logTabs.remove(at: index)
+        if activeLog == target {
+            activeLog = logTabs.isEmpty ? nil : logTabs[min(index, logTabs.count - 1)]
+        }
+    }
+
+    private func logPanel(client: KubernetesClient, context: KubernetesContext) -> some View {
         VStack(spacing: 0) {
             Divider1(theme.borderStrong)
                 .frame(height: 8)
@@ -125,9 +154,40 @@ struct KubernetesPane: View {
                         logHeight = min(520, max(160, start - gesture.translation.height))
                     }
                     .onEnded { _ in resizeStart = nil })
-            KubernetesLogs(client: client, context: context.name, pod: target.pod,
-                           container: target.container, close: { logs = nil })
-                .id(target)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(logTabs, id: \.self) { target in
+                        HStack(spacing: 6) {
+                            Button { activeLog = target } label: {
+                                Label(target.title, systemImage: "doc.text")
+                                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: 220)
+                            }
+                            .buttonStyle(.plain)
+                            .help(target.pod.namespace + "/" + target.title)
+                            Button { closeLog(target) } label: {
+                                Image(systemName: "xmark").font(.system(size: 10))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Close logs for " + target.title)
+                        }
+                        .padding(.horizontal, 10).frame(height: 27)
+                        .background(activeLog == target ? theme.selectedStrong.color : theme.elevated.color,
+                                    in: RoundedRectangle(cornerRadius: 6))
+                        .id(target)
+                    }
+                }
+                .padding(.horizontal, 10)
+            }
+            .frame(height: 30)
+            ZStack {
+                ForEach(logTabs, id: \.self) { target in
+                    KubernetesLogs(client: client, context: context.name, pod: target.pod,
+                                   container: target.container)
+                        .opacity(activeLog == target ? 1 : 0)
+                        .allowsHitTesting(activeLog == target)
+                        .accessibilityHidden(activeLog != target)
+                }
+            }
         }
         .frame(height: logHeight)
         .background(theme.chrome.color)
@@ -303,7 +363,7 @@ struct KubernetesPane: View {
                                 .foregroundStyle(theme.text.color)
                         }
                 } else {
-                    Color.clear.frame(width: 22)
+                    SwiftUI.Color.clear.frame(width: 22)
                 }
             }
         }
@@ -468,7 +528,7 @@ struct KubernetesPane: View {
 
 }
 
-private func podColor(_ pod: KubernetesResource, theme: Theme) -> Color {
+private func podColor(_ pod: KubernetesResource, theme: Theme) -> SwiftUI.Color {
     switch pod.status {
     case "Running":
         return (pod.ready == "\(pod.containers.count)/\(pod.containers.count)" ? theme.accent : theme.ansiYellow).color
@@ -646,7 +706,6 @@ private struct KubernetesLogs: View {
     let context: String
     let pod: KubernetesResource
     let container: String?
-    let close: () -> Void
     @State private var text = ""
     @State private var previous = false
     @State private var live = false
@@ -665,8 +724,7 @@ private struct KubernetesLogs: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label([pod.name, container].compactMap { $0 }.joined(separator: " / "), systemImage: "doc.text")
-                    .font(SBFont.ui(13, .semibold)).lineLimit(1).help(pod.namespace + "/" + pod.name)
+                SBTextField(text: $search, placeholder: "Filter log lines", font: .system(size: 13))
                 Spacer()
                 Toggle("Previous container", isOn: $previous)
                     .onChange(of: previous) { live = false; paused = false }
@@ -675,27 +733,13 @@ private struct KubernetesLogs: View {
                     live.toggle()
                 }.disabled(previous)
                 Button("Refresh") { paused = false; revision += 1 }
-                Button(action: close) { Image(systemName: "xmark") }
-                    .buttonStyle(IconButtonStyle(theme: theme))
-                    .help("Close logs").accessibilityLabel("Close logs")
             }
-            SBTextField(text: $search, placeholder: "Filter log lines", font: .system(size: 13))
             if let message {
                 Text(message).foregroundStyle(theme.textSecondary.color)
             }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    Text(verbatim: filteredText).font(SBFont.mono(13)).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Color.clear.frame(height: 1).id("end")
-                        .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
-                }
-                .onChange(of: text) {
-                    if live && search.isEmpty { proxy.scrollTo("end", anchor: .bottom) }
-                }
-            }
+            LogTerminal(text: filteredText, theme: theme)
         }
-        .padding(.horizontal, 14).padding(.bottom, 10)
+        .padding(.horizontal, 10).padding(.vertical, 6)
         .foregroundStyle(theme.text.color)
         .task(id: "\(revision)-\(previous)-\(live)") {
             if paused { message = "Paused"; return }
@@ -740,5 +784,42 @@ private extension KubernetesColumn {
         case .status: 130
         case .age: 54
         }
+    }
+}
+
+
+private struct LogTerminal: NSViewRepresentable {
+    let text: String
+    let theme: Theme
+
+    final class Coordinator {
+        var rendered = ""
+        var themeID: String?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> SwiftTerm.TerminalView {
+        SwiftTerm.TerminalView(frame: .zero, font: SBFont.nsMono(13))
+    }
+
+    func updateNSView(_ view: SwiftTerm.TerminalView, context: Context) {
+        let state = context.coordinator
+        if state.themeID != theme.id {
+            TerminalStyle.applyPalette(theme: theme, font: SBFont.nsMono(13), to: view)
+            state.themeID = theme.id
+        }
+        guard text != state.rendered else { return }
+        if !text.hasPrefix(state.rendered) {
+            view.feed(text: "\u{1b}[3J\u{1b}[2J\u{1b}[H")
+            state.rendered = ""
+        }
+        // Pod output is untrusted. Only the viewer may send terminal commands.
+        let suffix = text.utf8.dropFirst(state.rendered.utf8.count)
+        let output = String(decoding: suffix, as: UTF8.self).unicodeScalars.filter {
+            $0 == "\n" || $0 == "\t" || ($0.value >= 32 && !(127...159).contains($0.value))
+        }
+        view.feed(text: String(output).replacingOccurrences(of: "\n", with: "\r\n"))
+        state.rendered = text
     }
 }

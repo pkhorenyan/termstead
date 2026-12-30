@@ -242,6 +242,13 @@ enum TerminalStyle {
         let key = "\(theme.id)|\(font.fontName)|\(font.pointSize)|\(features)"
         guard view.appliedStyle != key else { return }
         view.appliedStyle = key
+        view.selectionStyle = .init(fill: theme.terminalSelection.nsColor,
+                                    text: theme.onTerminalSelection?.nsColor)
+        view.matchStyle = .init(fill: theme.findMatch.nsColor, text: theme.onFindMatch.nsColor)
+        applyPalette(theme: theme, font: font, to: view)
+    }
+
+    static func applyPalette(theme: Theme, font: NSFont, to view: SwiftTerm.TerminalView) {
 
         view.nativeBackgroundColor = theme.terminal.nsColor
         // SwiftTerm sets its layer's background only during setup. It must
@@ -249,9 +256,6 @@ enum TerminalStyle {
         view.layer?.backgroundColor = theme.terminal.nsColor.cgColor
         view.nativeForegroundColor = theme.ansiText.nsColor
         view.caretColor = theme.accent.nsColor
-        view.selectionStyle = .init(fill: theme.terminalSelection.nsColor,
-                                    text: theme.onTerminalSelection?.nsColor)
-        view.matchStyle = .init(fill: theme.findMatch.nsColor, text: theme.onFindMatch.nsColor)
         view.searchHighlightBackgroundColor = theme.secondaryFindMatch.nsColor
         view.searchHighlightForegroundColor = theme.onSecondaryFindMatch.nsColor
         view.installColors(theme.terminalPalette.map(\.terminalColor))
