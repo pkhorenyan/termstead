@@ -1,5 +1,9 @@
 import Foundation
 
+enum WorkloadAction: Hashable, Sendable {
+    case restart, scale(Int), pause, resume, run, retry
+}
+
 enum KubernetesKind: String, CaseIterable, Identifiable, Sendable {
     case pods, deployments
     case replicaSets = "replicasets"
@@ -65,10 +69,14 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     private(set) var owner: Owner?
     private(set) var isUnhealthy = false
     private(set) var desiredReplicas: Int?
-    private(set) var deploymentPaused = false
+    private(set) var paused = false
+    private(set) var strategy = ""
+    private(set) var partition: Int?
+    private(set) var workloadActions: [WorkloadAction] = []
     private(set) var rollout = ""
     private(set) var rolloutFinished = false
     private var resourceVersion: String?
+    private var hasTemplateMetadata = false
     private var hasTemplateAnnotations = false
     private(set) var controllerHealth: ControllerHealth = .neutral
     fileprivate var controllerCounts: [KubernetesColumn: Int] = [:]
@@ -290,6 +298,12 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         let conditions = state["conditions"] as? [Object] ?? []
         let jobSpec = (spec["jobTemplate"] as? Object)?["spec"] as? Object
         let template = (kind == .cronJobs ? jobSpec : spec)?["template"] as? Object
+        if kind.isController {
+            resourceVersion = metadata["resourceVersion"] as? String
+            let templateMetadata = template?["metadata"] as? Object
+            hasTemplateMetadata = templateMetadata != nil
+            hasTemplateAnnotations = templateMetadata?["annotations"] is Object
+        }
         let podSpec = kind.isController ? template?["spec"] as? Object : spec
         let parts = podSpec?["containers"] as? [Object] ?? []
         containers = parts.compactMap { $0["name"] as? String }
@@ -334,7 +348,8 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
                 ($0["type"] as? String == "Progressing" && $0["status"] as? String == "False") ||
                 ($0["type"] as? String == "ReplicaFailure" && $0["status"] as? String == "True")
             }
-            if desired == 0 || (kind == .deployments && spec["paused"] as? Bool == true) {
+            paused = kind == .deployments && spec["paused"] as? Bool == true
+            if desired == 0 || paused {
                 controllerHealth = .neutral
             } else if observed < generation {
                 controllerHealth = .warning
@@ -343,29 +358,25 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             } else {
                 controllerHealth = ready < desired || (available ?? ready) < desired ? .warning : .healthy
             }
-            if kind == .deployments {
-                desiredReplicas = desired
-                deploymentPaused = spec["paused"] as? Bool == true
-                resourceVersion = metadata["resourceVersion"] as? String
-                hasTemplateAnnotations = (template?["metadata"] as? Object)?["annotations"] is Object
-                let counts = "\(updated)/\(desired) updated · \(status)"
-                if deploymentPaused {
-                    rollout = "Paused · " + counts
-                    rolloutFinished = true
-                } else if generation == 0 || observed < generation {
-                    // Counts and failure conditions may still describe the previous revision.
-                    rollout = "Waiting for controller · " + counts
-                } else if failed {
-                    rollout = "Failed · " + counts
-                    rolloutFinished = true
-                } else if updated == desired, ready == desired, (state["replicas"] as? Int ?? 0) == desired,
-                          (state["availableReplicas"] as? Int ?? 0) == desired {
-                    rollout = "Complete · " + counts
-                    rolloutFinished = true
-                } else {
-                    rollout = "In progress · " + counts
+            if !daemon { desiredReplicas = desired }
+            if kind != .replicaSets {
+                let update = spec[kind == .deployments ? "strategy" : "updateStrategy"] as? Object
+                strategy = update?["type"] as? String ?? "RollingUpdate"
+                if kind == .statefulSets && strategy == "RollingUpdate" {
+                    partition = (update?["rollingUpdate"] as? Object)?["partition"] as? Int
                 }
             }
+            if kind == .deployments {
+                workloadActions = paused ? [.scale(desired), .resume] : [.restart, .scale(desired), .pause]
+            } else if kind == .statefulSets {
+                workloadActions = [.restart, .scale(desired)]
+            } else if daemon {
+                workloadActions = [.restart]
+            } else if !owners.contains(where: { $0["controller"] as? Bool == true }) {
+                workloadActions = [.scale(desired)]
+            }
+            trackRollout(state: state, generationPending: generation == 0 || observed < generation, failed: failed,
+                         desired: desired, ready: ready, updated: updated, available: available)
         case .jobs:
             let succeeded = state["succeeded"] as? Int ?? 0
             let desired = spec["completions"] as? Int
@@ -373,23 +384,32 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             controllerCounts = [.succeeded: succeeded, .failed: failed, .active: state["active"] as? Int ?? 0]
             controllerCounts[.desired] = desired
             let flags = conditions.filter { $0["status"] as? String == "True" }.compactMap { $0["type"] as? String }
+            paused = spec["suspend"] as? Bool == true
             if flags.contains("Failed") || flags.contains("FailureTarget") {
                 status = "Failed"
                 controllerHealth = .failed
+                if flags.contains("Failed") { workloadActions = [.retry] }
             } else if flags.contains("Complete") {
                 status = "Complete"
                 controllerHealth = .healthy
-            } else if spec["suspend"] as? Bool == true || flags.contains("Suspended") {
+            } else if paused {
                 status = "Suspended"
+                workloadActions = [.resume]
             } else {
                 status = "Active"
                 controllerHealth = failed > 0 ? .warning : .healthy
+                if !flags.contains("SuccessCriteriaMet") { workloadActions = [.pause] }
             }
             detail = desired.map { "\(succeeded)/\($0) completed" } ?? "\(succeeded) completed"
+            rollout = "\(status) · \(detail)"
+            rolloutFinished = true
         case .cronJobs:
-            let suspended = spec["suspend"] as? Bool == true
-            status = suspended ? "Suspended" : "Scheduled"
-            controllerHealth = suspended ? .neutral : .healthy
+            paused = spec["suspend"] as? Bool == true
+            status = paused ? "Suspended" : "Scheduled"
+            controllerHealth = paused ? .neutral : .healthy
+            workloadActions = [.run, paused ? .resume : .pause]
+            rollout = status
+            rolloutFinished = true
             controllerCounts[.active] = (state["active"] as? [Object])?.count ?? 0
             lastRun = Self.date(state["lastScheduleTime"] as? String)
             if let lastRun { lastRunText = Self.age(of: lastRun, now: now).0 + " ago" }
@@ -428,8 +448,42 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             }
             detail = [object?["name"], item["reason"], item["message"]].compactMap { $0 as? String }.joined(separator: " · ")
         }
+        if metadata["deletionTimestamp"] != nil { workloadActions = [] }
         if kind != .pods {
             populateDetails(item: item, spec: spec, state: state)
+        }
+    }
+
+    private mutating func trackRollout(state: Object, generationPending: Bool, failed: Bool,
+                                       desired: Int, ready: Int, updated: Int, available: Int?) {
+        let counts = kind == .replicaSets ? status : "\(updated)/\(desired) updated · \(status)"
+        rolloutFinished = true
+        if paused {
+            rollout = "Paused · " + counts
+        } else if generationPending {
+            // Counts and failure conditions may still describe the previous revision.
+            rollout = "Waiting for controller · " + counts
+            rolloutFinished = false
+        } else if failed {
+            rollout = "Failed · " + counts
+        } else {
+            let total = state[kind == .daemonSets ? "currentNumberScheduled" : "replicas"] as? Int ?? 0
+            let availableCount = available ?? (kind == .statefulSets ? ready : 0)
+            let settled = total == desired && ready == desired && availableCount == desired &&
+                (state["numberMisscheduled"] as? Int ?? 0) == 0
+            let retained = min(desired, max(0, partition ?? 0))
+            let differentRevisions = kind == .statefulSets && retained == 0 && desired > 0 &&
+                state["currentRevision"] as? String != state["updateRevision"] as? String
+            if strategy == "OnDelete", total == desired, updated < desired || differentRevisions {
+                rollout = "OnDelete · Waiting for manual pod replacement · " + counts
+            } else if !settled || differentRevisions || (kind != .replicaSets && updated < desired - retained) {
+                rollout = "In progress · " + counts
+                rolloutFinished = false
+            } else if retained > 0 {
+                rollout = "Partition \(retained) reached · " + counts
+            } else {
+                rollout = "Complete · " + counts
+            }
         }
     }
 
@@ -592,8 +646,8 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
 }
 
 extension KubernetesResource {
-    func deploymentPatch(replicas: Int?) throws -> String {
-        guard kind == .deployments, let uid, !uid.isEmpty, let resourceVersion, !resourceVersion.isEmpty else {
+    func workloadPatch(_ action: WorkloadAction) throws -> String {
+        guard let uid, !uid.isEmpty, let resourceVersion, !resourceVersion.isEmpty else {
             throw KubernetesError.invalidTarget
         }
         // JSON Patch tests and the write run atomically, including if the name was reused.
@@ -601,17 +655,29 @@ extension KubernetesResource {
             ["op": "test", "path": "/metadata/uid", "value": uid],
             ["op": "test", "path": "/metadata/resourceVersion", "value": resourceVersion]
         ]
-        if let replicas {
-            guard replicas >= 0, Int32(exactly: replicas) != nil else { throw KubernetesError.invalidTarget }
+        switch action {
+        case .scale(let replicas):
+            guard let desiredReplicas, workloadActions.contains(.scale(desiredReplicas)),
+                  replicas >= 0, Int32(exactly: replicas) != nil else { throw KubernetesError.invalidTarget }
             patch.append(["op": "add", "path": "/spec/replicas", "value": replicas])
-        } else {
-            guard !deploymentPaused else { throw KubernetesError.pausedDeployment }
+        case .pause, .resume:
+            guard workloadActions.contains(action) else { throw KubernetesError.invalidTarget }
+            let path = kind == .deployments ? "/spec/paused" : "/spec/suspend"
+            patch.append(["op": "add", "path": path, "value": action == .pause])
+        case .restart:
+            if kind == .deployments && paused { throw KubernetesError.pausedDeployment }
+            guard workloadActions.contains(action) else { throw KubernetesError.invalidTarget }
             let annotations = "/spec/template/metadata/annotations"
+            if !hasTemplateMetadata {
+                patch.append(["op": "add", "path": "/spec/template/metadata", "value": Object()])
+            }
             if !hasTemplateAnnotations {
                 patch.append(["op": "add", "path": annotations, "value": Object()])
             }
             let timestamp = Date().ISO8601Format(.init(includingFractionalSeconds: true))
             patch.append(["op": "add", "path": annotations + "/kubectl.kubernetes.io~1restartedAt", "value": timestamp])
+        case .run, .retry:
+            throw KubernetesError.invalidTarget
         }
         // kubectl parses the patch as YAML before sending JSON to the API.
         let data = try JSONSerialization.data(withJSONObject: patch, options: [.withoutEscapingSlashes])
@@ -619,15 +685,81 @@ extension KubernetesResource {
         return String(decoding: data, as: UTF8.self)
     }
 
-    func deploymentResponse(_ data: Data) throws -> KubernetesResource {
-        guard kind == .deployments, let uid, !uid.isEmpty,
+    private func workloadItem(_ data: Data) throws -> Object {
+        guard kind.isController, let uid, !uid.isEmpty,
               let item = try? JSONSerialization.jsonObject(with: data) as? Object,
-              item["kind"] as? String == "Deployment", item["apiVersion"] as? String == "apps/v1",
+              item["kind"] as? String == kind.singularTitle,
+              item["apiVersion"] as? String == String(kind.api.dropFirst("/apis/".count)),
               let metadata = item["metadata"] as? Object, metadata["name"] as? String == name,
               metadata["namespace"] as? String == namespace, let currentUID = metadata["uid"] as? String,
               !currentUID.isEmpty else { throw KubernetesError.invalidResponse }
         guard currentUID == uid else { throw KubernetesError.replacedResource }
-        return try KubernetesResource(item, kind: .deployments, now: Date(), usage: [:])
+        return item
+    }
+
+    func workloadResponse(_ data: Data) throws -> KubernetesResource {
+        try KubernetesResource(workloadItem(data), kind: kind, now: Date(), usage: [:])
+    }
+
+    func jobRequest(_ action: WorkloadAction, source: Data) throws -> (name: String, data: Data) {
+        guard action == .run || action == .retry, workloadActions.contains(action),
+              let resourceVersion, !resourceVersion.isEmpty else { throw KubernetesError.invalidTarget }
+        let item = try workloadItem(source)
+        // A create cannot atomically test a different object. Clone only the confirmed source revision.
+        guard (item["metadata"] as? Object)?["resourceVersion"] as? String == resourceVersion else {
+            throw KubernetesError.updateRejected
+        }
+        let base = action == .run ? (item["spec"] as? Object)?["jobTemplate"] as? Object : item
+        guard var spec = base?["spec"] as? Object, var template = spec["template"] as? Object,
+              template["spec"] is Object else { throw KubernetesError.invalidResponse }
+
+        // Server-generated selectors and labels belong to the previous Job's pods.
+        func copiedMetadata(_ raw: Any?) -> Object {
+            let source = raw as? Object
+            var result: Object = [:]
+            if var labels = source?["labels"] as? Object {
+                for key in ["controller-uid", "job-name", "batch.kubernetes.io/controller-uid", "batch.kubernetes.io/job-name"] {
+                    labels.removeValue(forKey: key)
+                }
+                result["labels"] = labels
+            }
+            if var annotations = source?["annotations"] as? Object {
+                annotations.removeValue(forKey: "kubectl.kubernetes.io/last-applied-configuration")
+                result["annotations"] = annotations
+            }
+            return result
+        }
+        spec.removeValue(forKey: "selector")
+        spec.removeValue(forKey: "manualSelector")
+        spec["suspend"] = false
+        template["metadata"] = copiedMetadata(template["metadata"])
+        spec["template"] = template
+
+        var metadata = copiedMetadata(base?["metadata"])
+        let suffix = (action == .run ? "-manual-" : "-retry-") + UUID().uuidString.prefix(8).lowercased()
+        let jobName = String(name.prefix(63 - suffix.count)).trimmingCharacters(in: CharacterSet(charactersIn: "-.")) + suffix
+        metadata["name"] = jobName
+        metadata["namespace"] = namespace
+        if action == .run {
+            var annotations = metadata["annotations"] as? Object ?? [:]
+            annotations["cronjob.kubernetes.io/instantiate"] = "manual"
+            metadata["annotations"] = annotations
+            metadata["ownerReferences"] = [["apiVersion": "batch/v1", "kind": "CronJob", "name": name,
+                                            "uid": id, "controller": true] as Object]
+        }
+        let job: Object = ["kind": "Job", "apiVersion": "batch/v1", "metadata": metadata, "spec": spec]
+        let data = try JSONSerialization.data(withJSONObject: job)
+        guard data.count <= 4 * 1024 * 1024 else { throw KubernetesError.tooLarge }
+        return (jobName, data)
+    }
+
+    func createdJob(_ data: Data, expectedName: String) throws -> KubernetesResource {
+        guard let item = try? JSONSerialization.jsonObject(with: data) as? Object,
+              item["kind"] as? String == "Job", item["apiVersion"] as? String == "batch/v1",
+              let metadata = item["metadata"] as? Object, metadata["name"] as? String == expectedName,
+              metadata["namespace"] as? String == namespace, let uid = metadata["uid"] as? String,
+              !uid.isEmpty, uid != id else { throw KubernetesError.invalidResponse }
+        return try KubernetesResource(item, kind: .jobs, now: Date(), usage: [:])
     }
 
     func manifest(_ data: Data) throws -> String {

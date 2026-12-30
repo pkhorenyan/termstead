@@ -112,9 +112,9 @@ struct KubernetesPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.chrome.color)
         .overlay {
-            if let change = model.deploymentChange, let context = model.context {
-                SwiftUI.Color.black.opacity(0.35).onTapGesture { model.deploymentChange = nil }
-                DeploymentConfirmation(model: model, change: change, context: context)
+            if let change = model.workloadChange, let context = model.context {
+                SwiftUI.Color.black.opacity(0.35).onTapGesture { model.workloadChange = nil }
+                WorkloadConfirmation(model: model, change: change, context: context)
                     .id(change.resource.id)
             } else if model.showForwards {
                 SwiftUI.Color.black.opacity(0.35).onTapGesture { model.showForwards = false }
@@ -307,13 +307,13 @@ struct KubernetesPane: View {
                 }
                 if resource.kind == .deployments {
                     Button("ReplicaSets") { model.showChildren(of: resource, kind: .replicaSets) }
-                    Button("Restart…") { model.deploymentChange = .init(resource: resource, scaling: false) }
-                        .disabled(model.updatingDeployment || resource.deploymentPaused)
-                    Button("Scale…") { model.deploymentChange = .init(resource: resource, scaling: true) }
-                        .disabled(model.updatingDeployment || resource.desiredReplicas == nil)
                 }
                 if resource.kind.isController {
                     controllerChildren(resource)
+                    if !resource.workloadActions.isEmpty {
+                        Menu("Actions") { workloadActions(resource) }
+                            .menuStyle(.borderlessButton).fixedSize()
+                    }
                 }
                 if resource.kind == .nodes {
                     Button("Pods on this node") { model.showPods(on: resource.name) }
@@ -338,6 +338,15 @@ struct KubernetesPane: View {
 
     }
 
+    private func workloadActions(_ resource: KubernetesResource) -> some View {
+        ForEach(resource.workloadActions, id: \.self) { action in
+            Button(action.title + "…") {
+                model.workloadChange = .init(resource: resource, action: action)
+            }
+            .disabled(model.updatingWorkload)
+        }
+    }
+
     private func controllerChildren(_ resource: KubernetesResource) -> some View {
         let kind: KubernetesKind = resource.kind == .cronJobs ? .jobs : .pods
         return Button(kind.title) { model.showChildren(of: resource, kind: kind) }
@@ -345,18 +354,18 @@ struct KubernetesPane: View {
 
     private func rolloutBar(_ resource: KubernetesResource) -> some View {
         HStack(spacing: 10) {
-            if model.updatingDeployment { ProgressView().controlSize(.small) }
+            if model.updatingWorkload { ProgressView().controlSize(.small) }
             Text(resource.name).font(SBFont.ui(13, .semibold)).lineLimit(1)
             Text(model.rolloutMessage ?? resource.rollout)
                 .foregroundStyle(theme.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button("Pods") { model.showChildren(of: resource, kind: .pods) }
+            controllerChildren(resource)
                 .buttonStyle(SecondaryButtonStyle(theme: theme, height: 26))
             Button { model.dismissRollout() } label: { Image(systemName: "xmark") }
                 .buttonStyle(IconButtonStyle(theme: theme, highlightsOnHover: true))
                 .help("Dismiss rollout status")
-                .disabled(model.updatingDeployment)
+                .disabled(model.updatingWorkload)
         }
         .padding(.horizontal, 14).padding(.bottom, 10)
     }
@@ -560,10 +569,9 @@ struct KubernetesPane: View {
         }
         if resource.kind == .deployments {
             Button("ReplicaSets") { model.showChildren(of: resource, kind: .replicaSets) }
-            Button("Restart…") { model.deploymentChange = .init(resource: resource, scaling: false) }
-                .disabled(model.updatingDeployment || resource.deploymentPaused)
-            Button("Scale…") { model.deploymentChange = .init(resource: resource, scaling: true) }
-                .disabled(model.updatingDeployment || resource.desiredReplicas == nil)
+        }
+        if resource.kind.isController {
+            workloadActions(resource)
         }
         if resource.kind == .pods {
             Divider()
@@ -909,12 +917,42 @@ private func openPodShell(_ model: KubernetesBrowser, _ resource: KubernetesReso
     } catch { model.operationError = error.localizedDescription }
 }
 
-private struct DeploymentConfirmation: View {
+private struct WorkloadConfirmation: View {
     @Environment(\.theme) private var theme
     let model: KubernetesBrowser
-    let change: KubernetesBrowser.DeploymentChange
+    let change: KubernetesBrowser.WorkloadChange
     let context: KubernetesContext
     @State private var count = ""
+
+    private var action: WorkloadAction? {
+        if case .scale = change.action { return replicas.map(WorkloadAction.scale) }
+        return change.action
+    }
+
+    private var explanation: String {
+        switch change.action {
+        case .restart:
+            if change.resource.strategy == "OnDelete" {
+                return "OnDelete updates the template. Existing pods keep running until they are deleted."
+            }
+            if let partition = change.resource.partition, partition > 0 {
+                return "Only pods with ordinal \(partition) or higher will be replaced."
+            }
+            return "Kubernetes will replace pods using the controller’s update strategy."
+        case .pause:
+            switch change.resource.kind {
+            case .jobs: return "Suspending this Job stops its active pods."
+            case .cronJobs: return "Scheduled runs will pause. Existing Jobs keep running."
+            default: return "Pause this Deployment’s rollout. Running pods remain available."
+            }
+        case .resume:
+            return change.resource.kind == .cronJobs ? "Resume the schedule. Missed runs may start immediately." :
+                "Resume this controller’s work."
+        case .run: return "Create a Job now using the CronJob template."
+        case .retry: return "Create a new Job from this Job’s template. The original run stays in history."
+        case .scale: return ""
+        }
+    }
 
     private var replicas: Int? {
         guard let value = Int(count), (0...Int(Int32.max)).contains(value),
@@ -924,39 +962,39 @@ private struct DeploymentConfirmation: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(change.scaling ? "Scale Deployment" : "Restart Deployment")
+            Text(change.action.title + " " + change.resource.kind.singularTitle)
                 .font(SBFont.ui(16, .semibold))
             Text(context.cluster + " · " + context.name)
                 .foregroundStyle(theme.textSecondary.color)
             Text(change.resource.namespace + "/" + change.resource.name)
                 .font(SBFont.ui(14, .semibold))
-            if change.scaling {
+            if case .scale = change.action {
                 FormField(label: "Replicas") {
                     SBTextField(text: $count, placeholder: "0", font: SBFont.mono(13))
                 }
                 if let current = change.resource.desiredReplicas {
                     if let replicas {
                         Text("Replicas will change from \(current) to \(replicas).")
-                        if replicas == 0 { Text("All pods in this Deployment will stop.").foregroundStyle(theme.ansiYellow.color) }
+                        if replicas == 0 { Text("All pods managed by this controller will stop.").foregroundStyle(theme.ansiYellow.color) }
                     } else {
                         Text("Current replicas: \(current). Enter a different count from 0 to 2147483647.")
                             .foregroundStyle(theme.textSecondary.color)
                     }
                 }
             } else {
-                Text("Kubernetes will replace the pods using the Deployment’s update strategy.")
+                Text(explanation)
             }
             HStack {
                 Spacer()
-                Button("Cancel") { model.deploymentChange = nil }
+                Button("Cancel") { model.workloadChange = nil }
                     .keyboardShortcut(.cancelAction)
                     .buttonStyle(SecondaryButtonStyle(theme: theme))
-                Button(change.scaling ? "Scale" : "Restart") {
-                    model.updateDeployment(change.resource, replicas: change.scaling ? replicas : nil)
+                Button(change.action.title) {
+                    if let action { model.updateWorkload(change.resource, action: action) }
                 }
-                .disabled(change.scaling && replicas == nil)
+                .disabled(action == nil)
                 .buttonStyle(PrimaryButtonStyle(theme: theme))
-                .opacity(change.scaling && replicas == nil ? 0.45 : 1)
+                .opacity(action == nil ? 0.45 : 1)
             }
         }
         .padding(20).frame(width: 390)

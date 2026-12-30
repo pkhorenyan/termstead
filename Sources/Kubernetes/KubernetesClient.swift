@@ -24,6 +24,7 @@ enum KubernetesError: String, LocalizedError {
     case replacedPod = "This pod has been replaced. Refresh the pod list and select it again."
     case replacedResource = "This resource has been replaced. Refresh the list and select it again."
     case pausedDeployment = "Resume this deployment before restarting it."
+    case notFound = "The requested resource was not found. Refresh the list and try again."
     case updateRejected = "The resource changed or the request was rejected. Refresh the resource and try again."
     case tooLarge = "Kubernetes data exceeds the size limit. Try a smaller configuration or namespace."
 
@@ -32,7 +33,9 @@ enum KubernetesError: String, LocalizedError {
     static func requestError(_ message: String) -> KubernetesError {
         if message.contains("(Forbidden)") { return .forbidden }
         if message.contains("(Unauthorized)") || message.contains("You must be logged in") { return .unauthorized }
-        if message.contains("(Conflict)") || message.contains("(Invalid)") || message.contains("The request is invalid") {
+        if message.contains("(NotFound)") { return .notFound }
+        if message.contains("(Conflict)") || message.contains("(Invalid)") || message.contains("The request is invalid")
+            || message.contains("(AlreadyExists)") || message.contains("(BadRequest)") {
             return .updateRejected
         }
         return .requestFailed
@@ -80,8 +83,8 @@ struct KubernetesCommand: Sendable {
          "LANG": "en_US.UTF-8", "TERM": "xterm-256color"]
     }
 
-    fileprivate func run(failure: KubernetesError) async throws -> Data {
-        try await run(failure: failure, timeout: 30) { output in
+    fileprivate func run(failure: KubernetesError, input: Data? = nil) async throws -> Data {
+        try await run(failure: failure, timeout: 30, input: input) { output in
             var data = Data()
             while let chunk = try output.read(upToCount: 65536), !chunk.isEmpty {
                 guard data.count + chunk.count <= 32 * 1024 * 1024 else { throw KubernetesError.tooLarge }
@@ -123,7 +126,7 @@ struct KubernetesCommand: Sendable {
         }
     }
 
-    private func run<Result: Sendable>(failure: KubernetesError, timeout: TimeInterval?,
+    private func run<Result: Sendable>(failure: KubernetesError, timeout: TimeInterval?, input: Data? = nil,
                                        consume: @escaping @Sendable (FileHandle) throws -> Result) async throws -> Result {
         let process = Process()
         let cancelled = OSAllocatedUnfairLock(initialState: false)
@@ -134,7 +137,15 @@ struct KubernetesCommand: Sendable {
                 process.executableURL = URL(fileURLWithPath: executable)
                 process.arguments = arguments
                 process.environment = environment
-                process.standardInput = FileHandle.nullDevice
+                let stdin = input.map { _ in Pipe() }
+                if let stdin {
+                    guard fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
+                        throw KubernetesError.requestFailed
+                    }
+                    process.standardInput = stdin
+                } else {
+                    process.standardInput = FileHandle.nullDevice
+                }
                 process.standardOutput = output
                 process.standardError = failure == .requestFailed ? errors : FileHandle.nullDevice
                 try process.run()
@@ -157,6 +168,13 @@ struct KubernetesCommand: Sendable {
                 // server responses are safe to display verbatim.
                 let result = OSAllocatedUnfairLock(initialState: failure)
                 let group = DispatchGroup()
+                if let input, let writer = stdin?.fileHandleForWriting {
+                    // A template can exceed pipe capacity. Keep draining output while kubectl reads it.
+                    DispatchQueue.global().async(group: group) {
+                        defer { try? writer.close() }
+                        try? writer.write(contentsOf: input)
+                    }
+                }
                 if failure == .requestFailed {
                     DispatchQueue.global().async(group: group) {
                         var prefix = Data()
@@ -370,24 +388,41 @@ final class KubernetesClient: Sendable {
         return try service.endpoints(from: data)
     }
 
-    func updateDeployment(_ resource: KubernetesResource, context: String,
-                          replicas: Int?) async throws -> KubernetesResource {
+    func updateWorkload(_ resource: KubernetesResource, context: String,
+                        action: WorkloadAction) async throws -> KubernetesResource {
         try validate(resource, container: nil)
-        let patch = try resource.deploymentPatch(replicas: replicas)
-        let request = try command(["patch", "deployments.apps", resource.name, "--namespace=\(resource.namespace)",
-                                   "--type=json", "--patch=\(patch)", "--request-timeout=20s", "-o=json"], context: context)
-        let data = try await request.run(failure: .requestFailed)
+        if action == .run || action == .retry {
+            guard resource.workloadActions.contains(action) else { throw KubernetesError.invalidTarget }
+            let source = try await workloadData(resource, context: context)
+            let job = try resource.jobRequest(action, source: source)
+            let path = "/apis/batch/v1/namespaces/\(resource.namespace)/jobs"
+            let request = try command(["create", "--raw=\(path)", "-f", "-", "--request-timeout=20s"], context: context)
+            let data = try await request.run(failure: .requestFailed, input: job.data)
+            try Task.checkCancellation()
+            return try resource.createdJob(data, expectedName: job.name)
+        }
+        let patch = try resource.workloadPatch(action)
+        let group = resource.kind == .jobs || resource.kind == .cronJobs ? "batch" : "apps"
+        let request = try command(["patch", "\(resource.kind.rawValue).\(group)", resource.name,
+                                   "--namespace=\(resource.namespace)", "--type=json", "--patch-file=/dev/stdin",
+                                   "--request-timeout=20s", "-o=json"], context: context)
+        let data = try await request.run(failure: .requestFailed, input: Data(patch.utf8))
         try Task.checkCancellation()
-        return try resource.deploymentResponse(data)
+        return try resource.workloadResponse(data)
     }
 
-    func deployment(_ resource: KubernetesResource, context: String) async throws -> KubernetesResource {
-        guard resource.kind == .deployments else { throw KubernetesError.invalidTarget }
+    func workload(_ resource: KubernetesResource, context: String) async throws -> KubernetesResource {
+        let data = try await workloadData(resource, context: context)
+        return try resource.workloadResponse(data)
+    }
+
+    private func workloadData(_ resource: KubernetesResource, context: String) async throws -> Data {
+        guard resource.kind.isController else { throw KubernetesError.invalidTarget }
         try validate(resource, container: nil)
-        let path = "\(resource.kind.api)/namespaces/\(resource.namespace)/deployments/\(resource.name)"
+        let path = "\(resource.kind.api)/namespaces/\(resource.namespace)/\(resource.kind.rawValue)/\(resource.name)"
         let data = try await get(path, context: context, timeout: 10)
         try Task.checkCancellation()
-        return try resource.deploymentResponse(data)
+        return data
     }
 
     private func validate(_ resource: KubernetesResource, container: String?) throws {

@@ -401,7 +401,7 @@ struct KubernetesTests {
 
     @Test func deploymentPatchesCheckIdentityAndVersionAndPreserveAnnotations() throws {
         func operations(_ resource: KubernetesResource, replicas: Int?) throws -> [[String: Any]] {
-            let patch = try resource.deploymentPatch(replicas: replicas)
+            let patch = try resource.workloadPatch(replicas.map(WorkloadAction.scale) ?? .restart)
             #expect(!patch.contains("\\/"))
             return try #require(JSONSerialization.jsonObject(with: Data(patch.utf8)) as? [[String: Any]])
         }
@@ -414,8 +414,8 @@ struct KubernetesTests {
         #expect(scale.first?["value"] as? String == "d1")
         #expect(scale.dropFirst().first?["value"] as? String == "42")
         #expect(scale.last?["value"] as? Int == 0)
-        #expect(throws: KubernetesError.invalidTarget) { try resource.deploymentPatch(replicas: -1) }
-        #expect(throws: KubernetesError.invalidTarget) { try resource.deploymentPatch(replicas: Int.max) }
+        #expect(throws: KubernetesError.invalidTarget) { try resource.workloadPatch(.scale(-1)) }
+        #expect(throws: KubernetesError.invalidTarget) { try resource.workloadPatch(.scale(Int.max)) }
         let restart = try operations(resource, replicas: nil)
         let timestamp = try #require(restart.last?["value"] as? String)
         let format = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
@@ -427,8 +427,8 @@ struct KubernetesTests {
         let create = try operations(unannotated, replicas: nil)
         #expect(create.dropLast().last?["path"] as? String == "/spec/template/metadata/annotations")
         let paused = try deployment(deploymentData(paused: true))
-        #expect(paused.deploymentPaused && paused.rolloutFinished)
-        #expect(throws: KubernetesError.pausedDeployment) { try paused.deploymentPatch(replicas: nil) }
+        #expect(paused.paused && paused.rolloutFinished)
+        #expect(throws: KubernetesError.pausedDeployment) { try paused.workloadPatch(.restart) }
         #expect(try operations(paused, replicas: 3).last?["value"] as? Int == 3)
     }
 
@@ -438,24 +438,132 @@ struct KubernetesTests {
         let old = complete.replacingOccurrences(of: "8", with: "7")
         let surge = complete.replacingOccurrences(of: #""replicas":2"#, with: #""replicas":3"#)
         for state in [old, surge] {
-            let pending = try resource.deploymentResponse(deploymentData(status: state))
+            let pending = try resource.workloadResponse(deploymentData(status: state))
             #expect(!pending.rolloutFinished)
         }
-        let done = try resource.deploymentResponse(deploymentData(status: complete))
+        let done = try resource.workloadResponse(deploymentData(status: complete))
         #expect(done.rolloutFinished)
         #expect(done.desiredReplicas == 2)
         #expect(done.rollout == "Complete · 2/2 updated · 2/2 ready")
         let failure = #"{"observedGeneration":8,"conditions":[{"type":"Progressing","status":"False","reason":"ProgressDeadlineExceeded"}]}"#
-        let failed = try resource.deploymentResponse(deploymentData(status: failure))
+        let failed = try resource.workloadResponse(deploymentData(status: failure))
         #expect(failed.rolloutFinished && failed.rollout.hasPrefix("Failed"))
         let input = String(decoding: deploymentData(), as: UTF8.self)
         let replaced = Data(input.replacingOccurrences(of: "d1", with: "d2").utf8)
-        #expect(throws: KubernetesError.replacedResource) { try resource.deploymentResponse(replaced) }
+        #expect(throws: KubernetesError.replacedResource) { try resource.workloadResponse(replaced) }
         let unrelated = Data(input.replacingOccurrences(of: "tools", with: "other").utf8)
-        #expect(throws: KubernetesError.invalidResponse) { try resource.deploymentResponse(unrelated) }
+        #expect(throws: KubernetesError.invalidResponse) { try resource.workloadResponse(unrelated) }
         let stale = KubernetesError.requestError("Error from server (Conflict): private data")
         #expect(stale == .updateRejected)
         #expect(!stale.localizedDescription.contains("private data"))
+    }
+
+    private func workload(_ kind: KubernetesKind, spec: String = "{}", state: String = "{}", owner: String = "[]")
+        throws -> (KubernetesResource, Data) {
+        let version = kind == .jobs || kind == .cronJobs ? "batch/v1" : "apps/v1"
+        let item = Data("""
+        {"apiVersion":"\(version)","kind":"\(kind.singularTitle)",
+         "metadata":{"name":"task","namespace":"tools","uid":"original","generation":2,"resourceVersion":"42",
+                     "ownerReferences":\(owner)},"spec":\(spec),"status":\(state)}
+        """.utf8)
+        let list = Data(#"{"items":["#.utf8) + item + Data("]}".utf8)
+        return (try #require(KubernetesResource.parseList(list, kind: kind).first), item)
+    }
+
+    @Test func workloadChangesRespectControllerOwnershipAndSuspension() throws {
+        func changes(_ resource: KubernetesResource, _ action: WorkloadAction) throws -> [[String: Any]] {
+            let patch = try resource.workloadPatch(action)
+            let ops = try #require(JSONSerialization.jsonObject(with: Data(patch.utf8)) as? [[String: Any]])
+            #expect(ops.prefix(2).compactMap { $0["value"] as? String } == ["original", "42"])
+            return ops
+        }
+        let (standalone, _) = try workload(.replicaSets)
+        #expect(try changes(standalone, .scale(0)).last?["value"] as? Int == 0)
+        let owner = #"[{"kind":"OtherOperator","name":"app","uid":"external","controller":true}]"#
+        let (managed, _) = try workload(.replicaSets, owner: owner)
+        #expect(managed.workloadActions.isEmpty)
+        #expect(throws: KubernetesError.invalidTarget) { try managed.workloadPatch(.scale(2)) }
+        for kind in [KubernetesKind.deployments, .jobs, .cronJobs] {
+            let field = kind == .deployments ? "paused" : "suspend"
+            let (active, _) = try workload(kind)
+            let ops = try changes(active, .pause)
+            #expect(ops.last?["path"] as? String == "/spec/\(field)")
+            #expect(ops.last?["value"] as? Bool == true)
+            #expect(throws: KubernetesError.invalidTarget) { try active.workloadPatch(.resume) }
+            let (paused, _) = try workload(kind, spec: "{\"\(field)\":true}")
+            #expect(paused.paused && paused.rolloutFinished)
+            #expect(try changes(paused, .resume).last?["value"] as? Bool == false)
+        }
+    }
+
+    @Test func rolloutTracksPartitionsManualReplacementAndScheduledNodes() throws {
+        let spec = #"{"replicas":3,"template":{"spec":{}},"updateStrategy":{"rollingUpdate":{"partition":1}}}"#
+        let state = """
+        {"observedGeneration":2,"replicas":3,"readyReplicas":3,"updatedReplicas":2,
+         "currentRevision":"a","updateRevision":"b"}
+        """
+        let (partitioned, _) = try workload(.statefulSets, spec: spec, state: state)
+        #expect(partitioned.rolloutFinished && partitioned.rollout.contains("Partition 1"))
+        #expect(try partitioned.workloadPatch(.scale(4)).contains("/spec/replicas"))
+        let unpartitioned = spec.replacingOccurrences(of: "partition\":1", with: "partition\":0")
+        let (waiting, _) = try workload(.statefulSets, spec: unpartitioned, state: state)
+        #expect(!waiting.rolloutFinished)
+        let manualSpec = #"{"replicas":3,"template":{"spec":{}},"updateStrategy":{"type":"OnDelete"}}"#
+        let (manual, _) = try workload(.statefulSets, spec: manualSpec, state: state)
+        #expect(manual.rolloutFinished && manual.rollout.contains("OnDelete"))
+        let daemon = """
+        {"observedGeneration":2,"desiredNumberScheduled":3,"currentNumberScheduled":3,"numberAvailable":3,
+         "numberReady":3,"updatedNumberScheduled":3}
+        """
+        let (agent, _) = try workload(.daemonSets, spec: manualSpec, state: daemon)
+        #expect(agent.rolloutFinished && agent.rollout.hasPrefix("Complete"))
+        #expect(try agent.workloadPatch(.restart).contains("kubectl.kubernetes.io~1restartedAt"))
+        #expect(throws: KubernetesError.invalidTarget) { try agent.workloadPatch(.scale(2)) }
+        let stale = daemon.replacingOccurrences(of: "Generation\":2", with: "Generation\":1")
+        #expect(try !workload(.daemonSets, spec: manualSpec, state: stale).0.rolloutFinished)
+    }
+
+    @Test func newJobsUseFreshIdentityAndOnlyTheConfirmedSourceRevision() throws {
+        typealias Object = [String: Any]
+        let spec = """
+        {"manualSelector":true,"selector":{"matchLabels":{"job-name":"old"}},"suspend":true,
+         "template":{"metadata":{"labels":{"batch.kubernetes.io/controller-uid":"old","job-name":"old","app":"task"}},
+                     "spec":{"containers":[{"name":"worker","image":"example.invalid/worker"}],"restartPolicy":"Never"}}}
+        """
+        let failure = #"{"conditions":[{"type":"Failed","status":"True"}]}"#
+        let (failed, source) = try workload(.jobs, spec: spec, state: failure)
+        #expect(failed.workloadActions == [.retry])
+        let retry = try failed.jobRequest(.retry, source: source)
+        let job = try #require(JSONSerialization.jsonObject(with: retry.data) as? Object)
+        let metadata = try #require(job["metadata"] as? Object)
+        #expect(metadata["uid"] == nil && metadata["ownerReferences"] == nil && job["status"] == nil)
+        #expect(metadata["name"] as? String == retry.name)
+        #expect(retry.name.hasPrefix("task-retry-") && retry.name.count <= 63)
+        let copy = try #require(job["spec"] as? Object)
+        #expect(copy["selector"] == nil && copy["manualSelector"] == nil)
+        #expect(copy["suspend"] as? Bool == false)
+        let template = try #require(copy["template"] as? Object)
+        let labels = (template["metadata"] as? Object)?["labels"] as? [String: String]
+        #expect(labels == ["app": "task"])
+        let changed = String(decoding: source, as: UTF8.self).replacingOccurrences(of: "42", with: "43")
+        #expect(throws: KubernetesError.updateRejected) { try failed.jobRequest(.retry, source: Data(changed.utf8)) }
+        let replaced = String(decoding: source, as: UTF8.self).replacingOccurrences(of: "original", with: "replacement")
+        #expect(throws: KubernetesError.replacedResource) { try failed.jobRequest(.retry, source: Data(replaced.utf8)) }
+        let cronSpec = "{\"jobTemplate\":{\"spec\":\(spec)}}"
+        let (cron, cronData) = try workload(.cronJobs, spec: cronSpec)
+        let run = try cron.jobRequest(.run, source: cronData)
+        var response = try #require(JSONSerialization.jsonObject(with: run.data) as? Object)
+        var identity = try #require(response["metadata"] as? Object)
+        identity["uid"] = "created"
+        response["metadata"] = identity
+        let data = try JSONSerialization.data(withJSONObject: response)
+        let created = try cron.createdJob(data, expectedName: run.name)
+        #expect(created.kind == .jobs && created.owner?.uid == cron.id)
+        #expect(created.rolloutFinished && created.containers == ["worker"])
+        #expect(throws: KubernetesError.invalidResponse) { try cron.createdJob(data, expectedName: retry.name) }
+        #expect(throws: KubernetesError.invalidTarget) { try created.jobRequest(.retry, source: data) }
+        #expect(KubernetesError.requestError("Error from server (AlreadyExists): private") == .updateRejected)
+        #expect(KubernetesError.requestError("Error from server (NotFound): private") == .notFound)
     }
 
     @Test func dashboardAggregatesClusterHealthAndOrdersWarningsByLatestOccurrence() {

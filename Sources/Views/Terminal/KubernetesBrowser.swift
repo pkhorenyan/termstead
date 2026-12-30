@@ -48,15 +48,15 @@ final class KubernetesBrowser {
     }
     var checkedResources: Set<String> = []
     @ObservationIgnored var manifestWindow: ManifestWindow?
-    struct DeploymentChange {
+    struct WorkloadChange {
         let resource: KubernetesResource
-        let scaling: Bool
+        let action: WorkloadAction
     }
 
-    var deploymentChange: DeploymentChange?
+    var workloadChange: WorkloadChange?
     private(set) var rollout: KubernetesResource?
     private(set) var rolloutMessage: String?
-    private(set) var updatingDeployment = false
+    private(set) var updatingWorkload = false
     @ObservationIgnored private var rolloutTask: Task<Void, Never>?
 
     func dismissRollout() {
@@ -64,43 +64,51 @@ final class KubernetesBrowser {
         rolloutTask = nil
         rollout = nil
         rolloutMessage = nil
-        updatingDeployment = false
+        updatingWorkload = false
     }
 
-    func updateDeployment(_ resource: KubernetesResource, replicas: Int?) {
-        guard let client, let context, !updatingDeployment, deploymentChange?.resource == resource else { return }
-        guard deploymentChange?.scaling == (replicas != nil) else { return }
-        deploymentChange = nil
-        updatingDeployment = true
+    func updateWorkload(_ resource: KubernetesResource, action: WorkloadAction) {
+        guard let client, let context, !updatingWorkload, workloadChange?.resource == resource else { return }
+        guard let requested = workloadChange?.action else { return }
+        if case .scale = requested {
+            guard case .scale = action else { return }
+        } else if requested != action { return }
+        workloadChange = nil
+        updatingWorkload = true
         rollout = resource
-        rolloutMessage = replicas == nil ? "Restarting…" : "Scaling…"
+        rolloutMessage = action.title + "…"
         rolloutTask = Task { [weak self] in
             do {
-                var current = try await client.updateDeployment(resource, context: context.name, replicas: replicas)
+                var current = try await client.updateWorkload(resource, context: context.name, action: action)
                 for attempt in 0...120 {
                     guard !Task.isCancelled, let self else { return }
                     self.rollout = current
                     self.rolloutMessage = nil
-                    if self.kind == .deployments, let index = self.resources.firstIndex(where: { $0.id == current.id }) {
+                    if self.kind == current.kind, let index = self.resources.firstIndex(where: { $0.id == current.id }) {
                         self.resources[index] = current
                         if self.selected?.id == current.id { self.selected = current }
                     }
+                    if current.id != resource.id {
+                        self.updatingWorkload = false
+                        self.openRelated(.jobs, name: current.name, namespace: current.namespace, uid: current.id)
+                        return
+                    }
                     if current.rolloutFinished {
-                        self.updatingDeployment = false
+                        self.updatingWorkload = false
                         return
                     }
                     if attempt == 120 {
                         self.rolloutMessage = "Tracking timed out · " + current.rollout
-                        self.updatingDeployment = false
+                        self.updatingWorkload = false
                         return
                     }
                     try await Task.sleep(for: .seconds(2))
-                    current = try await client.deployment(current, context: context.name)
+                    current = try await client.workload(current, context: context.name)
                 }
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 self.rolloutMessage = error.localizedDescription
-                self.updatingDeployment = false
+                self.updatingWorkload = false
             }
         }
     }
@@ -110,7 +118,7 @@ final class KubernetesBrowser {
     var selected: KubernetesResource?
 
     func dismissTopPanel() -> Bool {
-        if deploymentChange != nil { deploymentChange = nil }
+        if workloadChange != nil { workloadChange = nil }
         else if showForwards { showForwards = false }
         else if portPod != nil { portPod = nil }
         else if selected != nil { selected = nil }
@@ -214,7 +222,7 @@ final class KubernetesBrowser {
             selected = nil
             manifestWindow?.close()
             portPod = nil
-            deploymentChange = nil
+            workloadChange = nil
             scrollTarget = nil
             dashboard = nil
             updatedAt = nil
@@ -239,6 +247,10 @@ final class KubernetesBrowser {
                 }
                 guard !Task.isCancelled else { return }
                 resources = rows
+                if !updatingWorkload, rolloutMessage == nil, let rollout,
+                   let refreshed = rows.first(where: { $0.id == rollout.id }) {
+                    self.rollout = refreshed
+                }
                 checkedResources.formIntersection(rows.map(\.id))
                 revision += 1
                 if let related {
@@ -281,7 +293,7 @@ final class KubernetesBrowser {
 
     func close() {
         dismissRollout()
-        deploymentChange = nil
+        workloadChange = nil
         manifestWindow?.close()
         request?.cancel()
         namespaceRequest?.cancel()
@@ -367,5 +379,19 @@ final class KubernetesForward: Identifiable {
 
     func stop() {
         if process.isRunning { process.terminate() }
+    }
+}
+
+
+extension WorkloadAction {
+    var title: String {
+        switch self {
+        case .restart: "Restart"
+        case .scale: "Scale"
+        case .pause: "Pause"
+        case .resume: "Resume"
+        case .run: "Run now"
+        case .retry: "Retry"
+        }
     }
 }

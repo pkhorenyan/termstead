@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Add workload actions for StatefulSets, DaemonSets, standalone ReplicaSets, Jobs and CronJobs, and pause or resume Deployment rollouts.
+- Inspect StatefulSet pods and DaemonSet coverage by node.
 - Dismiss Kubernetes resource details by clicking empty space in the list.
 - Show controller-specific columns, row actions and status indicators in Kubernetes workload tables.
 - Follow Ingress routes to Services and inspect their EndpointSlices, pod logs and ports.

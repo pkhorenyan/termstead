@@ -60,6 +60,9 @@ struct ResourceDetailsView: View {
                 if resource.kind == .ingresses || resource.kind == .services {
                     NetworkDetails(resource: resource, model: model, openLogs: openLogs)
                 }
+                if resource.kind == .daemonSets || resource.kind == .statefulSets {
+                    ControllerPods(resource: resource, model: model)
+                }
                 if !resource.details.isEmpty {
                     Text(resource.kind.title).font(SBFont.ui(15, .semibold))
                     Divider1(theme.border)
@@ -231,6 +234,65 @@ private struct EndpointActions: View {
                 guard !Task.isCancelled else { return }
                 pod = pods.first(where: target.matches)
                 if pod == nil { error = KubernetesError.replacedPod.localizedDescription }
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+}
+
+private struct ControllerPods: View {
+    @Environment(\.theme) private var theme
+    let resource: KubernetesResource
+    let model: KubernetesBrowser
+    @State private var pods: [KubernetesResource]?
+    @State private var nodes: [String] = []
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(resource.kind == .daemonSets ? "Pods by node" : "Pods")
+                .font(SBFont.ui(15, .semibold))
+            Divider1(theme.border)
+            if let error {
+                Text(error).foregroundStyle(theme.textSecondary.color)
+            } else if let pods {
+                if pods.isEmpty { Text("No pods") }
+                ForEach(pods) { pod in
+                    HStack {
+                        Button(pod.name) {
+                            model.openPod(.init(namespace: pod.namespace, name: pod.name, uid: pod.id))
+                        }
+                        .buttonStyle(.plain).foregroundStyle(theme.ansiBlue.color)
+                        Spacer()
+                        Text(pod.node).foregroundStyle(theme.textSecondary.color)
+                        Text(pod.isUnhealthy ? pod.status + " · Not ready" : pod.status)
+                            .foregroundStyle(pod.isUnhealthy ? theme.ansiYellow.color : theme.accent.color)
+                    }
+                }
+                let assigned = Set(pods.map(\.node))
+                let missing = nodes.filter { !assigned.contains($0) }
+                if !missing.isEmpty {
+                    Text("Nodes without a pod").font(SBFont.ui(13, .semibold))
+                    Text(missing.joined(separator: ", ")).foregroundStyle(theme.textSecondary.color)
+                    Text("Scheduling rules may exclude some nodes.").foregroundStyle(theme.textSecondary.color)
+                }
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .task(id: resource) {
+            guard let client = model.client, let context = model.context else { return }
+            do {
+                let rows = try await client.relatedResources(resource, context: context.name, kind: .pods)
+                guard !Task.isCancelled else { return }
+                pods = rows
+                error = nil
+                if resource.kind == .daemonSets {
+                    let inventory = try? await client.resources(.nodes, context: context.name, namespace: nil)
+                    guard !Task.isCancelled else { return }
+                    nodes = inventory?.map(\.name) ?? []
+                }
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }

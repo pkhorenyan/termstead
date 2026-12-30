@@ -114,8 +114,10 @@
   stop forwarding. Controller tables show replica counts, job results or
   schedules. Follow CronJobs to Jobs and controllers to their pods.
   From a Deployment, open its ReplicaSets or pods across
-  revisions. Confirm **Restart** or **Scale** after checking the cluster,
-  namespace and name. The rollout bar tracks updated and ready replicas.
+  revisions. Use **Actions** to restart or scale supported workloads, pause
+  and resume Deployments, Jobs and CronJobs, or start a new Job from a CronJob
+  or failed Job. Check the cluster, namespace and name before confirming.
+  The rollout bar tracks updated and ready replicas.
   Drag the top edge of the logs
   panel to resize it. Each pod and container opens in its own read-only
   terminal tab. Drag log tabs to reorder them. Click an underlined namespace
