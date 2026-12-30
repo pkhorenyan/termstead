@@ -477,6 +477,12 @@ struct KubernetesPane: View {
                                     tableRow(resource, visible: rows)
                                         .id(resource.id)
                                 }
+                                if model.selected != nil {
+                                    SwiftUI.Color.clear
+                                        .frame(height: max(0, geometry.size.height - 40 - CGFloat(rows.count) * 35))
+                                        .contentShape(Rectangle())
+                                        .onTapGesture { model.selected = nil }
+                                }
                             }
                             .frame(width: max(geometry.size.width, tableWidth))
                             .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true, includesHorizontal: true))
@@ -490,6 +496,11 @@ struct KubernetesPane: View {
         }
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background {
+            if model.selected != nil {
+                SwiftUI.Color.clear.contentShape(Rectangle()).onTapGesture { model.selected = nil }
+            }
+        }
     }
 
     private func tableRow(_ resource: KubernetesResource?, visible: [KubernetesResource]) -> some View {
