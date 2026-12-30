@@ -97,16 +97,7 @@ struct KubernetesPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.chrome.color)
         .overlay {
-            if let manifest = model.manifest, let client = model.client, let context = model.context {
-                SwiftUI.Color.black.opacity(0.35).onTapGesture { model.manifest = nil }
-                GeometryReader { geometry in
-                    ManifestView(client: client, context: context.name, resource: manifest,
-                                 available: geometry.size) {
-                        model.manifest = nil
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            } else if let portPod = model.portPod {
+            if let portPod = model.portPod {
                 SwiftUI.Color.black.opacity(0.35).onTapGesture { model.portPod = nil }
                 VStack(alignment: .trailing, spacing: 0) {
                     PortForm(model: model, resource: portPod) { model.portPod = nil }
@@ -249,7 +240,7 @@ struct KubernetesPane: View {
                     Button("Pods on this node") { model.showPods(on: resource.name) }
                 }
                 Spacer()
-                Button { model.manifest = resource } label: { Label("YAML", systemImage: "doc.text") }
+                Button { model.showManifest(resource, theme: theme) } label: { Label("YAML", systemImage: "doc.text") }
             }
             .buttonStyle(SecondaryButtonStyle(theme: theme, height: 27, horizontalPadding: 8))
             .padding(.horizontal, 14).padding(.bottom, 10)
@@ -451,7 +442,7 @@ struct KubernetesPane: View {
     @ViewBuilder
     private func resourceMenu(_ resource: KubernetesResource) -> some View {
         Button("Details") { model.selected = resource }
-        Button("View YAML") { model.manifest = resource }
+        Button("View YAML") { model.showManifest(resource, theme: theme) }
         if resource.kind == .pods {
             Divider()
             if resource.containers.count > 1 {
@@ -941,26 +932,62 @@ private struct LogTerminal: NSViewRepresentable {
     }
 }
 
+extension KubernetesBrowser {
+    func showManifest(_ resource: KubernetesResource, theme: Theme) {
+        guard let client, let context else { return }
+        if let manifestWindow, manifestWindow.resourceID == resource.id {
+            manifestWindow.showWindow(nil)
+            return
+        }
+        let previous = manifestWindow?.window?.frame
+        manifestWindow?.close()
+        let controller = ManifestWindow(resource: resource, client: client, context: context.name, theme: theme)
+        controller.onClose = { [weak self] in self?.manifestWindow = nil }
+        manifestWindow = controller
+        if let previous { controller.window?.setFrame(previous, display: false) }
+        controller.showWindow(nil)
+    }
+}
+
+final class ManifestWindow: NSWindowController, NSWindowDelegate {
+    let resourceID: String
+    var onClose: (() -> Void)?
+
+    init(resource: KubernetesResource, client: KubernetesClient, context: String, theme: Theme) {
+        resourceID = resource.id
+        let window = FormWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 620),
+                                styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                                backing: .buffered, defer: false)
+        super.init(window: window)
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.title = "\(resource.name) — YAML"
+        window.appearance = theme.appearance
+        window.backgroundColor = theme.chrome.nsColor
+        window.onCancel = { [weak self] in self?.close() }
+        let view = ManifestView(client: client, context: context, resource: resource)
+            .environment(\.theme, theme)
+        let host = NSHostingController(rootView: view)
+        host.sizingOptions = []
+        window.contentViewController = host
+        window.contentMinSize = NSSize(width: 380, height: 240)
+        window.setContentSize(NSSize(width: 760, height: 620))
+        window.center()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func windowWillClose(_ notification: Notification) {
+        window?.contentViewController = nil
+        onClose?()
+    }
+}
+
 private struct ManifestView: View {
     @Environment(\.theme) private var theme
     let client: KubernetesClient
     let context: String
     let resource: KubernetesResource
-    let available: CGSize
-    let close: () -> Void
-    @State private var position = CGSize.zero
-    @GestureState private var travel = CGSize.zero
-
-    private var panelSize: CGSize {
-        CGSize(width: min(820, available.width * 0.84), height: min(720, available.height * 0.84))
-    }
-
-    private func offset(_ delta: CGSize) -> CGSize {
-        let x = (available.width - panelSize.width) / 2
-        let y = (available.height - panelSize.height) / 2
-        return CGSize(width: min(x, max(-x, position.width + delta.width)),
-                      height: min(y, max(-y, position.height + delta.height)))
-    }
     @State private var yaml = ""
     @State private var error: String?
     @State private var query = ""
@@ -984,21 +1011,12 @@ private struct ManifestView: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack {
-                Label(resource.name, systemImage: "doc.text").font(SBFont.ui(14, .semibold))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(coordinateSpace: .global)
-                        .updating($travel) { value, state, _ in state = value.translation }
-                        .onEnded { position = offset($0.translation) })
+                Text(resource.kind.singularTitle).font(SBFont.ui(14, .semibold))
+                Spacer()
                 Button("Copy YAML") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(yaml, forType: .string)
                 }.disabled(yaml.isEmpty)
-                Button(action: close) { Image(systemName: "xmark") }
-                    .buttonStyle(IconButtonStyle(theme: theme))
-                    .keyboardShortcut(.cancelAction)
-                    .accessibilityLabel("Close YAML")
             }
             if let error {
                 Text(error).frame(maxHeight: .infinity)
@@ -1023,10 +1041,9 @@ private struct ManifestView: View {
             }
         }
         .padding(14)
-        .frame(width: panelSize.width, height: panelSize.height)
-        .background(theme.chrome.color, in: RoundedRectangle(cornerRadius: 12))
-        .offset(offset(travel))
-        .onExitCommand(perform: close)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .foregroundStyle(theme.text.color)
+        .background(theme.chrome.color)
         .task(id: resource.id) {
             do {
                 yaml = try await client.manifest(resource, context: context)

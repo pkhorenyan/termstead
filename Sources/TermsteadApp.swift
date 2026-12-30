@@ -474,6 +474,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     Self.traceEscape(event)
                     guard event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
                           let window = event.window, window.isMainWindow, window.isKeyWindow,
+                          !(window is FormWindow),
                           NSApp.modalWindow == nil, window.attachedSheet == nil,
                           self?.appState?.isModalOpen != true,
                           let browser = self?.connectionStore?.active?.kubernetes else { return false }

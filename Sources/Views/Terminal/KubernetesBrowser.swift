@@ -39,13 +39,12 @@ final class KubernetesBrowser {
         reload(reset: true, related: (name, uid))
     }
     var checkedPods: Set<String> = []
-    var manifest: KubernetesResource?
+    @ObservationIgnored var manifestWindow: ManifestWindow?
     var portPod: KubernetesResource?
     var selected: KubernetesResource?
 
     func dismissTopPanel() -> Bool {
-        if manifest != nil { manifest = nil }
-        else if portPod != nil { portPod = nil }
+        if portPod != nil { portPod = nil }
         else if selected != nil { selected = nil }
         else { return false }
         return true
@@ -143,7 +142,7 @@ final class KubernetesBrowser {
             resources = []
             checkedPods.removeAll()
             selected = nil
-            manifest = nil
+            manifestWindow?.close()
             portPod = nil
             scrollTarget = nil
             dashboard = nil
@@ -204,6 +203,7 @@ final class KubernetesBrowser {
     }
 
     func close() {
+        manifestWindow?.close()
         request?.cancel()
         namespaceRequest?.cancel()
         for forward in forwards { forward.stop() }
