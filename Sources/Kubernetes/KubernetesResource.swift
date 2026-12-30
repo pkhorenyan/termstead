@@ -14,6 +14,7 @@ enum KubernetesKind: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
     var namespaced: Bool { self != .nodes }
+    var isController: Bool { KubernetesDashboard.workloadKinds.contains(self) }
 
     var title: String {
         switch self {
@@ -69,6 +70,23 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     private(set) var rolloutFinished = false
     private var resourceVersion: String?
     private var hasTemplateAnnotations = false
+    private(set) var controllerHealth: ControllerHealth = .neutral
+    fileprivate var controllerCounts: [KubernetesColumn: Int] = [:]
+    fileprivate var lastRun: Date?
+    private var lastRunText = ""
+
+    enum ControllerHealth: Hashable, Sendable {
+        case healthy, warning, failed, neutral
+    }
+
+    func controllerValue(_ column: KubernetesColumn) -> String {
+        switch column {
+        case .schedule: kind == .cronJobs ? detail : ""
+        case .lastRun: lastRunText
+        case .containers: containers.joined(separator: ", ")
+        default: controllerCounts[column].map(String.init) ?? ""
+        }
+    }
 
     struct Owner: Hashable, Sendable {
         let kind: KubernetesKind
@@ -95,15 +113,16 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             if target == .replicaSets { return sets }
             // A rolling update can leave pods under several revisions at once.
             controllers = Set(sets.compactMap(\.ownerReference))
-        case (.replicaSets, .pods):
+        case (.replicaSets, .pods), (.statefulSets, .pods), (.daemonSets, .pods),
+             (.jobs, .pods), (.cronJobs, .jobs):
             controllers = [parent]
         default:
             throw KubernetesError.invalidTarget
         }
         guard !controllers.isEmpty else { return [] }
         try Task.checkCancellation()
-        return try await load(.pods, namespace).filter { pod in
-            guard pod.namespace == namespace, let owner = pod.owner else { return false }
+        return try await load(target, namespace).filter { child in
+            guard child.kind == target, child.namespace == namespace, let owner = child.owner else { return false }
             return controllers.contains(owner)
         }
     }
@@ -247,7 +266,8 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         let creation = metadata["creationTimestamp"] as? String
         created = creation
         labels = metadata["labels"] as? [String: String] ?? [:]
-        (age, ageSeconds) = Self.age(of: kind == .events ? Self.eventTime(item) : creation, now: now)
+        let timestamp = kind == .events ? Self.eventTime(item) : creation
+        (age, ageSeconds) = Self.age(of: Self.date(timestamp), now: now)
         let owners = metadata["ownerReferences"] as? [Object] ?? []
         if let reference = owners.first(where: { $0["controller"] as? Bool == true }),
            let type = reference["kind"] as? String, let name = reference["name"] as? String {
@@ -268,7 +288,10 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         let state = item["status"] as? Object ?? [:]
         let phase = state["phase"] as? String ?? "Unknown"
         let conditions = state["conditions"] as? [Object] ?? []
-        let parts = spec["containers"] as? [Object] ?? []
+        let jobSpec = (spec["jobTemplate"] as? Object)?["spec"] as? Object
+        let template = (kind == .cronJobs ? jobSpec : spec)?["template"] as? Object
+        let podSpec = kind.isController ? template?["spec"] as? Object : spec
+        let parts = podSpec?["containers"] as? [Object] ?? []
         containers = parts.compactMap { $0["name"] as? String }
         let endpoints = kind == .services ? spec["ports"] as? [Object] ?? []
             : parts.flatMap { $0["ports"] as? [Object] ?? [] }
@@ -299,29 +322,40 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             let daemon = kind == .daemonSets
             let desired = daemon ? state["desiredNumberScheduled"] as? Int ?? 0 : spec["replicas"] as? Int ?? 1
             let ready = state[daemon ? "numberReady" : "readyReplicas"] as? Int ?? 0
+            let available = state[daemon ? "numberAvailable" : "availableReplicas"] as? Int
+            let updated = state[daemon ? "updatedNumberScheduled" : "updatedReplicas"] as? Int ?? 0
+            controllerCounts = [.desired: desired, .ready: ready, .available: available ?? 0]
+            if kind != .replicaSets { controllerCounts[.updated] = updated }
             status = "\(ready)/\(desired) ready"
-            let template = spec["template"] as? Object
-            let pod = template?["spec"] as? Object
-            detail = (pod?["containers"] as? [Object] ?? []).compactMap { $0["image"] as? String }.joined(separator: ", ")
+            detail = parts.compactMap { $0["image"] as? String }.joined(separator: ", ")
+            let generation = metadata["generation"] as? Int ?? 0
+            let observed = state["observedGeneration"] as? Int ?? 0
+            let failed = conditions.contains {
+                ($0["type"] as? String == "Progressing" && $0["status"] as? String == "False") ||
+                ($0["type"] as? String == "ReplicaFailure" && $0["status"] as? String == "True")
+            }
+            if desired == 0 || (kind == .deployments && spec["paused"] as? Bool == true) {
+                controllerHealth = .neutral
+            } else if observed < generation {
+                controllerHealth = .warning
+            } else if failed {
+                controllerHealth = .failed
+            } else {
+                controllerHealth = ready < desired || (available ?? ready) < desired ? .warning : .healthy
+            }
             if kind == .deployments {
                 desiredReplicas = desired
                 deploymentPaused = spec["paused"] as? Bool == true
                 resourceVersion = metadata["resourceVersion"] as? String
                 hasTemplateAnnotations = (template?["metadata"] as? Object)?["annotations"] is Object
-                let updated = state["updatedReplicas"] as? Int ?? 0
                 let counts = "\(updated)/\(desired) updated · \(status)"
-                let generation = metadata["generation"] as? Int ?? 0
-                let observed = state["observedGeneration"] as? Int ?? 0
                 if deploymentPaused {
                     rollout = "Paused · " + counts
                     rolloutFinished = true
                 } else if generation == 0 || observed < generation {
                     // Counts and failure conditions may still describe the previous revision.
                     rollout = "Waiting for controller · " + counts
-                } else if conditions.contains(where: {
-                    ($0["type"] as? String == "Progressing" && $0["status"] as? String == "False") ||
-                    ($0["type"] as? String == "ReplicaFailure" && $0["status"] as? String == "True")
-                }) {
+                } else if failed {
                     rollout = "Failed · " + counts
                     rolloutFinished = true
                 } else if updated == desired, ready == desired, (state["replicas"] as? Int ?? 0) == desired,
@@ -334,12 +368,31 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             }
         case .jobs:
             let succeeded = state["succeeded"] as? Int ?? 0
-            let desired = spec["completions"] as? Int ?? 1
-            let condition = conditions.first { $0["status"] as? String == "True" }
-            status = condition?["type"] as? String ?? "Active"
-            detail = "\(succeeded)/\(desired) completed"
+            let desired = spec["completions"] as? Int
+            let failed = state["failed"] as? Int ?? 0
+            controllerCounts = [.succeeded: succeeded, .failed: failed, .active: state["active"] as? Int ?? 0]
+            controllerCounts[.desired] = desired
+            let flags = conditions.filter { $0["status"] as? String == "True" }.compactMap { $0["type"] as? String }
+            if flags.contains("Failed") || flags.contains("FailureTarget") {
+                status = "Failed"
+                controllerHealth = .failed
+            } else if flags.contains("Complete") {
+                status = "Complete"
+                controllerHealth = .healthy
+            } else if spec["suspend"] as? Bool == true || flags.contains("Suspended") {
+                status = "Suspended"
+            } else {
+                status = "Active"
+                controllerHealth = failed > 0 ? .warning : .healthy
+            }
+            detail = desired.map { "\(succeeded)/\($0) completed" } ?? "\(succeeded) completed"
         case .cronJobs:
-            status = spec["suspend"] as? Bool == true ? "Suspended" : "Scheduled"
+            let suspended = spec["suspend"] as? Bool == true
+            status = suspended ? "Suspended" : "Scheduled"
+            controllerHealth = suspended ? .neutral : .healthy
+            controllerCounts[.active] = (state["active"] as? [Object])?.count ?? 0
+            lastRun = Self.date(state["lastScheduleTime"] as? String)
+            if let lastRun { lastRunText = Self.age(of: lastRun, now: now).0 + " ago" }
             detail = spec["schedule"] as? String ?? ""
         case .services:
             status = spec["type"] as? String ?? "ClusterIP"
@@ -520,9 +573,14 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         return value.isFinite ? value : nil
     }
 
-    private static func age(of timestamp: String?, now: Date) -> (String, Int?) {
-        guard let timestamp, let date = (try? Date(timestamp, strategy: .iso8601))
-            ?? (try? Date(timestamp, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) else { return ("—", nil) }
+    private static func date(_ timestamp: String?) -> Date? {
+        guard let timestamp else { return nil }
+        return (try? Date(timestamp, strategy: .iso8601))
+            ?? (try? Date(timestamp, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+    }
+
+    private static func age(of date: Date?, now: Date) -> (String, Int?) {
+        guard let date else { return ("—", nil) }
         let seconds = max(0, Int(now.timeIntervalSince(date)))
         switch seconds {
         case 0..<60: return ("\(seconds)s", seconds)
@@ -629,10 +687,12 @@ extension KubernetesResource {
     }
 }
 
-enum KubernetesColumn: String {
+enum KubernetesColumn: String, Sendable {
     case name = "Name", namespace = "Namespace", cpu = "CPU", memory = "Memory"
     case containers = "Containers", restarts = "Restarts", controller = "Controlled by"
     case node = "Node", qos = "QoS", status = "Status", age = "Age"
+    case desired = "Desired", ready = "Ready", updated = "Updated", available = "Available"
+    case succeeded = "Succeeded", failed = "Failed", active = "Active", schedule = "Schedule", lastRun = "Last run"
 
     func sorted(_ rows: [KubernetesResource], ascending: Bool) -> [KubernetesResource] {
         func ordered<T: Comparable>(_ lhs: T?, _ rhs: T?) -> Bool {
@@ -646,6 +706,10 @@ enum KubernetesColumn: String {
             case .cpu: return ordered(KubernetesResource.quantity(a.cpu), KubernetesResource.quantity(b.cpu))
             case .memory: return ordered(KubernetesResource.quantity(a.memory), KubernetesResource.quantity(b.memory))
             case .age: return ordered(a.ageSeconds, b.ageSeconds)
+            case .desired, .ready, .updated, .available, .succeeded, .failed, .active:
+                return ordered(a.controllerCounts[self], b.controllerCounts[self])
+            case .lastRun: return ordered(a.lastRun, b.lastRun)
+            case .schedule: return compare(a.controllerValue(self), b.controllerValue(self), ascending)
             case .containers: return ordered(a.containers.count, b.containers.count)
             case .restarts: return ordered(Int(a.restarts), Int(b.restarts))
             case .name: return compare(a.name, b.name, ascending)

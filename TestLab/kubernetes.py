@@ -53,13 +53,16 @@ def sample_pods(namespace):
         yield item
     if namespace != "tools":
         return
-    for group, count, offset in (("api", 16, 20), ("collector", 12, 40), ("renderer", 12, 60), ("export", 4, 80)):
+    for group, count, offset in (("api", 16, 20), ("collector", 12, 40), ("renderer", 12, 60),
+                                 ("export", 4, 80), ("cleanup", 2, 84), ("db", 1, 86), ("agent", 2, 87)):
         for index in range(count):
             name = f"{group}-{index:02d}"
             item = pod(name, namespace, True)
             metadata, spec, status = item["metadata"], item["spec"], item["status"]
             metadata["labels"]["app"] = group
-            metadata["ownerReferences"] = [owner(namespace, "ReplicaSet", f"{group}-7c854")]
+            controller = {"export": "Job", "cleanup": "Job", "db": "StatefulSet", "agent": "DaemonSet"}.get(group)
+            metadata["ownerReferences"] = [owner(namespace, controller or "ReplicaSet",
+                                                  group if controller else f"{group}-7c854")]
             status["podIP"] = f"10.42.{index % 2}.{offset + index}"
             if index % 2:
                 spec["nodeName"] = "lab-node-02"
@@ -74,9 +77,9 @@ def sample_pods(namespace):
                 spec["containers"].append(sidecar)
                 status["containerStatuses"].append({"name": "proxy", "ready": True,
                                                      "restartCount": 0, "state": {"running": {}}})
-            if group == "export":
-                metadata["ownerReferences"] = [owner(namespace, "Job", "export")]
+            if controller == "Job":
                 spec["restartPolicy"] = "Never"
+            if group == "export" or (group == "cleanup" and index == 0):
                 status["phase"] = "Succeeded"
                 current["state"] = {"terminated": {"reason": "Completed", "exitCode": 0}}
             elif group == "renderer" and index >= 10:
@@ -186,15 +189,22 @@ def endpoint_slices(namespace, selector):
 
 def workload(kind, namespace):
     name, spec, status = {
-        "deployments": ("web", {"replicas": 1}, {"readyReplicas": 1}),
-        "statefulsets": ("db", {"replicas": 1}, {"readyReplicas": 1}),
-        "daemonsets": ("agent", {}, {"desiredNumberScheduled": 2, "numberReady": 2}),
+        "deployments": ("web", {"replicas": 1}, {"readyReplicas": 1, "availableReplicas": 1, "updatedReplicas": 1}),
+        "statefulsets": ("db", {"replicas": 1}, {"readyReplicas": 1, "availableReplicas": 1, "updatedReplicas": 1}),
+        "daemonsets": ("agent", {}, {"desiredNumberScheduled": 2, "numberReady": 2,
+                                     "numberAvailable": 2, "updatedNumberScheduled": 2}),
         "jobs": ("export", {"completions": 4}, {"succeeded": 4, "conditions": [{"type": "Complete", "status": "True"}]}),
-        "cronjobs": ("backup", {"schedule": "0 3 * * *"}, {}),
+        "cronjobs": ("backup", {"schedule": "0 3 * * *"}, {"lastScheduleTime": "2026-12-29T03:00:00Z"}),
     }[kind]
-    if kind in ("deployments", "statefulsets", "daemonsets"):
-        spec["template"] = {"spec": {"containers": [{"name": name, "image": f"example.invalid/{name}:1.2"}]}}
-    return {"metadata": {"name": name, "namespace": namespace}, "spec": spec, "status": status}
+    metadata = {"name": name, "namespace": namespace, "creationTimestamp": "2026-12-26T10:00:00Z"}
+    if kind == "jobs":
+        metadata["ownerReferences"] = [owner(namespace, "CronJob", "backup")]
+    template = {"spec": {"containers": sample_container_specs("export" if kind == "cronjobs" else name)}}
+    if kind == "cronjobs":
+        spec["jobTemplate"] = {"spec": {"template": template}}
+    else:
+        spec["template"] = template
+    return {"metadata": metadata, "spec": spec, "status": status}
 
 
 def workloads(kind, namespace):
@@ -202,13 +212,14 @@ def workloads(kind, namespace):
         for item in workloads("deployments", namespace):
             name = item["metadata"]["name"]
             item["metadata"].update(name=f"{name}-7c854", ownerReferences=[owner(namespace, "Deployment", name)])
+            item["status"].pop("updatedReplicas")
             yield item
         return
     yield workload(kind, namespace)
     if kind == "deployments":
         item = workload(kind, namespace)
         item["metadata"]["name"] = "worker"
-        item["status"]["readyReplicas"] = 0
+        item["status"].update(readyReplicas=0, availableReplicas=0)
         item["spec"]["template"]["spec"]["containers"] = pod("worker", namespace, False)["spec"]["containers"]
         yield item
     if namespace != "tools":
@@ -219,16 +230,19 @@ def workloads(kind, namespace):
             item["metadata"]["name"] = name
             item["spec"]["replicas"] = desired
             item["spec"]["template"]["spec"]["containers"] = sample_container_specs(name)
-            item["status"]["readyReplicas"] = ready
+            item["status"].update(readyReplicas=ready, availableReplicas=ready, updatedReplicas=desired)
             yield item
     elif kind in ("jobs", "cronjobs"):
         item = workload(kind, namespace)
         item["metadata"]["name"] = "cleanup"
+        template = {"spec": {"containers": sample_container_specs("cleanup")}}
         if kind == "jobs":
             item["metadata"]["ownerReferences"] = [owner(namespace, "CronJob", "cleanup")]
-            item.update(spec={"completions": 2}, status={"active": 1, "succeeded": 1})
+            item.update(spec={"completions": 2, "template": template}, status={"active": 1, "succeeded": 1})
         else:
-            item["spec"].update(schedule="0 0 * * 0", suspend=True)
+            item["spec"].update(schedule="0 0 * * 0", suspend=True, jobTemplate={"spec": {"template": template}})
+            item["status"].update(lastScheduleTime="2026-12-27T00:00:00Z",
+                                  active=[{"name": "cleanup", "namespace": namespace, "uid": f"{namespace}-job-cleanup"}])
         yield item
 
 

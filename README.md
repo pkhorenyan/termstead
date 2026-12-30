@@ -111,7 +111,9 @@
   Follow Ingress backends to Services and inspect endpoint readiness, ports
   and linked pods. Use **Ports** to
   check status, open a web service in the browser, copy the local address or
-  stop forwarding. From a Deployment, open its ReplicaSets or pods across
+  stop forwarding. Controller tables show replica counts, job results or
+  schedules. Follow CronJobs to Jobs and controllers to their pods.
+  From a Deployment, open its ReplicaSets or pods across
   revisions. Confirm **Restart** or **Scale** after checking the cluster,
   namespace and name. The rollout bar tracks updated and ready replicas.
   Drag the top edge of the logs

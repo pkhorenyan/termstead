@@ -46,7 +46,7 @@ final class KubernetesBrowser {
         if kind.namespaced { self.namespace = namespace }
         reload(reset: true, related: (name, uid))
     }
-    var checkedPods: Set<String> = []
+    var checkedResources: Set<String> = []
     @ObservationIgnored var manifestWindow: ManifestWindow?
     struct DeploymentChange {
         let resource: KubernetesResource
@@ -210,7 +210,7 @@ final class KubernetesBrowser {
             nodeFilter = nil
             self.workload = workload
             resources = []
-            checkedPods.removeAll()
+            checkedResources.removeAll()
             selected = nil
             manifestWindow?.close()
             portPod = nil
@@ -239,7 +239,7 @@ final class KubernetesBrowser {
                 }
                 guard !Task.isCancelled else { return }
                 resources = rows
-                checkedPods.formIntersection(rows.map(\.id))
+                checkedResources.formIntersection(rows.map(\.id))
                 revision += 1
                 if let related {
                     selected = rows.first {

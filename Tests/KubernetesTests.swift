@@ -279,6 +279,93 @@ struct KubernetesTests {
         #expect(firstPods.map(\.name) == ["a"])
     }
 
+    @Test(arguments: [KubernetesKind.jobs, .cronJobs, .statefulSets, .daemonSets])
+    func directControllerLinksRequireCurrentOwnerAndNamespace(_ kind: KubernetesKind) async throws {
+        let data = Data(#"{"items":[{"metadata":{"name":"app","namespace":"tools","uid":"current"}}]}"#.utf8)
+        let parent = try #require(KubernetesResource.parseList(data, kind: kind).first)
+        let target: KubernetesKind = kind == .cronJobs ? .jobs : .pods
+        let children = Data("""
+        {"items":[
+          {"metadata":{"name":"linked","namespace":"tools","ownerReferences":[
+            {"kind":"\(kind.singularTitle)","name":"app","uid":"current","controller":true}]}},
+          {"metadata":{"name":"old","namespace":"tools","ownerReferences":[
+            {"kind":"\(kind.singularTitle)","name":"app","uid":"previous","controller":true}]}},
+          {"metadata":{"name":"other","namespace":"default","ownerReferences":[
+            {"kind":"\(kind.singularTitle)","name":"app","uid":"current","controller":true}]}}
+        ]}
+        """.utf8)
+        let matches = try await parent.relatedResources(kind: target) { requested, namespace in
+            #expect(requested == target)
+            #expect(namespace == "tools")
+            return try KubernetesResource.parseList(children, kind: requested)
+        }
+        #expect(matches.map(\.name) == ["linked"])
+    }
+
+    @Test func replicaAndDaemonColumnsUseTheirOwnCountersAndSortNumerically() throws {
+        #expect(KubernetesKind.allCases.filter(\.isController) == [
+            .deployments, .replicaSets, .statefulSets, .daemonSets, .jobs, .cronJobs
+        ])
+        let data = Data("""
+        {"items":[
+          {"metadata":{"name":"a"},"spec":{"replicas":12,"template":{"spec":{"containers":[{"name":"web"},{"name":"proxy"}]}}},
+           "status":{"readyReplicas":10,"availableReplicas":9,"updatedReplicas":11}},
+          {"metadata":{"name":"b"},"spec":{"replicas":2},
+           "status":{"readyReplicas":2,"availableReplicas":2,"updatedReplicas":2}}
+        ]}
+        """.utf8)
+        for kind in [KubernetesKind.deployments, .statefulSets, .replicaSets] {
+            let rows = try KubernetesResource.parseList(data, kind: kind)
+            let row = try #require(rows.first)
+            #expect(row.containers == ["web", "proxy"])
+            #expect(row.controllerValue(.desired) == "12")
+            #expect(row.controllerValue(.available) == "9")
+            #expect(row.controllerValue(.updated) == (kind == .replicaSets ? "" : "11"))
+            #expect(rows.map(\.controllerHealth) == [.warning, .healthy])
+            #expect(KubernetesColumn.ready.sorted(rows, ascending: true).map(\.name) == ["b", "a"])
+        }
+        let daemons = Data("""
+        {"items":[{"metadata":{"name":"agent"},"status":{"desiredNumberScheduled":4,"numberReady":3,
+          "updatedNumberScheduled":2,"numberAvailable":1}}]}
+        """.utf8)
+        let daemon = try #require(KubernetesResource.parseList(daemons, kind: .daemonSets).first)
+        let columns: [KubernetesColumn] = [.desired, .ready, .updated, .available]
+        #expect(columns.map(daemon.controllerValue) == ["4", "3", "2", "1"])
+    }
+
+    @Test func jobCountersDistinguishRetriesAndCronJobsSortByActualLastSchedule() throws {
+        let data = Data("""
+        {"items":[
+          {"metadata":{"name":"failed"},"status":{"conditions":[{"type":"Failed","status":"True"}]}},
+          {"metadata":{"name":"retry"},"spec":{"completions":12},"status":{"active":1,"succeeded":10,"failed":2}},
+          {"metadata":{"name":"success"},"status":{"failed":1,"conditions":[{"type":"Complete","status":"True"}]}}
+        ]}
+        """.utf8)
+        let jobs = try KubernetesResource.parseList(data, kind: .jobs)
+        #expect(jobs.map(\.controllerHealth) == [.failed, .warning, .healthy])
+        let retry = try #require(jobs.first { $0.name == "retry" })
+        let columns: [KubernetesColumn] = [.desired, .succeeded, .failed, .active]
+        #expect(columns.map(retry.controllerValue) == ["12", "10", "2", "1"])
+        let schedules = Data("""
+        {"items":[
+          {"metadata":{"name":"a"},"spec":{"schedule":"0 3 * * *",
+             "jobTemplate":{"spec":{"template":{"spec":{"containers":[{"name":"backup"}]}}}}},
+           "status":{"active":[{"name":"backup-1"}],"lastScheduleTime":"2026-01-02T03:00:00.500Z"}},
+          {"metadata":{"name":"b"},"status":{"lastScheduleTime":"2026-01-02T03:00:00Z"}},
+          {"metadata":{"name":"c"},"spec":{"suspend":true}}
+        ]}
+        """.utf8)
+        let rows = try KubernetesResource.parseList(schedules, kind: .cronJobs)
+        let cron = try #require(rows.first)
+        #expect(cron.containers == ["backup"])
+        #expect(cron.controllerValue(.schedule) == "0 3 * * *")
+        #expect(cron.controllerValue(.active) == "1")
+        #expect(!cron.controllerValue(.lastRun).isEmpty)
+        #expect(rows.last?.controllerHealth == .neutral)
+        #expect(KubernetesColumn.lastRun.sorted(rows, ascending: true).map(\.name) == ["b", "a", "c"])
+        #expect(KubernetesColumn.lastRun.sorted(rows, ascending: false).map(\.name) == ["a", "b", "c"])
+    }
+
     @Test func deploymentDetailsExposeRolloutProgressAndObservedGeneration() throws {
         let data = Data("""
         {"items":[{"metadata":{"name":"web","generation":8},
