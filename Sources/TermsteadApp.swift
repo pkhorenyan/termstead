@@ -476,10 +476,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                           let window = event.window, window.isMainWindow, window.isKeyWindow,
                           NSApp.modalWindow == nil, window.attachedSheet == nil,
                           self?.appState?.isModalOpen != true,
-                          let browser = self?.connectionStore?.active?.kubernetes,
-                          browser.selected != nil else { return false }
-                    browser.selected = nil
-                    return true
+                          let browser = self?.connectionStore?.active?.kubernetes else { return false }
+                    return browser.dismissTopPanel()
                 }
                 if handled { return nil }
             }

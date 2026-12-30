@@ -18,7 +18,7 @@ struct PodDetailsView: View {
                     ForEach(details.sections) { section in
                         VStack(alignment: .leading, spacing: 8) {
                             Text(section.title)
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(SBFont.ui(15, .semibold))
                             Divider1(theme.border)
                             ResourceDetailRows(rows: section.rows)
                         }
@@ -52,11 +52,11 @@ struct ResourceDetailsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Metadata").font(.system(size: 15, weight: .semibold))
+                Text("Metadata").font(SBFont.ui(15, .semibold))
                 Divider1(theme.border)
                 ResourceDetailRows(rows: metadata)
                 if !resource.details.isEmpty {
-                    Text(resource.kind.title).font(.system(size: 15, weight: .semibold))
+                    Text(resource.kind.title).font(SBFont.ui(15, .semibold))
                     Divider1(theme.border)
                     ResourceDetailRows(rows: resource.details)
                 }
@@ -87,10 +87,10 @@ private struct ResourceDetailRows: View {
         ForEach(rows.indices, id: \.self) { index in
             let row = rows[index]
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(row.label)
+                Text(row.label).font(SBFont.ui(13))
                     .foregroundStyle(theme.textSecondary.color)
                     .frame(width: 124, alignment: .leading)
-                Text(verbatim: row.value).font(SBFont.ui(13))
+                Text(verbatim: row.value).font(SBFont.ui(14))
                     .lineSpacing(3)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)

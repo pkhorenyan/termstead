@@ -95,7 +95,7 @@
   Ctrl+Alt+Del and the Windows key are in the Session menu. The server's certificate is checked as a browser would, and
   one you have not seen before is asked about in the tab.
 - **K8S.** Choose a self-contained kubeconfig file. Switch clusters,
-  contexts and resources in the K8S sidebar. The dashboard shows cluster health,
+  contexts and resources in the K8S sidebar. The Overview shows cluster health,
   CPU and memory usage, workloads and warnings. Choose a namespace above the list.
   Click the unhealthy pod count to filter the current namespace. Follow a pod's
   controller to its ReplicaSet and Deployment, or open its node to see usage

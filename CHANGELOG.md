@@ -9,14 +9,16 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Filter unhealthy pods from the K8S dashboard, follow workload owners and inspect node usage.
+- Filter K8S resources by clicking their namespace and scroll to pods opened from Overview.
+
+- Filter unhealthy pods from the K8S Overview, follow workload owners and inspect node usage.
 - Search and copy read-only YAML from K8S resource details or the context menu.
 - Show the arrow cursor over the pod log scrollbar.
 - View Kubernetes logs in separate read-only terminal tabs for each pod and container.
 - Open Kubernetes pod logs in a resizable bottom panel and show pod status next to the name.
 - Sort K8S resource tables by column and right-click a pod for actions.
 - Resize K8S resource columns by dragging the dividers in the table header.
-- Use IBM Plex Sans for K8S tables, resource details and dashboard values.
+- Use IBM Plex Sans for K8S tables, resource details and Overview values.
 - Follow pod logs, pause the stream and filter lines by text.
 - Enable automatic refresh every 30 seconds in the K8S toolbar.
 
@@ -32,7 +34,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Show cluster health, node resource usage, workload counts and recent warnings on the K8S dashboard.
+- Show cluster health, node resource usage, workload counts and recent warnings on the K8S Overview.
 
 - Connect to Kubernetes with a kubeconfig file. Browse clusters,
   namespaces and resources, inspect pod logs, open container shells and

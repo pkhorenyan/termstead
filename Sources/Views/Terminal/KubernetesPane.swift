@@ -16,8 +16,6 @@ struct KubernetesPane: View {
     private typealias Column = KubernetesColumn
     @State private var sortColumn: Column?
     @State private var ascending = true
-    @State private var manifest: KubernetesResource?
-    @State private var portPod: KubernetesResource?
     @State private var logTabs: [LogTarget] = []
     @State private var activeLog: LogTarget?
     @State private var logHeight: CGFloat = 240
@@ -73,14 +71,6 @@ struct KubernetesPane: View {
                         listing
                     }
                 }
-                .overlay(alignment: .trailing) {
-                    if let resource = model.selected {
-                        details(resource, client: client, context: context)
-                            .transition(reduceMotion ? .opacity : .move(edge: .trailing))
-                    }
-                }
-                .clipped()
-                .animation(.easeInOut(duration: 0.22), value: model.selected != nil)
                 if !logTabs.isEmpty {
                     logPanel(client: client, context: context)
                 }
@@ -94,22 +84,30 @@ struct KubernetesPane: View {
                 ProgressView("Opening kubeconfig…")
             }
         }
-        .font(.system(size: 13))
+        .overlay(alignment: .trailing) {
+            if let resource = model.selected, let client = model.client, let context = model.context {
+                details(resource, client: client, context: context)
+                    .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+            }
+        }
+        .clipped()
+        .animation(.easeInOut(duration: 0.22), value: model.selected != nil)
+        .font(SBFont.ui(13))
         .foregroundStyle(theme.text.color)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.chrome.color)
         .overlay {
-            if let manifest, let client = model.client, let context = model.context {
-                SwiftUI.Color.black.opacity(0.35).onTapGesture { self.manifest = nil }
+            if let manifest = model.manifest, let client = model.client, let context = model.context {
+                SwiftUI.Color.black.opacity(0.35).onTapGesture { model.manifest = nil }
                 ManifestView(client: client, context: context.name, resource: manifest) {
-                    self.manifest = nil
+                    model.manifest = nil
                 }
                 .padding(20)
-            } else if let portPod {
-                SwiftUI.Color.black.opacity(0.35).onTapGesture { self.portPod = nil }
+            } else if let portPod = model.portPod {
+                SwiftUI.Color.black.opacity(0.35).onTapGesture { model.portPod = nil }
                 VStack(alignment: .trailing, spacing: 0) {
-                    PortForm(model: model, resource: portPod) { self.portPod = nil }
-                    Button("Close") { self.portPod = nil }.keyboardShortcut(.cancelAction)
+                    PortForm(model: model, resource: portPod) { model.portPod = nil }
+                    Button("Close") { model.portPod = nil }.keyboardShortcut(.cancelAction)
                         .padding([.bottom, .trailing], 16)
                 }
                 .foregroundStyle(theme.text.color)
@@ -117,8 +115,8 @@ struct KubernetesPane: View {
                 .shadow(radius: 12)
             }
         }
+        .onExitCommand { _ = model.dismissTopPanel() }
         .onChange(of: model.context) {
-            manifest = nil
             logTabs.removeAll()
             activeLog = nil
         }
@@ -218,7 +216,7 @@ struct KubernetesPane: View {
                     Button("Pods on this node") { model.showPods(on: resource.name) }
                 }
                 Spacer()
-                Button { manifest = resource } label: { Label("YAML", systemImage: "doc.text") }
+                Button { model.manifest = resource } label: { Label("YAML", systemImage: "doc.text") }
             }
             .buttonStyle(SecondaryButtonStyle(theme: theme, height: 27, horizontalPadding: 8))
             .padding(.horizontal, 14).padding(.bottom, 10)
@@ -234,14 +232,14 @@ struct KubernetesPane: View {
         .background(theme.chrome.color)
         .overlay(alignment: .leading) { Divider1(theme.borderStrong, vertical: true) }
         .shadow(color: .black.opacity(0.24), radius: 12, x: -5)
-        .onExitCommand { model.selected = nil }
+
     }
 
     private func toolbar(_ context: KubernetesContext) -> some View {
         VStack(spacing: 10) {
             HStack {
                 Text(context.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).help(context.server)
-                Text(model.showsDashboard ? "Dashboard" : model.kind.title)
+                Text(model.showsDashboard ? "Overview" : model.kind.title)
                     .foregroundStyle(theme.textSecondary.color).lineLimit(1)
                 Spacer()
                 if model.showsDashboard {
@@ -353,19 +351,28 @@ struct KubernetesPane: View {
             }
             if !rows.isEmpty {
                 GeometryReader { geometry in
-                    ScrollView([.vertical, .horizontal]) {
-                        LazyVStack(spacing: 0) {
-                            tableRow(nil, visible: rows)
-                            ForEach(rows) { resource in
-                                tableRow(resource, visible: rows)
-                                    .onHover { inside in
-                                        if inside { hoveredID = resource.id }
-                                        else if hoveredID == resource.id { hoveredID = nil }
-                                    }
+                    ScrollViewReader { proxy in
+                        ScrollView([.vertical, .horizontal]) {
+                            LazyVStack(spacing: 0) {
+                                tableRow(nil, visible: rows)
+                                ForEach(rows) { resource in
+                                    tableRow(resource, visible: rows)
+                                        .id(resource.id)
+                                        .onHover { inside in
+                                            if resource.kind == .pods {
+                                                (inside ? NSCursor.pointingHand : NSCursor.arrow).set()
+                                            }
+                                            if inside { hoveredID = resource.id }
+                                            else if hoveredID == resource.id { hoveredID = nil }
+                                        }
+                                }
                             }
+                            .frame(width: max(geometry.size.width, tableWidth))
+                            .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true, includesHorizontal: true))
                         }
-                        .frame(width: max(geometry.size.width, tableWidth))
-                        .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true, includesHorizontal: true))
+                        .onChange(of: model.scrollTarget, initial: true) { _, target in
+                            if let target { proxy.scrollTo(target, anchor: .topLeading) }
+                        }
                     }
                 }
             }
@@ -411,7 +418,7 @@ struct KubernetesPane: View {
         .contextMenu {
             if let resource {
                 Button("Details") { model.selected = resource }
-                Button("View YAML") { manifest = resource }
+                Button("View YAML") { model.manifest = resource }
             }
             if let resource, resource.kind == .pods {
                 Divider()
@@ -430,7 +437,7 @@ struct KubernetesPane: View {
                     Button("Logs") { openLogs(resource, resource.containers.first) }
                     Button("Shell") { openPodShell(model, resource, container: resource.containers.first, openShell: openShell) }
                 }
-                Button("Forward Port…") { portPod = resource }
+                Button("Forward Port…") { model.portPod = resource }
             }
         }
         .frame(height: resource == nil ? 40 : 35)
@@ -447,7 +454,7 @@ struct KubernetesPane: View {
             else { model.checkedPods.formUnion(ids) }
         } label: {
             Image(systemName: checked ? "checkmark.square.fill" : "square")
-                .foregroundStyle(checked ? theme.accent.color : theme.textSecondary.color)
+                .foregroundStyle(checked ? theme.text.color : theme.textSecondary.color)
                 .frame(width: 22, height: 28)
                 .contentShape(Rectangle())
         }
@@ -466,7 +473,7 @@ struct KubernetesPane: View {
                     }
                 if column == .name && model.kind == .pods {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(resource?.warning == nil ? theme.textFaint.color : theme.ansiYellow.color)
+                        .foregroundStyle(resource?.warning == nil ? theme.textFaint.color : theme.textSecondary.color)
                         .opacity(resource == nil || resource?.warning != nil ? 1 : 0)
                         .help(resource?.warning ?? "Warnings")
                         .frame(width: 22)
@@ -484,7 +491,11 @@ struct KubernetesPane: View {
             switch column {
             case .name: Text(resource.name).truncationMode(.middle).help(resource.name)
             case .namespace:
-                text(resource.namespace)
+                Button { model.selectNamespace(resource.namespace) } label: {
+                    text(resource.namespace)
+                }
+                .buttonStyle(.plain)
+                .help("Filter by " + resource.namespace)
             case .cpu: text(resource.cpu)
             case .memory: text(resource.memory)
             case .containers: containers(resource)
@@ -494,14 +505,14 @@ struct KubernetesPane: View {
                     Button {
                         model.openRelated(owner.kind, name: owner.name, namespace: resource.namespace, uid: owner.uid)
                     } label: { text(resource.controller) }
-                    .buttonStyle(.plain).foregroundStyle(theme.accent.color)
+                    .buttonStyle(.plain)
                 } else { text(resource.controller) }
             case .node:
                 if resource.node.isEmpty { text(resource.node) }
                 else {
                     Button { model.openRelated(.nodes, name: resource.node, namespace: nil) } label: {
                         text(resource.node)
-                    }.buttonStyle(.plain).foregroundStyle(theme.accent.color)
+                    }.buttonStyle(.plain)
                 }
             case .qos: text(resource.qos)
             case .status:
@@ -621,7 +632,7 @@ struct KubernetesNavigation: View {
                     }
                 }
                 Divider().padding(.vertical, 10)
-                navRow("Dashboard", selected: model.showsDashboard) { model.showDashboard() }
+                navRow("Overview", selected: model.showsDashboard) { model.showDashboard() }
                 Text("Resources").font(.system(size: 13, weight: .medium)).foregroundStyle(theme.textSecondary.color).padding(.top, 10).padding(.bottom, 5)
                 ForEach(KubernetesKind.allCases) { kind in
                     navRow(kind.title, selected: !model.showsDashboard && kind == model.kind) { model.selectKind(kind) }
@@ -632,16 +643,23 @@ struct KubernetesNavigation: View {
         }
     }
 
+    @State private var hoveredRow: String?
+
     private func navRow(_ name: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(name).font(.system(size: 13, weight: selected ? .medium : .regular))
                 .foregroundStyle(theme.text.color).lineLimit(1)
                 .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 31, alignment: .leading)
-                .background(selected ? theme.selectedStrong.color : .clear, in: RoundedRectangle(cornerRadius: 6))
+                .background(selected ? theme.selectedStrong.color : hoveredRow == name ? theme.selected.color : .clear,
+                            in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(name)
+        .onHover { inside in
+            if inside { hoveredRow = name }
+            else if hoveredRow == name { hoveredRow = nil }
+        }
     }
 
 }
@@ -948,6 +966,7 @@ private struct ManifestView: View {
         .padding(14)
         .frame(maxWidth: 820, maxHeight: .infinity)
         .background(theme.chrome.color, in: RoundedRectangle(cornerRadius: 12))
+        .onExitCommand(perform: close)
         .task(id: resource.id) {
             do {
                 yaml = try await client.manifest(resource, context: context)

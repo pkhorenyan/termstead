@@ -39,7 +39,18 @@ final class KubernetesBrowser {
         reload(reset: true, related: (name, uid))
     }
     var checkedPods: Set<String> = []
+    var manifest: KubernetesResource?
+    var portPod: KubernetesResource?
     var selected: KubernetesResource?
+
+    func dismissTopPanel() -> Bool {
+        if manifest != nil { manifest = nil }
+        else if portPod != nil { portPod = nil }
+        else if selected != nil { selected = nil }
+        else { return false }
+        return true
+    }
+    private(set) var scrollTarget: String?
     var operationError: String?
     @ObservationIgnored private var request: Task<Void, Never>?
     @ObservationIgnored private var namespaceRequest: Task<Void, Never>?
@@ -132,6 +143,9 @@ final class KubernetesBrowser {
             resources = []
             checkedPods.removeAll()
             selected = nil
+            manifest = nil
+            portPod = nil
+            scrollTarget = nil
             dashboard = nil
             updatedAt = nil
         }
@@ -159,6 +173,7 @@ final class KubernetesBrowser {
                     if selected == nil { operationError = "Resource unavailable or replaced." }
                 } else if let target {
                     selected = rows.first(where: target.matches)
+                    scrollTarget = selected?.id
                     if selected == nil {
                         operationError = "This pod has been removed or replaced. Check the latest events."
                     }

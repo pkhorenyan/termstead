@@ -5,6 +5,7 @@ struct KubernetesDashboardView: View {
     let model: KubernetesBrowser
     private let columns = [GridItem(.adaptive(minimum: 190), spacing: 12)]
 
+    @State private var hoveredKind: KubernetesKind?
     @State private var width: CGFloat = 0
 
     private var summaryColumns: [GridItem] {
@@ -37,8 +38,16 @@ struct KubernetesDashboardView: View {
                                     Text(data.workloads[kind].map(String.init) ?? "—")
                                         .font(SBFont.ui(13))
                                     Image(systemName: "chevron.right").font(.caption)
-                                }.padding(12).background(theme.elevated.color, in: RoundedRectangle(cornerRadius: 8))
-                            }.buttonStyle(.plain)
+                                }
+                                .padding(12)
+                                .background(hoveredKind == kind ? theme.selected.color : theme.elevated.color,
+                                            in: RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { inside in
+                                if inside { hoveredKind = kind }
+                                else if hoveredKind == kind { hoveredKind = nil }
+                            }
                         }
                     }
                     HStack {
