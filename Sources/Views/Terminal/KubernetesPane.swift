@@ -99,10 +99,13 @@ struct KubernetesPane: View {
         .overlay {
             if let manifest = model.manifest, let client = model.client, let context = model.context {
                 SwiftUI.Color.black.opacity(0.35).onTapGesture { model.manifest = nil }
-                ManifestView(client: client, context: context.name, resource: manifest) {
-                    model.manifest = nil
+                GeometryReader { geometry in
+                    ManifestView(client: client, context: context.name, resource: manifest,
+                                 available: geometry.size) {
+                        model.manifest = nil
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .padding(20)
             } else if let portPod = model.portPod {
                 SwiftUI.Color.black.opacity(0.35).onTapGesture { model.portPod = nil }
                 VStack(alignment: .trailing, spacing: 0) {
@@ -517,7 +520,7 @@ struct KubernetesPane: View {
             case .name: Text(resource.name).truncationMode(.middle).help(resource.name)
             case .namespace:
                 Button { model.selectNamespace(resource.namespace) } label: {
-                    Text(resource.namespace).underline().foregroundStyle(theme.accent.color)
+                    Text(resource.namespace).underline().foregroundStyle(theme.ansiBlue.color)
                 }
                 .buttonStyle(.plain)
                 .help("Filter by " + resource.namespace)
@@ -943,7 +946,21 @@ private struct ManifestView: View {
     let client: KubernetesClient
     let context: String
     let resource: KubernetesResource
+    let available: CGSize
     let close: () -> Void
+    @State private var position = CGSize.zero
+    @GestureState private var travel = CGSize.zero
+
+    private var panelSize: CGSize {
+        CGSize(width: min(820, available.width * 0.84), height: min(720, available.height * 0.84))
+    }
+
+    private func offset(_ delta: CGSize) -> CGSize {
+        let x = (available.width - panelSize.width) / 2
+        let y = (available.height - panelSize.height) / 2
+        return CGSize(width: min(x, max(-x, position.width + delta.width)),
+                      height: min(y, max(-y, position.height + delta.height)))
+    }
     @State private var yaml = ""
     @State private var error: String?
     @State private var query = ""
@@ -969,7 +986,11 @@ private struct ManifestView: View {
             HStack {
                 Label(resource.name, systemImage: "doc.text").font(SBFont.ui(14, .semibold))
                     .lineLimit(1)
-                Spacer()
+                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(coordinateSpace: .global)
+                        .updating($travel) { value, state, _ in state = value.translation }
+                        .onEnded { position = offset($0.translation) })
                 Button("Copy YAML") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(yaml, forType: .string)
@@ -1002,8 +1023,9 @@ private struct ManifestView: View {
             }
         }
         .padding(14)
-        .frame(maxWidth: 820, maxHeight: .infinity)
+        .frame(width: panelSize.width, height: panelSize.height)
         .background(theme.chrome.color, in: RoundedRectangle(cornerRadius: 12))
+        .offset(offset(travel))
         .onExitCommand(perform: close)
         .task(id: resource.id) {
             do {

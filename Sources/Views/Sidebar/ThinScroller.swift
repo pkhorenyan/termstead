@@ -67,11 +67,12 @@ struct ThinScroller: NSViewRepresentable {
             let color = isDark ? NSColor.white.withAlphaComponent(0.28) : NSColor.black.withAlphaComponent(0.25)
             scroller.updateKnobColor(color)
             if includesHorizontal {
-                let horizontal = scroll.horizontalScroller as? SlimScroller ?? {
-                    let slim = SlimScroller(frame: NSRect(x: 0, y: 0, width: 100, height: SlimScroller.lane))
+                let horizontal = scroll.horizontalScroller as? HorizontalScroller ?? {
+                    let slim = HorizontalScroller(frame: NSRect(x: 0, y: 0, width: 100, height: 18))
                     scroll.horizontalScroller = slim
                     return slim
                 }()
+                horizontal.owner = scroll
                 horizontal.updateKnobColor(color)
             }
         }
@@ -82,7 +83,7 @@ struct ThinScroller: NSViewRepresentable {
 
 /// A scroller that is a thin rounded knob and nothing else: no track, and no
 /// swelling when the pointer is over it.
-final class SlimScroller: NSScroller {
+class SlimScroller: NSScroller {
     /// What the always-visible (legacy) style takes beside the content while
     /// the bar shows: AppKit narrows the visible area by the scroller's width.
     /// The overlay style takes nothing and draws over the content instead.
@@ -131,5 +132,41 @@ final class SlimScroller: NSScroller {
                y: slot.minY + 2,
                width: knobWidth,
                height: max(0, slot.height - 4))
+    }
+}
+
+// Keep the slim visual knob but let the entire horizontal lane receive drags.
+private final class HorizontalScroller: SlimScroller {
+    weak var owner: NSScrollView?
+    private var grabOffset: CGFloat = 0
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, bounds.contains(convert(point, from: superview)) else { return nil }
+        return self
+    }
+
+    override class func scrollerWidth(for controlSize: NSControl.ControlSize,
+                                      scrollerStyle: NSScroller.Style) -> CGFloat {
+        18
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let x = convert(event.locationInWindow, from: nil).x
+        let knob = rect(for: .knob)
+        grabOffset = (knob.minX...knob.maxX).contains(x) ? x - knob.minX : knob.width / 2
+        mouseDragged(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let scroll = owner, let document = scroll.documentView else { return }
+        let track = bounds
+        let travel = track.width - rect(for: .knob).width
+        guard travel > 0 else { return }
+        let x = convert(event.locationInWindow, from: nil).x - grabOffset - track.minX
+        let fraction = min(1, max(0, x / travel))
+        let clip = scroll.contentView
+        let limit = max(0, document.frame.width - clip.bounds.width)
+        clip.scroll(to: NSPoint(x: fraction * limit, y: clip.bounds.minY))
+        scroll.reflectScrolledClipView(clip)
     }
 }
