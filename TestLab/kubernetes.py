@@ -179,6 +179,28 @@ def sample_container_specs(group):
                 if item["metadata"]["labels"]["app"] == group)
 
 
+def container_logs(name, container):
+    if (name, container) == ("api-00", "app"):
+        return "".join(
+            f"10:{i // 60:02d}:{i % 60:02d} {'WARN' if i % 37 == 0 else 'INFO'} "
+            f"request={i:04d} GET /orders/{i % 50} status={503 if i % 37 == 0 else 200} "
+            f"duration={12 + i % 83}ms\n"
+            for i in range(500)
+        )
+    if (name, container) == ("api-03", "proxy"):
+        return "".join(
+            f"DEBUG trace={i:04d} upstream=api-03:8080 method=POST path=/v1/events "
+            f"bytes={1024 + i} retries={i % 3} result=accepted\n"
+            for i in range(350)
+        )
+    if (name, container) == ("collector-00", "app"):
+        return "".join(
+            f"INFO batch={i:04d} received={100 + i % 25} exported={100 + i % 25} dropped=0\n"
+            for i in range(800)
+        )
+    return "Starting application\nListening on port 8080\n"
+
+
 class API(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
@@ -245,7 +267,14 @@ class API(BaseHTTPRequestHandler):
             elif "previous=true" in self.path:
                 self.reply("Previous container exited\n", "text/plain")
             else:
-                self.reply("Starting application\nListening on port 8080\n", "text/plain")
+                query = parse_qs(urlsplit(self.path).query)
+                container = query.get("container", ["app"])[0]
+                output = container_logs(parts[-2], container)
+                tail = query.get("tailLines", [""])[0]
+                if tail.isdecimal():
+                    count = int(tail)
+                    output = "".join(output.splitlines(keepends=True)[-count:]) if count else ""
+                self.reply(output, "text/plain")
             return
         elif parts[-1] in ("services", "ingresses", "configmaps", "persistentvolumeclaims"):
             items = [item for ns in selected for item in resources(parts[-1], ns)]

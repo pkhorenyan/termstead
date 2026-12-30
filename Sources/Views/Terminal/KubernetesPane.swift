@@ -442,7 +442,7 @@ struct KubernetesPane: View {
             switch column {
             case .name: Text(resource.name).truncationMode(.middle).help(resource.name)
             case .namespace:
-                text(resource.namespace).foregroundStyle(model.kind == .pods ? theme.accent.color : theme.text.color)
+                text(resource.namespace)
             case .cpu: text(resource.cpu)
             case .memory: text(resource.memory)
             case .containers: containers(resource)
