@@ -472,7 +472,7 @@ struct KubernetesPane: View {
                     if sortColumn == column {
                         Image(systemName: ascending ? "chevron.up" : "chevron.down")
                             .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(theme.accent.color)
+                            .foregroundStyle(theme.textSecondary.color)
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
