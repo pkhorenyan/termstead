@@ -898,6 +898,7 @@ struct KubernetesNavigation: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 3) {
                 sectionHeading("Clusters", symbol: "shippingbox")
+                    .padding(.horizontal, 8)
                 ForEach(Set(client.contexts.map(\.cluster)).sorted(), id: \.self) { cluster in
                     Label(cluster, systemImage: "shippingbox")
                         .font(.system(size: 13, weight: .medium))
@@ -953,7 +954,6 @@ struct KubernetesNavigation: View {
         }
             .font(SBFont.ui(12, .semibold))
             .foregroundStyle(theme.textMuted.color)
-            .padding(.horizontal, 8)
             .padding(.bottom, 2)
     }
 
