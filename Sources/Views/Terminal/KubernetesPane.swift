@@ -15,17 +15,14 @@ struct KubernetesPane: View {
     private typealias Column = KubernetesColumn
     @State private var sortColumn: Column?
     @State private var ascending = true
-    @State private var dialog: PodDialog?
+    @State private var portPod: KubernetesResource?
+    @State private var logs: LogTarget?
+    @State private var logHeight: CGFloat = 240
+    @State private var resizeStart: CGFloat?
 
-    private enum PodDialog: Identifiable {
-        case logs(KubernetesResource, String?)
-        case port(KubernetesResource)
-
-        var id: String {
-            switch self {
-            case .logs(let pod, _), .port(let pod): pod.id
-            }
-        }
+    private struct LogTarget: Hashable {
+        let pod: KubernetesResource
+        let container: String?
     }
 
     @State private var widths: [Column: CGFloat] = [:]
@@ -33,7 +30,7 @@ struct KubernetesPane: View {
 
     private var columns: [Column] {
         if model.kind == .pods {
-            return [.name, .namespace, .cpu, .memory, .containers, .restarts, .controller, .node, .qos, .status, .age]
+            return [.name, .status, .namespace, .cpu, .memory, .containers, .restarts, .controller, .node, .qos, .age]
         }
         return model.kind.namespaced && model.namespace == nil
             ? [.name, .namespace, .status, .age] : [.name, .status, .age]
@@ -49,7 +46,7 @@ struct KubernetesPane: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
+        VStack(spacing: 0) {
             if let client = model.client, let context = model.context {
                 VStack(spacing: 0) {
                     toolbar(context)
@@ -68,6 +65,9 @@ struct KubernetesPane: View {
                 }
                 .clipped()
                 .animation(.easeInOut(duration: 0.22), value: model.selected != nil)
+                if let logs {
+                    logPanel(logs, client: client, context: context)
+                }
             } else if let error = model.error {
                 VStack(spacing: 12) {
                     Text(error)
@@ -83,18 +83,11 @@ struct KubernetesPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.chrome.color)
         .overlay {
-            if let dialog {
-                Color.black.opacity(0.35).onTapGesture { self.dialog = nil }
+            if let portPod {
+                Color.black.opacity(0.35).onTapGesture { self.portPod = nil }
                 VStack(alignment: .trailing, spacing: 0) {
-                    switch dialog {
-                    case .logs(let pod, let container):
-                        if let client = model.client, let context = model.context {
-                            KubernetesLogs(client: client, context: context.name, pod: pod, container: container)
-                        }
-                    case .port(let pod):
-                        PortForm(model: model, resource: pod) { self.dialog = nil }
-                    }
-                    Button("Close") { self.dialog = nil }.keyboardShortcut(.cancelAction)
+                    PortForm(model: model, resource: portPod) { self.portPod = nil }
+                    Button("Close") { self.portPod = nil }.keyboardShortcut(.cancelAction)
                         .padding([.bottom, .trailing], 16)
                 }
                 .foregroundStyle(theme.text.color)
@@ -102,6 +95,7 @@ struct KubernetesPane: View {
                 .shadow(radius: 12)
             }
         }
+        .onChange(of: model.context) { logs = nil }
         .onChange(of: model.kind) { sortColumn = nil }
         .task(id: model.autoRefresh) { await model.refreshWhileVisible() }
         .alert("Kubernetes", isPresented: Binding(get: { model.operationError != nil },
@@ -110,10 +104,39 @@ struct KubernetesPane: View {
         } message: { Text(model.operationError ?? "") }
     }
 
+    private func openLogs(_ pod: KubernetesResource, _ container: String?) {
+        actionPod = nil
+        logs = LogTarget(pod: pod, container: container)
+    }
+
+    private func logPanel(_ target: LogTarget, client: KubernetesClient, context: KubernetesContext) -> some View {
+        VStack(spacing: 0) {
+            Divider1(theme.borderStrong)
+                .frame(height: 8)
+                .contentShape(Rectangle())
+                .onHover { inside in
+                    if inside { NSCursor.resizeUpDown.push() }
+                    else { NSCursor.pop() }
+                }
+                .gesture(DragGesture(coordinateSpace: .global)
+                    .onChanged { gesture in
+                        let start = resizeStart ?? logHeight
+                        resizeStart = start
+                        logHeight = min(520, max(160, start - gesture.translation.height))
+                    }
+                    .onEnded { _ in resizeStart = nil })
+            KubernetesLogs(client: client, context: context.name, pod: target.pod,
+                           container: target.container, close: { logs = nil })
+                .id(target)
+        }
+        .frame(height: logHeight)
+        .background(theme.chrome.color)
+    }
+
     private func details(_ resource: KubernetesResource, client: KubernetesClient,
                          context: KubernetesContext) -> some View {
         VStack(spacing: 0) {
-            KubernetesActions(model: model, resource: resource, openShell: openShell)
+            KubernetesActions(model: model, resource: resource, openShell: openShell, openLogs: openLogs)
             Divider1(theme.border)
             if resource.kind == .pods {
                 PodDetailsView(client: client, context: context.name, pod: resource, revision: model.revision)
@@ -274,7 +297,7 @@ struct KubernetesPane: View {
                         .help("Pod actions")
                         .popover(isPresented: Binding(get: { actionPod?.id == resource.id },
                                                       set: { if !$0 { actionPod = nil } })) {
-                            KubernetesActions(model: model, resource: resource, openShell: openShell,
+                            KubernetesActions(model: model, resource: resource, openShell: openShell, openLogs: openLogs,
                                               dismiss: { actionPod = nil })
                                 .frame(width: 350)
                                 .foregroundStyle(theme.text.color)
@@ -293,7 +316,7 @@ struct KubernetesPane: View {
                 if resource.containers.count > 1 {
                     Menu("Logs") {
                         ForEach(resource.containers, id: \.self) { name in
-                            Button(name) { dialog = .logs(resource, name) }
+                            Button(name) { openLogs(resource, name) }
                         }
                     }
                     Menu("Shell") {
@@ -302,10 +325,10 @@ struct KubernetesPane: View {
                         }
                     }
                 } else {
-                    Button("Logs") { dialog = .logs(resource, resource.containers.first) }
+                    Button("Logs") { openLogs(resource, resource.containers.first) }
                     Button("Shell") { openPodShell(model, resource, container: resource.containers.first, openShell: openShell) }
                 }
-                Button("Forward Port…") { dialog = .port(resource) }
+                Button("Forward Port…") { portPod = resource }
             }
         }
         .frame(height: resource == nil ? 40 : 35)
@@ -514,9 +537,9 @@ private struct KubernetesActions: View {
     let model: KubernetesBrowser
     let resource: KubernetesResource
     let openShell: (KubernetesCommand, String) -> Void
+    let openLogs: (KubernetesResource, String?) -> Void
     var dismiss: (() -> Void)? = nil
     @State private var container = ""
-    @State private var showLogs = false
     @State private var showPort = false
 
     var body: some View {
@@ -544,23 +567,29 @@ private struct KubernetesActions: View {
                     .buttonStyle(SecondaryButtonStyle(theme: theme))
             }
             if resource.kind == .pods && resource.containers.count > 1 {
-                Picker("Container", selection: $container) {
+                Picker(selection: $container) {
                     ForEach(resource.containers, id: \.self) { Text($0).tag($0) }
+                } label: {
+                    Label("Container", systemImage: "shippingbox")
                 }
             }
             HStack {
                 if resource.kind == .pods {
-                    Button("Logs") { showLogs = true }
-                        .popover(isPresented: $showLogs) {
-                            if let client = model.client, let context = model.context {
-                                KubernetesLogs(client: client, context: context.name, pod: resource,
-                                               container: container.isEmpty ? nil : container)
-                            }
-                        }
-                    Button("Shell") { openPodShell(model, resource, container: container.isEmpty ? nil : container, openShell: openShell) }
+                    Button {
+                        openLogs(resource, container.isEmpty ? nil : container)
+                    } label: {
+                        Label("Logs", systemImage: "doc.text")
+                    }
+                    Button {
+                        openPodShell(model, resource, container: container.isEmpty ? nil : container, openShell: openShell)
+                    } label: {
+                        Label("Shell", systemImage: "terminal")
+                    }
                 }
                 if resource.kind == .pods || resource.kind == .services {
-                    Button("Forward Port…") { showPort = true }
+                    Button { showPort = true } label: {
+                        Label("Forward Port…", systemImage: "arrow.left.arrow.right")
+                    }
                         .popover(isPresented: $showPort) { PortForm(model: model, resource: resource) { showPort = false } }
                 }
             }
@@ -617,6 +646,7 @@ private struct KubernetesLogs: View {
     let context: String
     let pod: KubernetesResource
     let container: String?
+    let close: () -> Void
     @State private var text = ""
     @State private var previous = false
     @State private var live = false
@@ -635,7 +665,8 @@ private struct KubernetesLogs: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(pod.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                Label([pod.name, container].compactMap { $0 }.joined(separator: " / "), systemImage: "doc.text")
+                    .font(SBFont.ui(13, .semibold)).lineLimit(1).help(pod.namespace + "/" + pod.name)
                 Spacer()
                 Toggle("Previous container", isOn: $previous)
                     .onChange(of: previous) { live = false; paused = false }
@@ -644,6 +675,9 @@ private struct KubernetesLogs: View {
                     live.toggle()
                 }.disabled(previous)
                 Button("Refresh") { paused = false; revision += 1 }
+                Button(action: close) { Image(systemName: "xmark") }
+                    .buttonStyle(IconButtonStyle(theme: theme))
+                    .help("Close logs").accessibilityLabel("Close logs")
             }
             SBTextField(text: $search, placeholder: "Filter log lines", font: .system(size: 13))
             if let message {
@@ -661,7 +695,7 @@ private struct KubernetesLogs: View {
                 }
             }
         }
-        .padding(16).frame(width: 620, height: 420)
+        .padding(.horizontal, 14).padding(.bottom, 10)
         .foregroundStyle(theme.text.color)
         .task(id: "\(revision)-\(previous)-\(live)") {
             if paused { message = "Paused"; return }
@@ -695,15 +729,15 @@ private struct KubernetesLogs: View {
 private extension KubernetesColumn {
     var initialWidth: CGFloat {
         switch self {
-        case .name: 230
+        case .name: 160
         case .namespace, .node: 125
         case .cpu: 64
         case .memory: 82
-        case .containers: 92
+        case .containers: 82
         case .restarts: 68
         case .controller: 128
         case .qos: 80
-        case .status: 152
+        case .status: 130
         case .age: 54
         }
     }
