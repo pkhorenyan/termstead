@@ -115,6 +115,7 @@ private struct ConfigTextView: NSViewRepresentable {
         editor.needsDisplay = true
         if let ruler = scroll.verticalRulerView as? ConfigLineNumbers {
             ruler.numberColor = theme.textFaint.nsColor
+            ruler.separatorColor = theme.border.nsColor
             ruler.needsDisplay = true
         }
     }
@@ -122,11 +123,14 @@ private struct ConfigTextView: NSViewRepresentable {
 
 private final class ConfigLineNumbers: NSRulerView {
     var numberColor = NSColor.secondaryLabelColor
+    var separatorColor = NSColor.separatorColor
 
     override func draw(_ dirtyRect: NSRect) {
         guard let editor = clientView as? NSTextView, let layout = editor.layoutManager else { return }
         editor.backgroundColor.setFill()
         bounds.fill()
+        separatorColor.setFill()
+        NSRect(x: bounds.maxX - 1, y: bounds.minY, width: 1, height: bounds.height).fill()
         let source = editor.string as NSString
         let visible = editor.visibleRect
         let origin = editor.textContainerOrigin

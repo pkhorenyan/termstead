@@ -851,7 +851,7 @@ struct KubernetesNavigation: View {
                     ForEach(group.1) { kind in
                         navRow(kind.title, selected: !model.showsDashboard && kind == model.kind) {
                             model.selectKind(kind)
-                        }.padding(.leading, 4)
+                        }.padding(.leading, 12)
                     }
                 }
             }
