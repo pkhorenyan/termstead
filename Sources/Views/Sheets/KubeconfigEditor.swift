@@ -79,7 +79,7 @@ private struct ConfigTextView: NSViewRepresentable {
         editor.isAutomaticSpellingCorrectionEnabled = false
         editor.isContinuousSpellCheckingEnabled = false
         editor.isAutomaticLinkDetectionEnabled = false
-        editor.textContainerInset = NSSize(width: 2, height: 10)
+        editor.textContainerInset = NSSize(width: 10, height: 10)
         editor.setAccessibilityLabel("Kubeconfig YAML")
         let ruler = ConfigLineNumbers(scrollView: scroll, orientation: .verticalRuler)
         ruler.clientView = editor

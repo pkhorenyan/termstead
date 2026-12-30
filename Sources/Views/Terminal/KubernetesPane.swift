@@ -851,7 +851,7 @@ struct KubernetesNavigation: View {
                     ForEach(group.1) { kind in
                         navRow(kind.title, selected: !model.showsDashboard && kind == model.kind) {
                             model.selectKind(kind)
-                        }.padding(.leading, 8)
+                        }.padding(.leading, 4)
                     }
                 }
             }
@@ -862,7 +862,7 @@ struct KubernetesNavigation: View {
 
     private func sectionHeading(_ title: String) -> some View {
         Text(title.uppercased())
-            .font(SBFont.ui(11, .semibold))
+            .font(SBFont.ui(12, .semibold))
             .kerning(0.88)
             .foregroundStyle(theme.textMuted.color)
             .padding(.horizontal, 8)
