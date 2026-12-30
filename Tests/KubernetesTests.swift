@@ -3,6 +3,23 @@ import Testing
 @testable import Termstead
 
 struct KubernetesTests {
+    @Test func sidebarCoversEveryResourceOnce() {
+        let kinds = KubernetesKind.groups.flatMap { $0.1 }
+        #expect(Set(kinds) == Set(KubernetesKind.allCases))
+        #expect(kinds.count == KubernetesKind.allCases.count)
+        #expect(!KubernetesKind.persistentVolumes.namespaced)
+        #expect(KubernetesKind.resourceQuotas.namespaced)
+    }
+
+    @Test func resourceQuotaShowsUsageAgainstLimits() throws {
+        let data = Data("""
+        {"items":[{"metadata":{"namespace":"tools","name":"budget"},
+                   "spec":{"hard":{"pods":"100"}},"status":{"used":{"pods":"17"}}}]}
+        """.utf8)
+        let quota = try #require(KubernetesResource.parseList(data, kind: .resourceQuotas).first)
+        #expect(quota.details == [.init(label: "pods", value: "17 / 100")])
+    }
+
     private let config = """
     apiVersion: v1
     kind: Config

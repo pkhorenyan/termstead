@@ -8,6 +8,12 @@ from urllib.parse import parse_qs, urlsplit
 
 
 KINDS = {
+    "namespaces": "Namespace", "storageclasses": "StorageClass", "persistentvolumes": "PersistentVolume",
+    "ingressclasses": "IngressClass", "networkpolicies": "NetworkPolicy", "resourcequotas": "ResourceQuota",
+    "limitranges": "LimitRange", "horizontalpodautoscalers": "HorizontalPodAutoscaler",
+    "poddisruptionbudgets": "PodDisruptionBudget", "priorityclasses": "PriorityClass",
+    "serviceaccounts": "ServiceAccount", "roles": "Role", "rolebindings": "RoleBinding",
+    "clusterroles": "ClusterRole", "clusterrolebindings": "ClusterRoleBinding",
     "pods": "Pod", "services": "Service", "configmaps": "ConfigMap", "nodes": "Node", "events": "Event",
     "persistentvolumeclaims": "PersistentVolumeClaim", "ingresses": "Ingress", "deployments": "Deployment",
     "replicasets": "ReplicaSet", "statefulsets": "StatefulSet", "daemonsets": "DaemonSet",
@@ -135,11 +141,60 @@ def events(pods):
                "message": message}
 
 
+def cluster_resources(kind):
+    if kind == "persistentvolumes":
+        yield {"metadata": {"name": "pv-db"}, "status": {"phase": "Bound"},
+               "spec": {"capacity": {"storage": "20Gi"}, "storageClassName": "local-path",
+                        "claimRef": {"namespace": "tools", "name": "db-data"},
+                        "persistentVolumeReclaimPolicy": "Retain", "accessModes": ["ReadWriteOnce"]}}
+    elif kind == "storageclasses":
+        yield {"metadata": {"name": "local-path"}, "provisioner": "rancher.io/local-path",
+               "volumeBindingMode": "WaitForFirstConsumer", "reclaimPolicy": "Delete"}
+    elif kind == "ingressclasses":
+        yield {"metadata": {"name": "nginx"}, "spec": {"controller": "k8s.io/ingress-nginx"}}
+    elif kind == "priorityclasses":
+        yield {"metadata": {"name": "critical-api"}, "value": 10000, "description": "API workloads",
+               "globalDefault": False, "preemptionPolicy": "Never"}
+    elif kind == "clusterroles":
+        yield {"metadata": {"name": "node-reader"},
+               "rules": [{"apiGroups": [""], "resources": ["nodes"], "verbs": ["get", "list"]}]}
+    elif kind == "clusterrolebindings":
+        yield {"metadata": {"name": "lab-monitor"},
+               "roleRef": {"kind": "ClusterRole", "name": "node-reader"},
+               "subjects": [{"kind": "ServiceAccount", "namespace": "monitoring", "name": "observer"}]}
+
+
 def resources(kind, namespace):
     def item(name, **fields):
         return {"metadata": {"name": name, "namespace": namespace}, **fields}
 
-    if kind == "services":
+    if kind == "resourcequotas":
+        yield item("budget", spec={"hard": {"pods": "100", "requests.cpu": "8"}},
+                   status={"used": {"pods": str(len(list(sample_pods(namespace)))), "requests.cpu": "400m"}})
+    elif kind == "limitranges":
+        yield item("container-limits", spec={"limits": [{"type": "Container", "max": {"memory": "2Gi"},
+                                                         "defaultRequest": {"cpu": "100m"}}]})
+    elif kind == "networkpolicies":
+        yield item("web-ingress", spec={"podSelector": {"matchLabels": {"app": "web"}},
+                                        "policyTypes": ["Ingress"], "ingress": [{"ports": [{"port": 8080}]}]})
+    elif kind == "horizontalpodautoscalers":
+        yield item("web", spec={"scaleTargetRef": {"kind": "Deployment", "name": "web"},
+                                "minReplicas": 1, "maxReplicas": 5,
+                                "metrics": [{"type": "Resource", "resource": {"name": "cpu",
+                                             "target": {"type": "Utilization", "averageUtilization": 70}}}]},
+                   status={"currentReplicas": 1, "desiredReplicas": 1})
+    elif kind == "poddisruptionbudgets":
+        yield item("web", spec={"minAvailable": 1, "selector": {"matchLabels": {"app": "web"}}},
+                   status={"currentHealthy": 1, "desiredHealthy": 1, "disruptionsAllowed": 0})
+    elif kind == "serviceaccounts":
+        yield item("default")
+        yield item("observer", automountServiceAccountToken=False)
+    elif kind == "roles":
+        yield item("pod-reader", rules=[{"apiGroups": [""], "resources": ["pods"], "verbs": ["get", "list"]}])
+    elif kind == "rolebindings":
+        yield item("observer", roleRef={"kind": "Role", "name": "pod-reader"},
+                   subjects=[{"kind": "ServiceAccount", "namespace": namespace, "name": "observer"}])
+    elif kind == "services":
         yield item("web", spec={"selector": {"app": "web"}, "ports": [{"port": 80, "targetPort": 8080}]})
         if namespace == "tools":
             yield item("api", spec={"type": "LoadBalancer", "clusterIP": "10.43.1.20",
@@ -168,7 +223,8 @@ def resources(kind, namespace):
             status = {"phase": phase}
             if phase == "Bound":
                 status["capacity"] = {"storage": size}
-            yield item(name, spec={"storageClassName": "local-path", "accessModes": ["ReadWriteOnce"],
+            yield item(name, spec={"volumeName": "pv-db" if phase == "Bound" else "",
+                                   "storageClassName": "local-path", "accessModes": ["ReadWriteOnce"],
                                    "resources": {"requests": {"storage": size}}}, status=status)
 
 
@@ -287,7 +343,8 @@ class API(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         parts = path.split("/")
         name_filter = None
-        if len(parts) >= 3 and parts[-2] in KINDS and parts[-3] != "namespaces":
+        if (len(parts) >= 3 and parts[-2] in KINDS and parts[-3] != "namespaces"
+                and (parts[-2] != "namespaces" or len(parts) == 5)):
             name_filter = parts.pop()
             path = "/".join(parts)
         kind = parts[-1]
@@ -298,7 +355,8 @@ class API(BaseHTTPRequestHandler):
 
         nodes = ["lab-node-01", "lab-node-02"]
         if path == "/api/v1/namespaces":
-            items = [{"metadata": {"name": name}} for name in namespaces]
+            items = [{"metadata": {"name": name}, "status": {"phase": "Active"},
+                      "spec": {"finalizers": ["kubernetes"]}} for name in namespaces]
         elif path == "/api/v1/nodes":
             items = [{"metadata": {"name": name},
                       "status": {"conditions": [{"type": "Ready", "status": "True"}],
@@ -359,7 +417,12 @@ class API(BaseHTTPRequestHandler):
         elif kind == "endpointslices" and path.startswith("/apis/discovery.k8s.io/v1/"):
             selector = parse_qs(urlsplit(self.path).query).get("labelSelector", [""])[0]
             items = [item for ns in selected for item in endpoint_slices(ns, selector)]
-        elif kind in ("services", "ingresses", "configmaps", "persistentvolumeclaims"):
+        elif kind in ("persistentvolumes", "storageclasses", "ingressclasses", "priorityclasses",
+                      "clusterroles", "clusterrolebindings"):
+            items = list(cluster_resources(kind))
+        elif kind in ("services", "ingresses", "configmaps", "persistentvolumeclaims", "resourcequotas",
+                      "limitranges", "networkpolicies", "horizontalpodautoscalers", "poddisruptionbudgets",
+                      "serviceaccounts", "roles", "rolebindings"):
             items = [item for ns in selected for item in resources(kind, ns)]
         else:
             items = []
@@ -367,6 +430,7 @@ class API(BaseHTTPRequestHandler):
             for item in items:
                 item.update(kind=KINDS[kind], apiVersion="/".join(parts[2:4]) if parts[1] == "apis" else "v1")
                 meta = item["metadata"]
+                meta.setdefault("creationTimestamp", "2026-12-28T10:00:00Z")
                 meta.setdefault("uid", f"{meta.get('namespace', '')}-{KINDS[kind].lower()}-{meta['name']}")
         if name_filter is not None:
             result = next((item for item in items if item["metadata"]["name"] == name_filter), None)

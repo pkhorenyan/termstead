@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Group Kubernetes resources in the sidebar and add 16 resource types across networking, storage, configuration and access control.
+
 - Show failed container exits in Kubernetes pod details and open the affected container's logs directly.
 
 - Highlight Overview warnings on hover and open event details when no pod is linked.

@@ -97,6 +97,8 @@
 - **K8S.** Choose a self-contained kubeconfig file. Switch clusters,
   contexts and resources in the K8S sidebar. The Overview shows cluster health,
   CPU and memory usage, workloads and warnings. Choose a namespace above the list.
+  Browse namespaces, workload policies, quotas, storage, network endpoints and
+  access rules. Cluster-wide resources use the entire cluster.
   Click the unhealthy pod count to filter the current namespace. Follow a pod's
   controller to its ReplicaSet and Deployment, or open its node to see usage
   and list pods on that node. Pod details show the last failed exit for each

@@ -61,9 +61,8 @@ struct KubernetesPane: View {
         switch model.kind {
         case .nodes: return [.name, .status, .cpu, .memory, .detail, .age]
         case .services: return [.name, .status, .namespace, .address, .ports, .age]
-        case .ingresses: return [.name, .status, .namespace, .detail, .age]
-        case .events: return [.name, .status, .namespace, .detail, .age]
-        default: return [.name, .status, .namespace, .detail, .age]
+        default: return model.kind.namespaced ? [.name, .status, .namespace, .detail, .age]
+            : [.name, .status, .detail, .age]
         }
     }
 
@@ -798,7 +797,7 @@ private func resourceColor(_ pod: KubernetesResource, theme: Theme) -> SwiftUI.C
     switch pod.kind {
     case .nodes: return (pod.isUnhealthy ? theme.ansiRed : theme.accent).color
     case .events: return (pod.status == "Warning" ? theme.ansiYellow : theme.ansiBlue).color
-    case .persistentVolumeClaims:
+    case .persistentVolumeClaims, .persistentVolumes:
         switch pod.status {
         case "Bound": return theme.accent.color
         case "Pending": return theme.ansiYellow.color
@@ -847,9 +846,14 @@ struct KubernetesNavigation: View {
                 }
                 Divider().padding(.vertical, 10)
                 navRow("Overview", selected: model.showsDashboard) { model.showDashboard() }
-                Text("Resources").font(.system(size: 13, weight: .medium)).foregroundStyle(theme.textSecondary.color).padding(.top, 10).padding(.bottom, 5)
-                ForEach(KubernetesKind.allCases) { kind in
-                    navRow(kind.title, selected: !model.showsDashboard && kind == model.kind) { model.selectKind(kind) }
+                ForEach(KubernetesKind.groups, id: \.0) { group in
+                    Text(group.0).font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(theme.textSecondary.color).padding(.top, 10).padding(.bottom, 5)
+                    ForEach(group.1) { kind in
+                        navRow(kind.title, selected: !model.showsDashboard && kind == model.kind) {
+                            model.selectKind(kind)
+                        }
+                    }
                 }
             }
             .padding(.horizontal, 6)

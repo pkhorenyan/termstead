@@ -14,10 +14,40 @@ enum KubernetesKind: String, CaseIterable, Identifiable, Sendable {
     case services, ingresses
     case configMaps = "configmaps"
     case persistentVolumeClaims = "persistentvolumeclaims"
-    case nodes, events
+    case nodes, events, namespaces, roles
+    case endpointSlices = "endpointslices"
+    case ingressClasses = "ingressclasses"
+    case networkPolicies = "networkpolicies"
+    case persistentVolumes = "persistentvolumes"
+    case storageClasses = "storageclasses"
+    case resourceQuotas = "resourcequotas"
+    case limitRanges = "limitranges"
+    case horizontalPodAutoscalers = "horizontalpodautoscalers"
+    case podDisruptionBudgets = "poddisruptionbudgets"
+    case priorityClasses = "priorityclasses"
+    case serviceAccounts = "serviceaccounts"
+    case roleBindings = "rolebindings"
+    case clusterRoles = "clusterroles"
+    case clusterRoleBindings = "clusterrolebindings"
+
+    static let groups: [(String, [Self])] = [
+        ("Cluster", [.nodes, .namespaces, .events]),
+        ("Workloads", [.pods, .deployments, .replicaSets, .statefulSets, .daemonSets, .jobs, .cronJobs]),
+        ("Network", [.services, .ingresses, .ingressClasses, .endpointSlices, .networkPolicies]),
+        ("Storage", [.persistentVolumeClaims, .persistentVolumes, .storageClasses]),
+        ("Configuration", [.configMaps, .resourceQuotas, .limitRanges, .horizontalPodAutoscalers,
+                           .podDisruptionBudgets, .priorityClasses]),
+        ("Access", [.serviceAccounts, .roles, .roleBindings, .clusterRoles, .clusterRoleBindings])
+    ]
 
     var id: String { rawValue }
-    var namespaced: Bool { self != .nodes }
+    var namespaced: Bool {
+        switch self {
+        case .nodes, .namespaces, .ingressClasses, .persistentVolumes, .storageClasses,
+             .priorityClasses, .clusterRoles, .clusterRoleBindings: false
+        default: true
+        }
+    }
     var isController: Bool { KubernetesDashboard.workloadKinds.contains(self) }
 
     var title: String {
@@ -28,19 +58,44 @@ enum KubernetesKind: String, CaseIterable, Identifiable, Sendable {
         case .cronJobs: "CronJobs"
         case .configMaps: "ConfigMaps"
         case .persistentVolumeClaims: "PersistentVolumeClaims"
+        case .endpointSlices: "EndpointSlices"
+        case .ingressClasses: "IngressClasses"
+        case .networkPolicies: "NetworkPolicies"
+        case .persistentVolumes: "PersistentVolumes"
+        case .storageClasses: "StorageClasses"
+        case .resourceQuotas: "ResourceQuotas"
+        case .limitRanges: "LimitRanges"
+        case .horizontalPodAutoscalers: "HorizontalPodAutoscalers"
+        case .podDisruptionBudgets: "PodDisruptionBudgets"
+        case .priorityClasses: "PriorityClasses"
+        case .serviceAccounts: "ServiceAccounts"
+        case .roleBindings: "RoleBindings"
+        case .clusterRoles: "ClusterRoles"
+        case .clusterRoleBindings: "ClusterRoleBindings"
         default: rawValue.capitalized
         }
     }
 
     var singularTitle: String {
-        self == .ingresses ? "Ingress" : String(title.dropLast())
+        switch self {
+        case .ingresses: "Ingress"
+        case .ingressClasses, .storageClasses, .priorityClasses: String(title.dropLast(2))
+        case .networkPolicies: "NetworkPolicy"
+        default: String(title.dropLast())
+        }
     }
 
     var api: String {
         switch self {
         case .deployments, .replicaSets, .statefulSets, .daemonSets: "/apis/apps/v1"
         case .jobs, .cronJobs: "/apis/batch/v1"
-        case .ingresses: "/apis/networking.k8s.io/v1"
+        case .ingresses, .ingressClasses, .networkPolicies: "/apis/networking.k8s.io/v1"
+        case .endpointSlices: "/apis/discovery.k8s.io/v1"
+        case .storageClasses: "/apis/storage.k8s.io/v1"
+        case .priorityClasses: "/apis/scheduling.k8s.io/v1"
+        case .horizontalPodAutoscalers: "/apis/autoscaling/v2"
+        case .podDisruptionBudgets: "/apis/policy/v1"
+        case .roles, .roleBindings, .clusterRoles, .clusterRoleBindings: "/apis/rbac.authorization.k8s.io/v1"
         default: "/api/v1"
         }
     }
@@ -437,6 +492,54 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             status = phase
             let capacity = state["capacity"] as? Object
             detail = [capacity?["storage"], spec["storageClassName"]].compactMap { $0 as? String }.joined(separator: " · ")
+        case .namespaces:
+            status = phase
+            detail = (spec["finalizers"] as? [String] ?? []).joined(separator: ", ")
+        case .persistentVolumes:
+            status = phase
+            detail = [(spec["capacity"] as? Object)?["storage"], spec["storageClassName"]]
+                .compactMap { $0 as? String }.joined(separator: " · ")
+        case .storageClasses:
+            status = item["reclaimPolicy"] as? String ?? "Delete"
+            detail = item["provisioner"] as? String ?? ""
+        case .ingressClasses:
+            status = "Ingress"
+            detail = spec["controller"] as? String ?? ""
+        case .networkPolicies:
+            status = (spec["policyTypes"] as? [String] ?? []).joined(separator: ", ")
+            detail = Self.selectorText(spec["podSelector"])
+        case .endpointSlices:
+            status = item["addressType"] as? String ?? ""
+            let count = (item["endpoints"] as? [Object] ?? []).count
+            detail = "\(labels["kubernetes.io/service-name"] ?? "") · \(count) endpoints"
+        case .horizontalPodAutoscalers:
+            status = "\(state["currentReplicas"] ?? 0) / \(state["desiredReplicas"] ?? 0) replicas"
+            let target = spec["scaleTargetRef"] as? Object
+            detail = [target?["kind"], target?["name"]].compactMap { $0 as? String }.joined(separator: "/")
+        case .podDisruptionBudgets:
+            status = "\(state["disruptionsAllowed"] ?? 0) allowed"
+            detail = Self.selectorText(spec["selector"])
+        case .resourceQuotas:
+            status = "\((spec["hard"] as? Object ?? [:]).count) limits"
+            detail = Self.keyValues(state["used"])
+        case .limitRanges:
+            let limits = spec["limits"] as? [Object] ?? []
+            status = "\(limits.count) limits"
+            detail = limits.compactMap { $0["type"] as? String }.joined(separator: ", ")
+        case .priorityClasses:
+            status = "Priority \(item["value"] ?? 0)"
+            detail = item["description"] as? String ?? ""
+        case .serviceAccounts:
+            status = item["automountServiceAccountToken"] as? Bool == false ? "Disabled" : "Auto"
+            detail = "\((item["imagePullSecrets"] as? [Object] ?? []).count) image pull secrets"
+        case .roles, .clusterRoles:
+            status = "\((item["rules"] as? [Object] ?? []).count) rules"
+            detail = (item["rules"] as? [Object] ?? []).flatMap { $0["resources"] as? [String] ?? [] }
+                .joined(separator: ", ")
+        case .roleBindings, .clusterRoleBindings:
+            status = "\((item["subjects"] as? [Object] ?? []).count) subjects"
+            let role = item["roleRef"] as? Object
+            detail = [role?["kind"], role?["name"]].compactMap { $0 as? String }.joined(separator: "/")
         case .nodes:
             isUnhealthy = Self.health(item, isPod: false) == .unhealthy
             status = isUnhealthy ? "NotReady" : "Ready"
@@ -489,6 +592,18 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
                 rollout = "Complete · " + counts
             }
         }
+    }
+
+    private static func keyValues(_ value: Any?) -> String {
+        let pairs = value as? Object ?? [:]
+        return pairs.keys.sorted().map { "\($0)=\(pairs[$0] ?? "")" }.joined(separator: ", ")
+    }
+
+    private static func selectorText(_ value: Any?) -> String {
+        guard let selector = value as? Object else { return "None" }
+        if selector.isEmpty { return "All pods" }
+        let labels = keyValues(selector["matchLabels"])
+        return selector["matchExpressions"] == nil ? labels : [labels, "Expressions"].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private mutating func populateDetails(item: Object, spec: Object, state: Object) {
@@ -580,6 +695,78 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             add("Storage class", spec["storageClassName"])
             add("Access modes", (spec["accessModes"] as? [String])?.joined(separator: ", "))
             add("Requested", ((spec["resources"] as? Object)?["requests"] as? Object)?["storage"])
+        case .namespaces:
+            for condition in state["conditions"] as? [Object] ?? [] {
+                add(condition["type"] as? String ?? "Condition", condition["message"] ?? condition["status"])
+            }
+        case .persistentVolumes:
+            let claim = spec["claimRef"] as? Object
+            add("Claim", [claim?["namespace"], claim?["name"]].compactMap { $0 as? String }.joined(separator: "/"))
+            add("Storage class", spec["storageClassName"])
+            add("Reclaim policy", spec["persistentVolumeReclaimPolicy"])
+            add("Access modes", (spec["accessModes"] as? [String])?.joined(separator: ", "))
+            add("Volume mode", spec["volumeMode"])
+        case .storageClasses:
+            add("Binding mode", item["volumeBindingMode"])
+            add("Allow expansion", item["allowVolumeExpansion"])
+            add("Parameters", Self.keyValues(item["parameters"]))
+        case .ingressClasses:
+            add("Controller", spec["controller"])
+            add("Parameters", Self.keyValues(spec["parameters"]))
+        case .networkPolicies:
+            add("Pod selector", detail)
+            add("Ingress rules", (spec["ingress"] as? [Object])?.count)
+            add("Egress rules", (spec["egress"] as? [Object])?.count)
+        case .endpointSlices:
+            for endpoint in item["endpoints"] as? [Object] ?? [] {
+                let target = endpoint["targetRef"] as? Object
+                let ready = (endpoint["conditions"] as? Object)?["ready"] as? Bool
+                let addresses = (endpoint["addresses"] as? [String] ?? []).joined(separator: ", ")
+                add(target?["name"] as? String ?? "Endpoint", addresses + (ready == false ? " · Not ready" : ""))
+            }
+        case .horizontalPodAutoscalers:
+            add("Minimum", spec["minReplicas"] ?? 1)
+            add("Maximum", spec["maxReplicas"])
+            add("Last scale", state["lastScaleTime"])
+            for metric in spec["metrics"] as? [Object] ?? [] {
+                guard let type = metric["type"] as? String else { continue }
+                let resource = metric[type.prefix(1).lowercased() + type.dropFirst()] as? Object
+                add(resource?["name"] as? String ?? type, Self.keyValues(resource?["target"]))
+            }
+        case .podDisruptionBudgets:
+            add("Minimum available", spec["minAvailable"])
+            add("Maximum unavailable", spec["maxUnavailable"])
+            add("Healthy", state["currentHealthy"])
+            add("Required", state["desiredHealthy"])
+        case .resourceQuotas:
+            let used = state["used"] as? Object ?? [:]
+            let hard = spec["hard"] as? Object ?? [:]
+            for key in hard.keys.sorted() { add(key, "\(used[key] ?? "—") / \(hard[key] ?? "—")") }
+        case .limitRanges:
+            for limit in spec["limits"] as? [Object] ?? [] {
+                for key in ["min", "max", "default", "defaultRequest", "maxLimitRequestRatio"] {
+                    add("\(limit["type"] ?? "") · \(key)", Self.keyValues(limit[key]))
+                }
+            }
+        case .priorityClasses:
+            add("Global default", item["globalDefault"])
+            add("Preemption", item["preemptionPolicy"])
+        case .serviceAccounts:
+            add("Automount token", item["automountServiceAccountToken"])
+            add("Image pull secrets", (item["imagePullSecrets"] as? [Object] ?? []).compactMap { $0["name"] as? String }.joined(separator: ", "))
+        case .roles, .clusterRoles:
+            for rule in item["rules"] as? [Object] ?? [] {
+                let verbs = (rule["verbs"] as? [String] ?? []).joined(separator: ", ")
+                let targets = (rule["resources"] as? [String] ?? []) + (rule["nonResourceURLs"] as? [String] ?? [])
+                add(verbs, targets.joined(separator: ", "))
+                add("API groups", (rule["apiGroups"] as? [String])?.joined(separator: ", "))
+                add("Resource names", (rule["resourceNames"] as? [String])?.joined(separator: ", "))
+            }
+        case .roleBindings, .clusterRoleBindings:
+            for subject in item["subjects"] as? [Object] ?? [] {
+                add(subject["kind"] as? String ?? "Subject", [subject["namespace"], subject["name"]]
+                    .compactMap { $0 as? String }.joined(separator: "/"))
+            }
         case .events:
             add("Reason", item["reason"])
             add("Message", item["message"])
