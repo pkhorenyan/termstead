@@ -5,6 +5,7 @@ struct KubernetesDashboardView: View {
     let model: KubernetesBrowser
     private let columns = [GridItem(.adaptive(minimum: 190), spacing: 12)]
 
+    @State private var hoveredWarning: String?
     @State private var hoveredKind: KubernetesKind?
     @State private var width: CGFloat = 0
 
@@ -60,14 +61,25 @@ struct KubernetesDashboardView: View {
                     if let warnings = data.warnings {
                         if warnings.isEmpty { Text("No warnings").foregroundStyle(theme.textSecondary.color) }
                         ForEach(warnings.prefix(8)) { warning in
-                            if let target = warning.podTarget {
-                                Button { model.openPod(target) } label: {
-                                    warningRow(warning)
+                            Button {
+                                if let target = warning.podTarget {
+                                    model.openPod(target)
+                                } else {
+                                    model.openRelated(.events, name: warning.name, namespace: warning.namespace,
+                                                      uid: warning.id)
                                 }
-                                .buttonStyle(.plain)
-                                .help("Open " + target.namespace + "/" + target.name)
-                            } else {
+                            } label: {
                                 warningRow(warning)
+                                    .padding(8)
+                                    .background(hoveredWarning == warning.id ? theme.selected.color : .clear,
+                                                in: RoundedRectangle(cornerRadius: 6))
+                            }
+                            .buttonStyle(.plain)
+                            .help(warning.podTarget.map { "Open " + $0.namespace + "/" + $0.name } ?? "Open event")
+                            .onHover { inside in
+                                (inside ? NSCursor.pointingHand : NSCursor.arrow).set()
+                                if inside { hoveredWarning = warning.id }
+                                else if hoveredWarning == warning.id { hoveredWarning = nil }
                             }
                             Divider1(theme.border)
                         }
@@ -93,9 +105,7 @@ struct KubernetesDashboardView: View {
             }
             Spacer()
             Text(warning.age).foregroundStyle(theme.textSecondary.color)
-            if warning.podTarget != nil {
-                Image(systemName: "chevron.right").foregroundStyle(theme.textSecondary.color)
-            }
+            Image(systemName: "chevron.right").foregroundStyle(theme.textSecondary.color)
         }
         .contentShape(Rectangle())
     }

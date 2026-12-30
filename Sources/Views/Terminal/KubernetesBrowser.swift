@@ -257,6 +257,7 @@ final class KubernetesBrowser {
                     selected = rows.first {
                         $0.name == related.name && (related.uid == nil || $0.id == related.uid)
                     }
+                    scrollTarget = selected?.id
                     if selected == nil { operationError = "Resource unavailable or replaced." }
                 } else if let target {
                     selected = rows.first(where: target.matches)

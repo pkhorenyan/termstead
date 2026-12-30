@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Highlight Overview warnings on hover and open event details when no pod is linked.
+
 - Give all K8S resource tables row selection, action menus and resource-specific columns.
 - Label pod owner and node links and show a single Pods action in workload details.
 - Add workload actions for StatefulSets, DaemonSets, standalone ReplicaSets, Jobs and CronJobs, and pause or resume Deployment rollouts.
