@@ -90,7 +90,7 @@ private struct ResourceDetailRows: View {
                 Text(row.label)
                     .foregroundStyle(theme.textSecondary.color)
                     .frame(width: 124, alignment: .leading)
-                Text(verbatim: row.value).font(SBFont.mono(12))
+                Text(verbatim: row.value).font(SBFont.ui(13))
                     .lineSpacing(3)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)

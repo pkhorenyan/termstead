@@ -97,6 +97,7 @@
 - **K8S.** Choose a self-contained kubeconfig file. Switch clusters,
   contexts and resources in the K8S sidebar. The dashboard shows cluster health,
   CPU and memory usage, workloads and warnings. Choose a namespace above the list.
+  Drag the divider to the right of a column heading to resize the column.
   Select a pod to inspect its containers, conditions, events, volumes and CPU
   and memory usage when the Metrics API is available. Read pod logs, open
   a container shell or forward a local port. Termstead includes kubectl.

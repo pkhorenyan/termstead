@@ -12,6 +12,47 @@ struct KubernetesPane: View {
     @State private var customNamespace = ""
     @State private var choosingNamespace = false
 
+    private enum Column: String {
+        case name = "Name", namespace = "Namespace", cpu = "CPU", memory = "Memory"
+        case containers = "Containers", restarts = "Restarts", controller = "Controlled by"
+        case node = "Node", qos = "QoS", status = "Status", age = "Age"
+
+        var initialWidth: CGFloat {
+            switch self {
+            case .name: 230
+            case .namespace, .node: 125
+            case .cpu: 64
+            case .memory: 82
+            case .containers: 92
+            case .restarts: 68
+            case .controller: 128
+            case .qos: 80
+            case .status: 152
+            case .age: 54
+            }
+        }
+    }
+
+    @State private var widths: [Column: CGFloat] = [:]
+    @State private var dragStart: CGFloat?
+
+    private var columns: [Column] {
+        if model.kind == .pods {
+            return [.name, .namespace, .cpu, .memory, .containers, .restarts, .controller, .node, .qos, .status, .age]
+        }
+        return model.kind.namespaced && model.namespace == nil
+            ? [.name, .namespace, .status, .age] : [.name, .status, .age]
+    }
+
+    private func width(_ column: Column) -> CGFloat {
+        widths[column] ?? column.initialWidth
+    }
+
+    private var tableWidth: CGFloat {
+        let extra = model.kind == .pods ? 3 * (22 + 8) : 0
+        return columns.map(width).reduce(0, +) + CGFloat(16 + extra + (columns.count - 1) * 8)
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             if let client = model.client, let context = model.context {
@@ -177,7 +218,6 @@ struct KubernetesPane: View {
                     ScrollView([.vertical, .horizontal]) {
                         LazyVStack(spacing: 0) {
                             tableRow(nil, visible: rows)
-                                .font(.system(size: 13, weight: .medium))
                             ForEach(rows) { resource in
                                 tableRow(resource, visible: rows)
                                     .onHover { inside in
@@ -186,7 +226,7 @@ struct KubernetesPane: View {
                                     }
                             }
                         }
-                        .frame(width: max(geometry.size.width, model.kind == .pods ? 1260 : 460))
+                        .frame(width: max(geometry.size.width, tableWidth))
                         .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true, includesHorizontal: true))
                     }
                 }
@@ -253,42 +293,75 @@ struct KubernetesPane: View {
 
     private func fields(_ resource: KubernetesResource?) -> some View {
         HStack(spacing: 8) {
-            let name = resource?.name ?? "Name"
-            Text(name).truncationMode(.middle).help(name)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if model.kind == .pods {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(resource?.warning == nil ? theme.textFaint.color : theme.ansiYellow.color)
-                    .opacity(resource == nil || resource?.warning != nil ? 1 : 0)
-                    .help(resource?.warning ?? "Warnings")
-                    .frame(width: 22)
-                column(resource?.namespace, "Namespace", width: 110)
-                    .foregroundStyle(resource == nil ? theme.text.color : theme.accent.color)
-                column(resource?.cpu, "CPU", width: 64)
-                column(resource?.memory, "Memory", width: 78)
-                containers(resource)
-                column(resource?.restarts, "Restarts", width: 58)
-                column(resource?.controller, "Controlled by", width: 128)
-                column(resource?.node, "Node", width: 116)
-                column(resource?.qos, "QoS", width: 80)
-            } else if model.kind.namespaced && model.namespace == nil {
-                column(resource?.namespace, "Namespace", width: 112)
-            }
-            if let resource, resource.kind == .pods {
-                HStack(spacing: 6) {
-                    StatusDot(color: podColor(resource, theme: theme))
-                    Text(resource.status).foregroundStyle(podColor(resource, theme: theme))
+            ForEach(columns, id: \.self) { column in
+                cell(column, resource)
+                    .frame(width: width(column), alignment: .leading)
+                    .overlay(alignment: .trailing) {
+                        if resource == nil { resizeHandle(column) }
+                    }
+                if column == .name && model.kind == .pods {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(resource?.warning == nil ? theme.textFaint.color : theme.ansiYellow.color)
+                        .opacity(resource == nil || resource?.warning != nil ? 1 : 0)
+                        .help(resource?.warning ?? "Warnings")
+                        .frame(width: 22)
                 }
-                .frame(width: 152, alignment: .leading)
-                .help(resource.status)
-            } else {
-                column(resource?.status, "Status", width: 152)
             }
-            column(resource?.age, "Age", width: 48)
         }
         .lineLimit(1)
-        .font(resource == nil ? .system(size: 13, weight: .medium) : SBFont.mono(12))
-        .frame(maxWidth: .infinity)
+        .font(SBFont.ui(13, resource == nil ? .medium : .regular))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func cell(_ column: Column, _ resource: KubernetesResource?) -> some View {
+        if let resource {
+            switch column {
+            case .name: Text(resource.name).truncationMode(.middle).help(resource.name)
+            case .namespace:
+                text(resource.namespace).foregroundStyle(model.kind == .pods ? theme.accent.color : theme.text.color)
+            case .cpu: text(resource.cpu)
+            case .memory: text(resource.memory)
+            case .containers: containers(resource)
+            case .restarts: text(resource.restarts)
+            case .controller: text(resource.controller)
+            case .node: text(resource.node)
+            case .qos: text(resource.qos)
+            case .status:
+                if resource.kind == .pods {
+                    HStack(spacing: 6) {
+                        StatusDot(color: podColor(resource, theme: theme))
+                        Text(resource.status).foregroundStyle(podColor(resource, theme: theme))
+                    }
+                    .help(resource.status)
+                } else {
+                    text(resource.status)
+                }
+            case .age: text(resource.age)
+            }
+        } else {
+            Text(column.rawValue)
+        }
+    }
+
+    private func resizeHandle(_ column: Column) -> some View {
+        Rectangle()
+            .fill(theme.border.color)
+            .frame(width: 1, height: 20)
+            .frame(width: 10, height: 40)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside { NSCursor.resizeLeftRight.push() }
+                else { NSCursor.pop() }
+            }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { gesture in
+                    let start = dragStart ?? width(column)
+                    dragStart = start
+                    widths[column] = max(48, min(800, start + gesture.translation.width))
+                }
+                .onEnded { _ in dragStart = nil })
+            .offset(x: 4)
     }
 
     @ViewBuilder
@@ -304,17 +377,14 @@ struct KubernetesPane: View {
                 }
                 if resource.containers.count > 6 { Text("+\(resource.containers.count - 6)") }
             }
-            .frame(width: 86, alignment: .leading)
             .help(resource.ready + " ready")
             .accessibilityLabel(resource.ready + " containers ready")
-        } else {
-            column(nil, "Containers", width: 86)
         }
     }
 
-    private func column(_ value: String?, _ heading: String, width: CGFloat) -> some View {
-        let text = value == "" ? "—" : value ?? heading
-        return Text(text).frame(width: width, alignment: .leading).help(text)
+    private func text(_ value: String?) -> some View {
+        let text = value.flatMap { $0.isEmpty ? nil : $0 } ?? "—"
+        return Text(text).help(text)
     }
 
 }
@@ -399,7 +469,7 @@ private struct KubernetesActions: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(resource.name).font(SBFont.mono(13, .bold)).textSelection(.enabled)
+                Text(resource.name).font(SBFont.ui(13, .semibold)).textSelection(.enabled)
                     .lineLimit(2).truncationMode(.middle).help(resource.name)
                 if dismiss != nil {
                     Button("Details") { dismiss?(); model.selected = resource }

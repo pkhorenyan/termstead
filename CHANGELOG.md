@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Resize K8S resource columns by dragging the dividers in the table header.
+- Use IBM Plex Sans for K8S tables, resource details and dashboard values.
 - Follow pod logs, pause the stream and filter lines by text.
 - Enable automatic refresh every 30 seconds in the K8S toolbar.
 

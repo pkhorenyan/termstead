@@ -35,7 +35,7 @@ struct KubernetesDashboardView: View {
                                     Text(kind.title)
                                     Spacer()
                                     Text(data.workloads[kind].map(String.init) ?? "—")
-                                        .font(SBFont.mono(13))
+                                        .font(SBFont.ui(13))
                                     Image(systemName: "chevron.right").font(.caption)
                                 }.padding(12).background(theme.elevated.color, in: RoundedRectangle(cornerRadius: 8))
                             }.buttonStyle(.plain)
@@ -78,8 +78,8 @@ struct KubernetesDashboardView: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.triangle").foregroundStyle(theme.ansiYellow.color)
             VStack(alignment: .leading, spacing: 4) {
-                Text(warning.namespace).font(SBFont.mono(12, .bold))
-                Text(warning.detail).font(SBFont.mono(12)).lineSpacing(3).foregroundStyle(theme.text.color)
+                Text(warning.namespace).font(SBFont.ui(13, .semibold))
+                Text(warning.detail).font(SBFont.ui(13)).lineSpacing(3).foregroundStyle(theme.text.color)
             }
             Spacer()
             Text(warning.age).foregroundStyle(theme.textSecondary.color)
@@ -100,7 +100,7 @@ struct KubernetesDashboardView: View {
                     let ready = Double(value.ready) / total
                     let finished = Double(value.succeeded) / total
                     ring(ready: ready, completed: finished, warning: value.unhealthy > 0) {
-                        Text("\(value.ready)/\(value.total)").font(SBFont.mono(15, .bold))
+                        Text("\(value.ready)/\(value.total)").font(SBFont.ui(15, .semibold))
                         Text("ready").font(.system(size: 12))
                     }
                     HStack(spacing: 6) {
@@ -119,11 +119,11 @@ struct KubernetesDashboardView: View {
         card(title) {
             ring(ready: (value.percent ?? 0) / 100) {
                 Text(value.percent.map { $0.formatted(.number.precision(.fractionLength(1))) + "%" } ?? "—")
-                    .font(SBFont.mono(15, .bold))
+                    .font(SBFont.ui(15, .semibold))
             }
             let used = value.used.map(format) ?? "—"
             let capacity = value.allocatable.map(format) ?? "—"
-            Text("\(used) / \(capacity)").font(SBFont.mono(12)).foregroundStyle(theme.textSecondary.color)
+            Text("\(used) / \(capacity)").font(SBFont.ui(13)).foregroundStyle(theme.textSecondary.color)
         }
     }
 
