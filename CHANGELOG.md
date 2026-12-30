@@ -7,8 +7,14 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Follow pod logs, pause the stream and filter lines by text.
+- Enable automatic refresh every 30 seconds in the K8S toolbar.
+
 ### Fixed
 
+- Close the K8S details panel with Escape and use slim vertical scrollbars.
 - Scroll long kubeconfigs within the session preview.
 
 ### Changed

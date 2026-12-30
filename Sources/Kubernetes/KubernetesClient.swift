@@ -33,7 +33,36 @@ enum KubernetesError: String, LocalizedError {
     }
 }
 
-/// Keep this value alive while the terminal or port forward uses its private kubeconfig.
+struct KubernetesLogDecoder {
+    private var pending = Data()
+
+    mutating func decode(_ chunk: Data) -> String {
+        var data = pending
+        data.append(chunk)
+        // A pipe read can split the last scalar, leaving at most three bytes to carry.
+        if let index = data.suffix(3).lastIndex(where: { $0 & 0xC0 != 0x80 }) {
+            let length: Int = switch data[index] {
+            case 0xC2...0xDF: 2
+            case 0xE0...0xEF: 3
+            case 0xF0...0xF4: 4
+            default: 1
+            }
+            if data.endIndex - index < length {
+                pending = Data(data[index...])
+                return String(decoding: data[..<index], as: UTF8.self)
+            }
+        }
+        pending = Data()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    mutating func finish() -> String {
+        defer { pending = Data() }
+        return String(decoding: pending, as: UTF8.self)
+    }
+}
+
+/// Keep this value alive while the terminal, log stream or port forward uses its private kubeconfig.
 struct KubernetesCommand: Sendable {
     fileprivate let workspace: KubernetesWorkspace
     fileprivate let options: [String]
@@ -46,7 +75,52 @@ struct KubernetesCommand: Sendable {
     }
 
     fileprivate func run(failure: KubernetesError) async throws -> Data {
+        try await run(failure: failure, timeout: 30) { output in
+            var data = Data()
+            while let chunk = try output.read(upToCount: 65536), !chunk.isEmpty {
+                guard data.count + chunk.count <= 32 * 1024 * 1024 else { throw KubernetesError.tooLarge }
+                data.append(chunk)
+            }
+            return data
+        }
+    }
+
+    fileprivate func streamLogs() -> AsyncThrowingStream<String, any Error> {
+        AsyncThrowingStream(bufferingPolicy: .bufferingNewest(64)) { continuation in
+            let producer = Task {
+                do {
+                    try await run(failure: .requestFailed, timeout: nil) { output in
+                        var decoder = KubernetesLogDecoder()
+                        var bytes = Data(count: 16384)
+                        while true {
+                            // Deliver short writes immediately, even when the pod goes quiet.
+                            let count = bytes.withUnsafeMutableBytes {
+                                Darwin.read(output.fileDescriptor, $0.baseAddress, $0.count)
+                            }
+                            if count < 0 && errno == EINTR { continue }
+                            guard count >= 0 else { throw KubernetesError.requestFailed }
+                            if count == 0 { break }
+                            let text = decoder.decode(bytes.prefix(count))
+                            if !text.isEmpty, case .terminated = continuation.yield(text) {
+                                throw CancellationError()
+                            }
+                        }
+                        let tail = decoder.finish()
+                        if !tail.isEmpty { continuation.yield(tail) }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error as? KubernetesError ?? .requestFailed)
+                }
+            }
+            continuation.onTermination = { _ in producer.cancel() }
+        }
+    }
+
+    private func run<Result: Sendable>(failure: KubernetesError, timeout: TimeInterval?,
+                                       consume: @escaping @Sendable (FileHandle) throws -> Result) async throws -> Result {
         let process = Process()
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await BlockingWork.run {
@@ -58,10 +132,21 @@ struct KubernetesCommand: Sendable {
                 process.standardOutput = output
                 process.standardError = failure == .requestFailed ? errors : FileHandle.nullDevice
                 try process.run()
-                let timeout = DispatchWorkItem {
+                let stop = DispatchWorkItem {
                     if process.isRunning { process.terminate() }
                 }
-                DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: timeout)
+                if let timeout {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: stop)
+                }
+                defer {
+                    stop.cancel()
+                    if process.isRunning {
+                        process.terminate()
+                        process.waitUntilExit()
+                    }
+                }
+                // Cancellation can arrive before Process.run() makes the child visible.
+                if cancelled.withLock({ $0 }) { throw CancellationError() }
                 // Drain both streams concurrently. Neither parser errors nor arbitrary
                 // server responses are safe to display verbatim.
                 let result = OSAllocatedUnfairLock(initialState: failure)
@@ -76,25 +161,14 @@ struct KubernetesCommand: Sendable {
                         result.withLock { $0 = error }
                     }
                 }
-                defer {
-                    timeout.cancel()
-                    if process.isRunning {
-                        process.terminate()
-                        process.waitUntilExit()
-                    }
-                }
-
-                var data = Data()
-                while let chunk = try output.fileHandleForReading.read(upToCount: 65536), !chunk.isEmpty {
-                    guard data.count + chunk.count <= 32 * 1024 * 1024 else { throw KubernetesError.tooLarge }
-                    data.append(chunk)
-                }
+                let data = try consume(output.fileHandleForReading)
                 process.waitUntilExit()
                 group.wait()
                 guard process.terminationStatus == 0 else { throw result.withLock { $0 } }
                 return data
             }
         } onCancel: {
+            cancelled.withLock { $0 = true }
             if process.isRunning { process.terminate() }
         }
     }
@@ -290,11 +364,23 @@ final class KubernetesClient: Sendable {
         return details
     }
 
-    func logs(pod: KubernetesResource, context: String, container: String?, previous: Bool = false) async throws -> String {
+    private func logPath(pod: KubernetesResource, container: String?, follow: Bool) throws -> String {
         guard pod.kind == .pods else { throw KubernetesError.invalidTarget }
         try validate(pod, container: container)
-        var path = "/api/v1/namespaces/\(pod.namespace)/pods/\(pod.name)/log?tailLines=500&limitBytes=1048576"
+        var path = "/api/v1/namespaces/\(pod.namespace)/pods/\(pod.name)/log?"
+        path += follow ? "follow=true&tailLines=500" : "tailLines=500&limitBytes=1048576"
         if let container { path += "&container=\(container)" }
+        return path
+    }
+
+    func followLogs(pod: KubernetesResource, context: String,
+                    container: String?) throws -> AsyncThrowingStream<String, any Error> {
+        let path = try logPath(pod: pod, container: container, follow: true)
+        return try command(["get", "--raw=\(path)"], context: context).streamLogs()
+    }
+
+    func logs(pod: KubernetesResource, context: String, container: String?, previous: Bool = false) async throws -> String {
+        var path = try logPath(pod: pod, container: container, follow: false)
         if previous { path += "&previous=true" }
         return try await String(decoding: get(path, context: context), as: UTF8.self)
     }

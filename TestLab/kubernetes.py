@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import time
 from urllib.parse import urlsplit
 
 
@@ -87,7 +88,21 @@ class API(BaseHTTPRequestHandler):
                       "message": "Back-off restarting failed container app"}
                      for i, ns in enumerate(namespaces) if namespace in (None, ns)]
         elif path.endswith("/log"):
-            self.reply("Starting application\nListening on port 8080\n", "text/plain")
+            if "follow=true" in self.path:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.end_headers()
+                try:
+                    for number in range(60):
+                        self.wfile.write(f"Request {number} · ready\n".encode())
+                        self.wfile.flush()
+                        time.sleep(0.5)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            elif "previous=true" in self.path:
+                self.reply("Previous container exited\n", "text/plain")
+            else:
+                self.reply("Starting application\nListening on port 8080\n", "text/plain")
             return
         elif path.endswith("/services"):
             items = [{"metadata": {"name": "web", "namespace": ns},

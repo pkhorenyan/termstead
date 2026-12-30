@@ -58,6 +58,7 @@ struct KubernetesDashboardView: View {
                     }
                 }
                 .padding(18)
+                .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
             }
         } else {
             ProgressView("Loading cluster…")

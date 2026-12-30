@@ -91,6 +91,15 @@ struct KubernetesTests {
         #expect(pod.cpu.isEmpty && pod.memory.isEmpty)
     }
 
+    @Test func liveLogsPreserveUTF8AcrossReadBoundaries() {
+        let text = "Логи · 日本語 🐳\n"
+        var decoder = KubernetesLogDecoder()
+        var result = ""
+        for byte in text.utf8 { result += decoder.decode(Data([byte])) }
+        result += decoder.finish()
+        #expect(result == text)
+    }
+
     @Test func warningLinksOnlyToTheOriginalPodInItsNamespace() throws {
         let events = Data("""
         {"items":[{"metadata":{"name":"api.1","namespace":"tools"},"type":"Warning",

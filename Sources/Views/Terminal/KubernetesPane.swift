@@ -46,6 +46,7 @@ struct KubernetesPane: View {
         .foregroundStyle(theme.text.color)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.chrome.color)
+        .task(id: model.autoRefresh) { await model.refreshWhileVisible() }
         .alert("Kubernetes", isPresented: Binding(get: { model.operationError != nil },
                                                   set: { if !$0 { model.operationError = nil } })) {
             Button("OK") { model.operationError = nil }
@@ -109,6 +110,14 @@ struct KubernetesPane: View {
                         .padding(14).frame(width: 250)
                     }
                 }
+                Button { model.autoRefresh.toggle() } label: {
+                    Image(systemName: "timer")
+                        .foregroundStyle(model.autoRefresh ? theme.accent.color : theme.textSecondary.color)
+                }
+                .buttonStyle(IconButtonStyle(theme: theme))
+                .help(model.autoRefresh ? "Stop auto-refresh" : "Auto-refresh every 30 seconds")
+                .accessibilityLabel("Auto-refresh every 30 seconds")
+                .accessibilityValue(model.autoRefresh ? "On" : "Off")
                 Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(IconButtonStyle(theme: theme)).help("Refresh")
             }
@@ -356,6 +365,7 @@ struct KubernetesNavigation: View {
                 }
             }
             .padding(.horizontal, 6)
+            .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
         }
     }
 
@@ -476,30 +486,74 @@ private struct KubernetesLogs: View {
     let container: String?
     @State private var text = ""
     @State private var previous = false
+    @State private var live = false
+    @State private var paused = false
+    @State private var search = ""
     @State private var revision = 0
+    @State private var message: String?
+
+    private var filteredText: String {
+        guard !search.isEmpty else { return text }
+        return text.components(separatedBy: "\n").filter {
+            $0.localizedCaseInsensitiveContains(search)
+        }.joined(separator: "\n")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(pod.name).font(.system(size: 13, weight: .medium))
+                Text(pod.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
                 Spacer()
                 Toggle("Previous container", isOn: $previous)
-                Button("Refresh") { revision += 1 }
+                    .onChange(of: previous) { live = false; paused = false }
+                Button(live ? "Pause" : paused ? "Resume" : "Live") {
+                    paused = live
+                    live.toggle()
+                }.disabled(previous)
+                Button("Refresh") { paused = false; revision += 1 }
             }
-            ScrollView {
-                Text(verbatim: text).font(SBFont.mono(13)).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            SBTextField(text: $search, placeholder: "Filter log lines", font: .system(size: 13))
+            if let message {
+                Text(message).foregroundStyle(theme.textSecondary.color)
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    Text(verbatim: filteredText).font(SBFont.mono(13)).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Color.clear.frame(height: 1).id("end")
+                        .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
+                }
+                .onChange(of: text) {
+                    if live && search.isEmpty { proxy.scrollTo("end", anchor: .bottom) }
+                }
             }
         }
         .padding(16).frame(width: 620, height: 420)
         .foregroundStyle(theme.text.color)
-        .task(id: "\(revision)-\(previous)") {
-            text = "Loading…"
+        .task(id: "\(revision)-\(previous)-\(live)") {
+            if paused { message = "Paused"; return }
+            text = ""
+            message = "Loading…"
             do {
-                let logs = try await client.logs(pod: pod, context: context, container: container, previous: previous)
-                if !Task.isCancelled { text = logs.isEmpty ? "No logs" : logs }
+                if live {
+                    let stream = try client.followLogs(pod: pod, context: context, container: container)
+                    for try await chunk in stream {
+                        guard !Task.isCancelled else { return }
+                        message = nil
+                        text += chunk
+                        if text.utf8.count > 1_048_576 {
+                            text = String(decoding: text.utf8.suffix(786_432), as: UTF8.self)
+                        }
+                    }
+                    if !Task.isCancelled { message = "Stream ended" }
+                } else {
+                    let logs = try await client.logs(pod: pod, context: context, container: container, previous: previous)
+                    guard !Task.isCancelled else { return }
+                    text = logs
+                    message = logs.isEmpty ? "No logs" : nil
+                }
             } catch {
-                if !Task.isCancelled { text = error.localizedDescription }
+                if !Task.isCancelled { message = error.localizedDescription }
             }
         }
     }

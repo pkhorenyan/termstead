@@ -29,6 +29,7 @@ struct PodDetailsView: View {
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
         }
         .task(id: revision) {
             do {
@@ -62,6 +63,7 @@ struct ResourceDetailsView: View {
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
         }
     }
 

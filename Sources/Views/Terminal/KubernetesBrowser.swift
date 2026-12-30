@@ -17,6 +17,7 @@ final class KubernetesBrowser {
     private(set) var loading = false
     private(set) var error: String?
     private(set) var forwards: [KubernetesForward] = []
+    var autoRefresh = false
     var search = ""
     var checkedPods: Set<String> = []
     var selected: KubernetesResource?
@@ -91,6 +92,14 @@ final class KubernetesBrowser {
         kind = .pods
         namespace = target.namespace
         reload(reset: true, target: target)
+    }
+
+    func refreshWhileVisible() async {
+        while autoRefresh && !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            guard !Task.isCancelled, autoRefresh else { return }
+            if !loading && client != nil { reload() }
+        }
     }
 
     func reload(reset: Bool = false, target: KubernetesResource.PodTarget? = nil) {

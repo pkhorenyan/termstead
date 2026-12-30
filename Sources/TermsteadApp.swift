@@ -468,9 +468,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var tabMemoryKey: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 {
-                MainActor.assumeIsolated { Self.traceEscape(event) }
+                let handled = MainActor.assumeIsolated {
+                    Self.traceEscape(event)
+                    guard event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
+                          let window = event.window, window.isMainWindow, window.isKeyWindow,
+                          NSApp.modalWindow == nil, window.attachedSheet == nil,
+                          self?.appState?.isModalOpen != true,
+                          let browser = self?.connectionStore?.active?.kubernetes,
+                          browser.selected != nil else { return false }
+                    browser.selected = nil
+                    return true
+                }
+                if handled { return nil }
             }
             return Self.plusForEquals(event) ?? event
         }
