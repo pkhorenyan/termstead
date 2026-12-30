@@ -7,7 +7,6 @@ struct KubernetesPane: View {
     @Bindable var model: KubernetesBrowser
     let openShell: (KubernetesCommand, String) -> Void
     let settings: () -> Void
-    @State private var actionPod: KubernetesResource?
     @State private var showForwards = false
     @State private var customNamespace = ""
     @State private var choosingNamespace = false
@@ -132,7 +131,6 @@ struct KubernetesPane: View {
     }
 
     private func openLogs(_ pod: KubernetesResource, _ container: String?) {
-        actionPod = nil
         model.selected = nil
         let target = LogTarget(pod: pod, container: container)
         if !logTabs.contains(target) { logTabs.append(target) }
@@ -422,16 +420,16 @@ struct KubernetesPane: View {
             }
             if model.kind == .pods {
                 if let resource {
-                    Button { actionPod = resource } label: { Image(systemName: "ellipsis") }
-                        .buttonStyle(IconButtonStyle(theme: theme))
-                        .help("Pod actions")
-                        .popover(isPresented: Binding(get: { actionPod?.id == resource.id },
-                                                      set: { if !$0 { actionPod = nil } })) {
-                            KubernetesActions(model: model, resource: resource, openShell: openShell, openLogs: openLogs,
-                                              dismiss: { actionPod = nil })
-                                .frame(width: 350)
-                                .foregroundStyle(theme.text.color)
-                        }
+                    Menu {
+                        resourceMenu(resource)
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 22, height: 28)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Pod actions")
+                    .accessibilityLabel("Pod actions")
                 } else {
                     SwiftUI.Color.clear.frame(width: 22)
                 }
@@ -440,33 +438,36 @@ struct KubernetesPane: View {
         .padding(.horizontal, 8)
         .contentShape(Rectangle())
         .contextMenu {
-            if let resource {
-                Button("Details") { model.selected = resource }
-                Button("View YAML") { model.manifest = resource }
-            }
-            if let resource, resource.kind == .pods {
-                Divider()
-                if resource.containers.count > 1 {
-                    Menu("Logs") {
-                        ForEach(resource.containers, id: \.self) { name in
-                            Button(name) { openLogs(resource, name) }
-                        }
-                    }
-                    Menu("Shell") {
-                        ForEach(resource.containers, id: \.self) { name in
-                            Button(name) { openPodShell(model, resource, container: name, openShell: openShell) }
-                        }
-                    }
-                } else {
-                    Button("Logs") { openLogs(resource, resource.containers.first) }
-                    Button("Shell") { openPodShell(model, resource, container: resource.containers.first, openShell: openShell) }
-                }
-                Button("Forward Port…") { model.portPod = resource }
-            }
+            if let resource { resourceMenu(resource) }
         }
         .frame(height: resource == nil ? 40 : 35)
         .modifier(ResourceRowHighlight(selected: selected, kind: resource?.kind))
         .overlay(alignment: .bottom) { Divider1(theme.border) }
+    }
+
+    @ViewBuilder
+    private func resourceMenu(_ resource: KubernetesResource) -> some View {
+        Button("Details") { model.selected = resource }
+        Button("View YAML") { model.manifest = resource }
+        if resource.kind == .pods {
+            Divider()
+            if resource.containers.count > 1 {
+                Menu("Logs") {
+                    ForEach(resource.containers, id: \.self) { name in
+                        Button(name) { openLogs(resource, name) }
+                    }
+                }
+                Menu("Shell") {
+                    ForEach(resource.containers, id: \.self) { name in
+                        Button(name) { openPodShell(model, resource, container: name, openShell: openShell) }
+                    }
+                }
+            } else {
+                Button("Logs") { openLogs(resource, resource.containers.first) }
+                Button("Shell") { openPodShell(model, resource, container: resource.containers.first, openShell: openShell) }
+            }
+            Button("Forward Port…") { model.portPod = resource }
+        }
     }
 
     private func checkbox(_ resource: KubernetesResource?, visible: [KubernetesResource]) -> some View {
@@ -516,7 +517,7 @@ struct KubernetesPane: View {
             case .name: Text(resource.name).truncationMode(.middle).help(resource.name)
             case .namespace:
                 Button { model.selectNamespace(resource.namespace) } label: {
-                    Text(resource.namespace).underline()
+                    Text(resource.namespace).underline().foregroundStyle(theme.accent.color)
                 }
                 .buttonStyle(.plain)
                 .help("Filter by " + resource.namespace)
@@ -711,7 +712,6 @@ private struct KubernetesActions: View {
     let resource: KubernetesResource
     let openShell: (KubernetesCommand, String) -> Void
     let openLogs: (KubernetesResource, String?) -> Void
-    var dismiss: (() -> Void)? = nil
     @State private var container = ""
     @State private var showPort = false
 
@@ -720,11 +720,8 @@ private struct KubernetesActions: View {
             HStack {
                 Text(resource.name).font(SBFont.ui(13, .semibold)).textSelection(.enabled)
                     .lineLimit(2).truncationMode(.middle).help(resource.name)
-                if dismiss != nil {
-                    Button("Details") { dismiss?(); model.selected = resource }
-                }
                 Spacer()
-                Button { if let dismiss { dismiss() } else { model.selected = nil } } label: { Image(systemName: "xmark") }
+                Button { model.selected = nil } label: { Image(systemName: "xmark") }
                     .buttonStyle(IconButtonStyle(theme: theme))
                     .accessibilityLabel("Close details")
                     .help("Close details")
@@ -1025,6 +1022,7 @@ private struct ManifestText: NSViewRepresentable {
 
     final class Coordinator {
         var selection: NSRange?
+        var themeID: String?
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -1042,14 +1040,48 @@ private struct ManifestText: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let text = scroll.documentView as? NSTextView else { return }
-        text.textColor = theme.ansiText.nsColor
-        text.backgroundColor = theme.terminal.nsColor
+        if context.coordinator.themeID != theme.id {
+            context.coordinator.themeID = theme.id
+            text.backgroundColor = theme.terminal.nsColor
+            highlight(text)
+        }
         guard context.coordinator.selection != selection else { return }
         context.coordinator.selection = selection
         text.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: text.string.utf16.count))
         if let selection {
             text.layoutManager?.addTemporaryAttribute(.backgroundColor, value: theme.findMatch.nsColor, forCharacterRange: selection)
             text.scrollRangeToVisible(selection)
+        }
+    }
+
+    // The manifest serializer emits one mapping entry or sequence item per line.
+    // Quoted keys and values use JSON escapes, including embedded colons.
+    private static let tokens = try? NSRegularExpression(
+        pattern: #"(?m)^ *(?:("(?:\\.|[^"\\])*"|[^:\n]+):|-)(?: (.+))?$"#
+    )
+
+    private func highlight(_ text: NSTextView) {
+        guard let storage = text.textStorage else { return }
+        let full = NSRange(location: 0, length: storage.length)
+        storage.beginEditing()
+        defer { storage.endEditing() }
+        storage.addAttribute(.foregroundColor, value: theme.ansiText.nsColor, range: full)
+        Self.tokens?.enumerateMatches(in: yaml, range: full) { match, _, _ in
+            guard let match else { return }
+            let key = match.range(at: 1)
+            if key.location != NSNotFound {
+                storage.addAttribute(.foregroundColor, value: theme.ansiBlue.nsColor, range: key)
+            }
+            let scalar = match.range(at: 2)
+            guard scalar.location != NSNotFound else { return }
+            let value = (yaml as NSString).substring(with: scalar)
+            let color: NSColor
+            switch value {
+            case #""<redacted>""#: color = theme.ansiDim.nsColor
+            case "true", "false", "null": color = theme.ansiYellow.nsColor
+            default: color = Double(value) == nil ? theme.ansiGreen.nsColor : theme.ansiYellow.nsColor
+            }
+            storage.addAttribute(.foregroundColor, value: color, range: scalar)
         }
     }
 }

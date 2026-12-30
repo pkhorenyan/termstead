@@ -9,6 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Highlight YAML syntax, color namespace links and use a native menu for pod actions.
 - Reorder K8S log tabs by dragging and identify namespace filters by their underlined names.
 - Filter K8S resources by clicking their namespace and scroll to pods opened from Overview.
 
