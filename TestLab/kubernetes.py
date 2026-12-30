@@ -3,7 +3,8 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import time
-from urllib.parse import urlsplit
+from copy import deepcopy
+from urllib.parse import parse_qs, urlsplit
 
 
 def pod(name, namespace, ready):
@@ -30,9 +31,112 @@ def pod(name, namespace, ready):
     }
 
 
-def metrics(name, namespace):
-    return {"metadata": {"namespace": namespace, "name": name},
-            "containers": [{"name": "app", "usage": {"cpu": "42m", "memory": "86Mi"}}]}
+def sample_pods(namespace):
+    offset = {"default": 12, "tools": 14, "monitoring": 16}[namespace]
+    for index, name in enumerate(("web", "worker")):
+        item = pod(name, namespace, name == "web")
+        item["status"]["podIP"] = f"10.42.0.{offset + index}"
+        yield item
+    if namespace != "tools":
+        return
+    for group, count, offset in (("api", 16, 20), ("collector", 12, 40), ("renderer", 12, 60), ("export", 4, 80)):
+        for index in range(count):
+            name = f"{group}-{index:02d}"
+            item = pod(name, namespace, True)
+            metadata, spec, status = item["metadata"], item["spec"], item["status"]
+            metadata["labels"]["app"] = group
+            metadata["ownerReferences"][0]["name"] = f"{group}-7c854"
+            status["podIP"] = f"10.42.{index % 2}.{offset + index}"
+            if index % 2:
+                spec["nodeName"] = "lab-node-02"
+                status["hostIP"] = "10.0.0.6"
+            container = spec["containers"][0]
+            container["image"] = f"example.invalid/{group}:2.1"
+            current = status["containerStatuses"][0]
+            current["restartCount"] = index % 3
+            if group == "api":
+                sidecar = deepcopy(container)
+                sidecar.update(name="proxy", image="example.invalid/proxy:1.0", ports=[{"containerPort": 9090}])
+                spec["containers"].append(sidecar)
+                status["containerStatuses"].append({"name": "proxy", "ready": True,
+                                                     "restartCount": 0, "state": {"running": {}}})
+            if group == "export":
+                metadata["ownerReferences"][0].update(kind="Job", name="export")
+                spec["restartPolicy"] = "Never"
+                status["phase"] = "Succeeded"
+                current["state"] = {"terminated": {"reason": "Completed", "exitCode": 0}}
+            elif group == "renderer" and index >= 10:
+                status["phase"] = "Pending"
+                current["state"] = {"waiting": {"reason": "ImagePullBackOff"}}
+                status.pop("podIP")
+            elif group == "collector" and index == 11:
+                current["state"] = {"waiting": {"reason": "CrashLoopBackOff"}}
+            if "running" not in current["state"]:
+                current["ready"] = False
+                status["conditions"][0]["status"] = "False"
+            yield item
+
+
+def metrics(item):
+    metadata = item["metadata"]
+    name = metadata["name"]
+    index = int(name[-2:]) if name[-2:].isdigit() else 0
+    containers = []
+    for container in item["spec"]["containers"]:
+        cpu, memory = (8, 24) if container["name"] == "proxy" else (42 + index * 3, 86 + index * 5)
+        containers.append({"name": container["name"], "usage": {"cpu": f"{cpu}m", "memory": f"{memory}Mi"}})
+    return {"metadata": {key: metadata[key] for key in ("namespace", "name", "uid")}, "containers": containers}
+
+
+def events(pods):
+    now = datetime.now(timezone.utc)
+    for index, item in enumerate(pods):
+        metadata = item["metadata"]
+        name = metadata["name"]
+        state = item["status"]["containerStatuses"][0]["state"]
+        if "waiting" in state:
+            reason = "BackOff"
+            message = ("Back-off pulling image" if state["waiting"]["reason"] == "ImagePullBackOff"
+                       else "Back-off restarting failed container app")
+            event_type = "Warning"
+        else:
+            reason, message, event_type = "Started", "Started container app", "Normal"
+        yield {"metadata": {"name": f"{name}.1", "namespace": metadata["namespace"]},
+               "involvedObject": {"uid": metadata["uid"], "name": name, "kind": "Pod",
+                                  "namespace": metadata["namespace"]},
+               "lastTimestamp": (now - timedelta(minutes=index + 1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+               "type": event_type, "reason": reason, "count": 3 if event_type == "Warning" else 1,
+               "message": message}
+
+
+def resources(kind, namespace):
+    def item(name, **fields):
+        return {"metadata": {"name": name, "namespace": namespace}, **fields}
+
+    if kind == "services":
+        yield item("web", spec={"ports": [{"port": 80, "targetPort": 8080}]})
+        if namespace == "tools":
+            yield item("api", spec={"type": "LoadBalancer", "clusterIP": "10.43.1.20",
+                                    "ports": [{"port": 443, "targetPort": 8080}]})
+            yield item("db", spec={"clusterIP": "None", "ports": [{"port": 5432}]})
+    elif kind == "ingresses":
+        for name in (["web", "api"] if namespace == "tools" else ["web"]):
+            host = f"{name}.{namespace}.example.invalid"
+            backend = {"service": {"name": name, "port": {"number": 443 if name == "api" else 80}}}
+            paths = [{"path": "/", "pathType": "Prefix", "backend": backend}]
+            yield item(name, spec={"ingressClassName": "nginx",
+                                   "rules": [{"host": host, "http": {"paths": paths}}]})
+    elif kind == "configmaps":
+        yield item("web-settings", data={"LOG_LEVEL": "info", "PORT": "8080"})
+        yield item("region", immutable=True, data={"REGION": "lab-west"})
+    elif kind == "persistentvolumeclaims" and namespace == "tools":
+        for name, size, phase in (("db-data", "20Gi", "Bound"), ("exports", "5Gi", "Pending")):
+            status = {"phase": phase}
+            if phase == "Bound":
+                status["capacity"] = {"storage": size}
+            yield item(name, spec={"storageClassName": "local-path", "accessModes": ["ReadWriteOnce"],
+                                   "resources": {"requests": {"storage": size}}}, status=status)
+
 
 
 def workload(kind, namespace):
@@ -40,10 +144,39 @@ def workload(kind, namespace):
         "deployments": ("web", {"replicas": 1}, {"readyReplicas": 1}),
         "statefulsets": ("db", {"replicas": 1}, {"readyReplicas": 1}),
         "daemonsets": ("agent", {}, {"desiredNumberScheduled": 2, "numberReady": 2}),
-        "jobs": ("export", {}, {"succeeded": 1, "conditions": [{"type": "Complete", "status": "True"}]}),
+        "jobs": ("export", {"completions": 4}, {"succeeded": 4, "conditions": [{"type": "Complete", "status": "True"}]}),
         "cronjobs": ("backup", {"schedule": "0 3 * * *"}, {}),
     }[kind]
+    if kind in ("deployments", "statefulsets", "daemonsets"):
+        spec["template"] = {"spec": {"containers": [{"name": name, "image": f"example.invalid/{name}:1.2"}]}}
     return {"metadata": {"name": name, "namespace": namespace}, "spec": spec, "status": status}
+
+
+def workloads(kind, namespace):
+    yield workload(kind, namespace)
+    if namespace != "tools":
+        return
+    if kind == "deployments":
+        for name, desired, ready in (("api", 16, 16), ("collector", 12, 11), ("renderer", 12, 10)):
+            item = workload(kind, namespace)
+            item["metadata"]["name"] = name
+            item["spec"]["replicas"] = desired
+            item["spec"]["template"]["spec"]["containers"] = sample_container_specs(name)
+            item["status"]["readyReplicas"] = ready
+            yield item
+    elif kind in ("jobs", "cronjobs"):
+        item = workload(kind, namespace)
+        item["metadata"]["name"] = "cleanup"
+        if kind == "jobs":
+            item.update(spec={"completions": 2}, status={"active": 1, "succeeded": 1})
+        else:
+            item["spec"].update(schedule="0 0 * * 0", suspend=True)
+        yield item
+
+
+def sample_container_specs(group):
+    return next(item["spec"]["containers"] for item in sample_pods("tools")
+                if item["metadata"]["labels"]["app"] == group)
 
 
 class API(BaseHTTPRequestHandler):
@@ -52,6 +185,8 @@ class API(BaseHTTPRequestHandler):
         parts = path.split("/")
         namespace = parts[parts.index("namespaces") + 1] if "namespaces" in parts[:-1] else None
         namespaces = ["default", "tools", "monitoring"]
+        selected = [ns for ns in namespaces if namespace in (None, ns)]
+
         nodes = ["lab-node-01", "lab-node-02"]
         if path == "/api/v1/namespaces":
             items = [{"metadata": {"name": name}} for name in namespaces]
@@ -61,32 +196,40 @@ class API(BaseHTTPRequestHandler):
                                  "allocatable": {"cpu": "4", "memory": "8Gi"},
                                  "nodeInfo": {"kubeletVersion": "v1.34.0"}}} for name in nodes]
         elif path == "/apis/metrics.k8s.io/v1beta1/nodes":
-            items = [{"metadata": {"name": name}, "usage": {"cpu": cpu, "memory": memory}}
-                     for name, cpu, memory in zip(nodes, ["1200000000n", "800m"], ["3Gi", "2048Mi"])]
+            items = []
+            for name in nodes:
+                samples = [container["usage"] for ns in namespaces for item in sample_pods(ns)
+                           if item["spec"]["nodeName"] == name and item["status"]["phase"] == "Running"
+                           for container in metrics(item)["containers"]]
+                cpu = sum(int(usage["cpu"][:-1]) for usage in samples)
+                memory = sum(int(usage["memory"][:-2]) for usage in samples)
+                items.append({"metadata": {"name": name}, "usage": {"cpu": f"{cpu}m", "memory": f"{memory}Mi"}})
         elif parts[-1] in ("deployments", "statefulsets", "daemonsets", "jobs", "cronjobs"):
             selected = namespaces if parts[-1] == "deployments" else ["tools"]
-            items = [workload(parts[-1], ns) for ns in selected if namespace in (None, ns)]
-        elif path.startswith("/apis/metrics.k8s.io/") and path.endswith("/pods"):
-            items = [metrics(name, ns) for ns in namespaces if namespace in (None, ns)
-                     for name in ("web", "worker")]
+            items = [item for ns in selected if namespace in (None, ns) for item in workloads(parts[-1], ns)]
         elif path.endswith("/pods"):
-            items = [pod(name, ns, ready) for ns in namespaces if namespace in (None, ns)
-                     for name, ready in [("web", True), ("worker", False)]]
-        elif path.startswith("/apis/metrics.k8s.io/"):
-            data = metrics(parts[-1], parts[5])
+            pods = [item for ns in selected for item in sample_pods(ns)]
+            if path.startswith("/apis/metrics.k8s.io/"):
+                items = [metrics(item) for item in pods if item["status"]["phase"] == "Running"]
+            else:
+                items = pods
+        elif "/pods/" in path and not path.endswith("/log"):
+            item = next((item for ns in selected for item in sample_pods(ns)
+                         if item["metadata"]["name"] == parts[-1]), None)
+            if item is None:
+                self.send_error(404)
+                return
+            data = metrics(item) if path.startswith("/apis/metrics.k8s.io/") else item
             self.reply(json.dumps(data), "application/json")
             return
-        elif "/pods/" in path and not path.endswith("/log"):
-            self.reply(json.dumps(pod(parts[-1], namespace, parts[-1] == "web")), "application/json")
-            return
         elif path.endswith("/events"):
-            now = datetime.now(timezone.utc)
-            items = [{"metadata": {"name": "worker.1", "namespace": ns},
-                      "involvedObject": {"uid": f"{ns}-worker", "name": "worker", "kind": "Pod"},
-                      "lastTimestamp": (now - timedelta(minutes=i + 1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                      "type": "Warning", "reason": "BackOff", "count": 3,
-                      "message": "Back-off restarting failed container app"}
-                     for i, ns in enumerate(namespaces) if namespace in (None, ns)]
+            selector = parse_qs(urlsplit(self.path).query).get("fieldSelector", [""])[0]
+            items = list(events(item for ns in selected for item in sample_pods(ns)))
+            if selector == "type=Warning":
+                items = [item for item in items if item["type"] == "Warning"]
+            elif selector.startswith("involvedObject.uid="):
+                uid = selector.split("=", 1)[1]
+                items = [item for item in items if item["involvedObject"]["uid"] == uid]
         elif path.endswith("/log"):
             if "follow=true" in self.path:
                 self.send_response(200)
@@ -104,10 +247,8 @@ class API(BaseHTTPRequestHandler):
             else:
                 self.reply("Starting application\nListening on port 8080\n", "text/plain")
             return
-        elif path.endswith("/services"):
-            items = [{"metadata": {"name": "web", "namespace": ns},
-                      "spec": {"ports": [{"port": 80, "targetPort": 8080}]}}
-                     for ns in namespaces if namespace in (None, ns)]
+        elif parts[-1] in ("services", "ingresses", "configmaps", "persistentvolumeclaims"):
+            items = [item for ns in selected for item in resources(parts[-1], ns)]
         else:
             items = []
         self.reply(json.dumps({"items": items}), "application/json")

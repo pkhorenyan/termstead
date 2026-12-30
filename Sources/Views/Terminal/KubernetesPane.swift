@@ -186,7 +186,7 @@ struct KubernetesPane: View {
                                     }
                             }
                         }
-                        .frame(width: max(geometry.size.width, model.kind == .pods ? 1220 : 440))
+                        .frame(width: max(geometry.size.width, model.kind == .pods ? 1260 : 460))
                         .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true, includesHorizontal: true))
                     }
                 }
@@ -269,7 +269,7 @@ struct KubernetesPane: View {
                 containers(resource)
                 column(resource?.restarts, "Restarts", width: 58)
                 column(resource?.controller, "Controlled by", width: 128)
-                column(resource?.node, "Node", width: 102)
+                column(resource?.node, "Node", width: 116)
                 column(resource?.qos, "QoS", width: 80)
             } else if model.kind.namespaced && model.namespace == nil {
                 column(resource?.namespace, "Namespace", width: 112)
@@ -279,15 +279,15 @@ struct KubernetesPane: View {
                     StatusDot(color: podColor(resource, theme: theme))
                     Text(resource.status).foregroundStyle(podColor(resource, theme: theme))
                 }
-                .frame(width: 140, alignment: .leading)
+                .frame(width: 152, alignment: .leading)
                 .help(resource.status)
             } else {
-                column(resource?.status, "Status", width: 140)
+                column(resource?.status, "Status", width: 152)
             }
             column(resource?.age, "Age", width: 48)
         }
         .lineLimit(1)
-        .monospacedDigit()
+        .font(resource == nil ? .system(size: 13, weight: .medium) : SBFont.mono(12))
         .frame(maxWidth: .infinity)
     }
 
@@ -399,7 +399,7 @@ private struct KubernetesActions: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(resource.name).font(.system(size: 15, weight: .medium)).textSelection(.enabled)
+                Text(resource.name).font(SBFont.mono(13, .bold)).textSelection(.enabled)
                     .lineLimit(2).truncationMode(.middle).help(resource.name)
                 if dismiss != nil {
                     Button("Details") { dismiss?(); model.selected = resource }
