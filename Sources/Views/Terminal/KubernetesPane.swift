@@ -23,18 +23,20 @@ struct KubernetesPane: View {
     private struct LogTarget: Hashable {
         let pod: KubernetesResource
         let container: String?
+        let previous: Bool
 
         static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.pod.id == rhs.pod.id && lhs.container == rhs.container
+            lhs.pod.id == rhs.pod.id && lhs.container == rhs.container && lhs.previous == rhs.previous
         }
 
         func hash(into hasher: inout Hasher) {
             hasher.combine(pod.id)
             hasher.combine(container)
+            hasher.combine(previous)
         }
 
         var title: String {
-            [pod.name, container].compactMap { $0 }.joined(separator: " / ")
+            [pod.name, container, previous ? "Previous" : nil].compactMap { $0 }.joined(separator: " / ")
         }
     }
 
@@ -194,8 +196,12 @@ struct KubernetesPane: View {
     }
 
     private func openLogs(_ pod: KubernetesResource, _ container: String?) {
+        openLogs(pod, container, previous: false)
+    }
+
+    private func openLogs(_ pod: KubernetesResource, _ container: String?, previous: Bool) {
         model.selected = nil
-        let target = LogTarget(pod: pod, container: container)
+        let target = LogTarget(pod: pod, container: container, previous: previous)
         if !logTabs.contains(target) { logTabs.append(target) }
         activeLog = target
     }
@@ -281,7 +287,7 @@ struct KubernetesPane: View {
             ZStack {
                 ForEach(logTabs, id: \.self) { target in
                     KubernetesLogs(client: client, context: context.name, pod: target.pod,
-                                   container: target.container)
+                                   container: target.container, previousOnly: target.previous)
                         .opacity(activeLog == target ? 1 : 0)
                         .allowsHitTesting(activeLog == target)
                         .accessibilityHidden(activeLog != target)
@@ -334,7 +340,9 @@ struct KubernetesPane: View {
             .padding(.horizontal, 14).padding(.bottom, 10)
             Divider1(theme.border)
             if resource.kind == .pods {
-                PodDetailsView(client: client, context: context.name, pod: resource, revision: model.revision)
+                PodDetailsView(client: client, context: context.name, pod: resource, revision: model.revision) { failure in
+                    openLogs(resource, failure.id, previous: failure.previous)
+                }
             } else {
                 ResourceDetailsView(resource: resource, model: model, openLogs: openLogs)
             }
@@ -1068,7 +1076,9 @@ private struct KubernetesLogs: View {
     let pod: KubernetesResource
     let container: String?
     @State private var text = ""
-    @State private var previous = false
+    let previousOnly: Bool
+    @State private var showPrevious = false
+    private var previous: Bool { previousOnly || showPrevious }
     @State private var live = false
     @State private var paused = false
     @State private var search = ""
@@ -1087,9 +1097,13 @@ private struct KubernetesLogs: View {
             HStack {
                 SBTextField(text: $search, placeholder: "Filter log lines", font: .system(size: 13))
                 Spacer()
-                Toggle("Previous container", isOn: $previous)
-                    .help("Show logs from the previous run of this container in the same pod.")
-                    .onChange(of: previous) { live = false; paused = false }
+                if previousOnly {
+                    Text("Previous run").foregroundStyle(theme.textSecondary.color)
+                } else {
+                    Toggle("Previous container", isOn: $showPrevious)
+                        .help("Show logs from the previous run of this container in the same pod.")
+                        .onChange(of: previous) { live = false; paused = false }
+                }
                 Button(live ? "Pause" : paused ? "Resume" : "Live") {
                     paused = live
                     live.toggle()

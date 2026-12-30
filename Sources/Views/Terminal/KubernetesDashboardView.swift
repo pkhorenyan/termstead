@@ -70,7 +70,8 @@ struct KubernetesDashboardView: View {
                                 }
                             } label: {
                                 warningRow(warning)
-                                    .padding(8)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 14)
                                     .background(hoveredWarning == warning.id ? theme.selected.color : .clear,
                                                 in: RoundedRectangle(cornerRadius: 6))
                             }

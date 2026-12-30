@@ -6,6 +6,7 @@ struct PodDetailsView: View {
     let context: String
     let pod: KubernetesResource
     let revision: Int
+    let openFailureLogs: (KubernetesPodDetails.Failure) -> Void
     @State private var details: KubernetesPodDetails?
     @State private var error: String?
 
@@ -15,6 +16,24 @@ struct PodDetailsView: View {
                 if let error {
                     Text(error).foregroundStyle(theme.ansiRed.color)
                 } else if let details {
+                    ForEach(details.failures) { failure in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("\(failure.id) · \(failure.reason) · Exit \(failure.exitCode)",
+                                  systemImage: "exclamationmark.triangle")
+                                .font(SBFont.ui(14, .semibold))
+                                .foregroundStyle(theme.ansiYellow.color)
+                            if let finished = failure.finishedAt {
+                                Text(finished).font(SBFont.ui(13)).foregroundStyle(theme.textSecondary.color)
+                            }
+                            Button { openFailureLogs(failure) } label: {
+                                Label(failure.previous ? "Previous logs" : "Logs", systemImage: "doc.text")
+                            }
+                            .buttonStyle(SecondaryButtonStyle(theme: theme, height: 27, horizontalPadding: 8))
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.selected.color, in: RoundedRectangle(cornerRadius: 8))
+                    }
                     ForEach(details.sections) { section in
                         VStack(alignment: .leading, spacing: 8) {
                             Text(section.title)

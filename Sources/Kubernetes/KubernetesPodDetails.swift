@@ -12,6 +12,15 @@ struct KubernetesPodDetails: Hashable, Sendable {
         let value: String
     }
 
+    struct Failure: Identifiable, Hashable, Sendable {
+        let id: String
+        let reason: String
+        let exitCode: String
+        let finishedAt: String?
+        let previous: Bool
+    }
+
+    let failures: [Failure]
     let sections: [Section]
 
     init(pod: KubernetesResource, data: Data, events: Data? = nil, metrics: Data? = nil) throws {
@@ -24,6 +33,17 @@ struct KubernetesPodDetails: Hashable, Sendable {
         guard uid == pod.id else { throw KubernetesError.replacedPod }
 
         let spec = item.object("spec"), status = item.object("status")
+        failures = ["initContainerStatuses", "containerStatuses", "ephemeralContainerStatuses"]
+            .flatMap { status.objects($0) }
+            .compactMap { container in
+                let current = container.object("state").object("terminated")
+                let previous = current.isEmpty
+                let termination = previous ? container.object("lastState").object("terminated") : current
+                guard let name = container.string("name"), let code = termination.string("exitCode"),
+                      code != "0" else { return nil }
+                return Failure(id: name, reason: termination.string("reason") ?? "Error",
+                               exitCode: code, finishedAt: termination.string("finishedAt"), previous: previous)
+            }
         var groups: [Section] = []
         func section(_ id: String, _ title: String, _ rows: Rows) {
             if !rows.values.isEmpty { groups.append(Section(id: id, title: title, rows: rows.values)) }

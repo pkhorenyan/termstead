@@ -162,11 +162,13 @@ struct KubernetesTests {
             "ephemeralContainerStatuses":[{"name":"debug","state":{"running":{}}}],
             "containerStatuses":[{"name":"metrics","state":{"running":{}}},
                                  {"name":"web","state":{"waiting":{"reason":"CrashLoopBackOff"}},
-                                  "lastState":{"terminated":{"reason":"OOMKilled","exitCode":137}}}]
+                                  "lastState":{"terminated":{"reason":"OOMKilled","exitCode":137,"finishedAt":"2026-01-01T10:00:00Z"}}}]
           }
         }
         """.utf8)
         let details = try KubernetesPodDetails(pod: pod, data: data)
+        #expect(details.failures == [.init(id: "web", reason: "OOMKilled", exitCode: "137",
+                                          finishedAt: "2026-01-01T10:00:00Z", previous: true)])
         func value(_ section: String, _ label: String) -> String? {
             details.sections.first { $0.id == section }?.rows.first { $0.label == label }?.value
         }
@@ -177,7 +179,7 @@ struct KubernetesTests {
         #expect(value("init/init", "State") == "Terminated · exit 0")
         #expect(value("ephemeral/debug", "State") == "Running")
         #expect(value("container/web", "State") == "Waiting · CrashLoopBackOff")
-        #expect(value("container/web", "Last state") == "Terminated · OOMKilled · exit 137")
+        #expect(value("container/web", "Last state") == "Terminated · OOMKilled · exit 137 · finished 2026-01-01T10:00:00Z")
         #expect(value("container/web", "Requests") == "cpu=100m")
         #expect(value("container/web", "Limits") == "memory=512Mi")
         #expect(value("container/web", "Port") == "53/UDP")

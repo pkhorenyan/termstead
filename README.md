@@ -99,7 +99,9 @@
   CPU and memory usage, workloads and warnings. Choose a namespace above the list.
   Click the unhealthy pod count to filter the current namespace. Follow a pod's
   controller to its ReplicaSet and Deployment, or open its node to see usage
-  and list pods on that node. Use **View YAML** to search and copy a resource
+  and list pods on that node. Pod details show the last failed exit for each
+  affected container. Use **Previous logs** to open that run in a separate tab.
+  Use **View YAML** to search and copy a resource
   in a separate window. Move it by its title bar or press Escape to close it.
   Drag the divider to the right of a column heading to resize the column.
   Click a heading to sort, then click again to reverse the order. Right-click

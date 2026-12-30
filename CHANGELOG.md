@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Show failed container exits in Kubernetes pod details and open the affected container's logs directly.
+
 - Highlight Overview warnings on hover and open event details when no pod is linked.
 
 - Give all K8S resource tables row selection, action menus and resource-specific columns.

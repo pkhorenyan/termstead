@@ -45,10 +45,18 @@ def pod(name, namespace, ready):
     }
 
 
+def failed_run(reason, code):
+    finished = datetime.now(timezone.utc) - timedelta(minutes=2)
+    return {"terminated": {"reason": reason, "exitCode": code,
+                           "finishedAt": finished.strftime("%Y-%m-%dT%H:%M:%SZ")}}
+
+
 def sample_pods(namespace):
     offset = {"default": 12, "tools": 14, "monitoring": 16}[namespace]
     for index, name in enumerate(("web", "worker")):
         item = pod(name, namespace, name == "web")
+        if name == "worker":
+            item["status"]["containerStatuses"][0]["lastState"] = failed_run("Error", 1)
         item["status"]["podIP"] = f"10.42.0.{offset + index}"
         yield item
     if namespace != "tools":
@@ -88,6 +96,7 @@ def sample_pods(namespace):
                 status.pop("podIP")
             elif group == "collector" and index == 11:
                 current["state"] = {"waiting": {"reason": "CrashLoopBackOff"}}
+                current["lastState"] = failed_run("OOMKilled", 137)
             if "running" not in current["state"]:
                 current["ready"] = False
                 status["conditions"][0]["status"] = "False"
@@ -334,7 +343,9 @@ class API(BaseHTTPRequestHandler):
                 except (BrokenPipeError, ConnectionResetError):
                     pass
             elif "previous=true" in self.path:
-                self.reply("Previous container exited\n", "text/plain")
+                failure = {"worker": "Database connection timed out. Exiting with code 1.",
+                           "collector-11": "Memory limit exceeded. Process killed with exit code 137."}
+                self.reply(failure.get(parts[-2], "Previous container exited") + "\n", "text/plain")
             else:
                 query = parse_qs(urlsplit(self.path).query)
                 container = query.get("container", ["app"])[0]
