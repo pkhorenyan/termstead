@@ -25,10 +25,12 @@ struct PodDetailsView: View {
                             if let finished = failure.finishedAt {
                                 Text(finished).font(SBFont.ui(13)).foregroundStyle(theme.textSecondary.color)
                             }
-                            Button { openFailureLogs(failure) } label: {
-                                Label(failure.previous ? "Previous logs" : "Logs", systemImage: "doc.text")
+                            if !failure.previous || !pod.previousContainers.contains(failure.id) {
+                                Button { openFailureLogs(failure) } label: {
+                                    Label(failure.previous ? "Previous logs" : "Logs", systemImage: "doc.text")
+                                }
+                                .buttonStyle(SecondaryButtonStyle(theme: theme, height: 27, horizontalPadding: 8))
                             }
-                            .buttonStyle(SecondaryButtonStyle(theme: theme, height: 27, horizontalPadding: 8))
                         }
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)

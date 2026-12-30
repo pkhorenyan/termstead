@@ -124,6 +124,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     private(set) var podTarget: PodTarget?
     private(set) var backends: [Backend] = []
     private(set) var owner: Owner?
+    private(set) var reference: Owner?
     private(set) var isUnhealthy = false
     private(set) var desiredReplicas: Int?
     private(set) var paused = false
@@ -495,6 +496,9 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             status = "\(count) keys"
             detail = item["immutable"] as? Bool == true ? "Immutable" : ""
         case .persistentVolumeClaims:
+            if let volume = spec["volumeName"] as? String, !volume.isEmpty {
+                reference = Owner(kind: .persistentVolumes, name: volume, uid: nil)
+            }
             status = phase
             let capacity = state["capacity"] as? Object
             detail = [capacity?["storage"], spec["storageClassName"]].compactMap { $0 as? String }.joined(separator: " · ")
@@ -521,6 +525,12 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         case .horizontalPodAutoscalers:
             status = "\(state["currentReplicas"] ?? 0) / \(state["desiredReplicas"] ?? 0) replicas"
             let target = spec["scaleTargetRef"] as? Object
+            if let name = target?["name"] as? String, !name.isEmpty,
+               let kind = [KubernetesKind.deployments, .statefulSets, .replicaSets].first(where: {
+                   $0.singularTitle == target?["kind"] as? String
+               }), target?["apiVersion"] as? String == "apps/v1" {
+                reference = Owner(kind: kind, name: name, uid: nil)
+            }
             detail = [target?["kind"], target?["name"]].compactMap { $0 as? String }.joined(separator: "/")
         case .podDisruptionBudgets:
             status = "\(state["disruptionsAllowed"] ?? 0) allowed"
@@ -545,6 +555,13 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         case .roleBindings, .clusterRoleBindings:
             status = "\((item["subjects"] as? [Object] ?? []).count) subjects"
             let role = item["roleRef"] as? Object
+            if let name = role?["name"] as? String, !name.isEmpty {
+                if role?["kind"] as? String == "ClusterRole" {
+                    reference = Owner(kind: .clusterRoles, name: name, uid: nil)
+                } else if kind == .roleBindings, role?["kind"] as? String == "Role" {
+                    reference = Owner(kind: .roles, name: name, uid: nil)
+                }
+            }
             detail = [role?["kind"], role?["name"]].compactMap { $0 as? String }.joined(separator: "/")
         case .nodes:
             isUnhealthy = Self.health(item, isPod: false) == .unhealthy

@@ -191,7 +191,7 @@ def resources(kind, namespace):
         yield item("web-ingress", spec={"podSelector": {"matchLabels": {"app": "web"}},
                                         "policyTypes": ["Ingress"], "ingress": [{"ports": [{"port": 8080}]}]})
     elif kind == "horizontalpodautoscalers":
-        yield item("web", spec={"scaleTargetRef": {"kind": "Deployment", "name": "web"},
+        yield item("web", spec={"scaleTargetRef": {"apiVersion": "apps/v1", "kind": "Deployment", "name": "web"},
                                 "minReplicas": 1, "maxReplicas": 5,
                                 "metrics": [{"type": "Resource", "resource": {"name": "cpu",
                                              "target": {"type": "Utilization", "averageUtilization": 70}}}]},

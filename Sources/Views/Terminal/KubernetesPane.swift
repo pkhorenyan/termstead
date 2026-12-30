@@ -320,7 +320,9 @@ struct KubernetesPane: View {
     private func details(_ resource: KubernetesResource, client: KubernetesClient,
                          context: KubernetesContext) -> some View {
         VStack(spacing: 0) {
-            KubernetesActions(model: model, resource: resource, openShell: openShell, openLogs: openLogs)
+            KubernetesActions(model: model, resource: resource, openShell: openShell, openLogs: openLogs) { name in
+                openLogs(resource, name, previous: true)
+            }
             if let rollout = model.rollout, rollout.id == resource.id {
                 rolloutBar(rollout, showChildren: false)
             }
@@ -339,19 +341,17 @@ struct KubernetesPane: View {
                             .lineLimit(1).truncationMode(.middle)
                     }.help("Open node " + resource.node)
                 }
-                if resource.kind == .pods {
-                    Menu("Actions") { podActions(resource) }
-                        .menuStyle(.borderlessButton).fixedSize()
+                if let target = resource.reference {
+                    Button { openReference(target, from: resource) } label: {
+                        Label(target.kind.singularTitle + " · " + target.name, systemImage: "link")
+                            .lineLimit(1).truncationMode(.middle)
+                    }.help("Open " + target.kind.singularTitle + " " + target.name)
                 }
                 if resource.kind == .deployments {
                     Button("ReplicaSets") { model.showChildren(of: resource, kind: .replicaSets) }
                 }
                 if resource.kind.isController {
                     controllerChildren(resource)
-                    if !resource.workloadActions.isEmpty {
-                        Menu("Actions") { workloadActions(resource) }
-                            .menuStyle(.borderlessButton).fixedSize()
-                    }
                 }
                 if resource.kind == .nodes {
                     Button("Pods on this node") { model.showPods(on: resource.name) }
@@ -361,6 +361,14 @@ struct KubernetesPane: View {
             }
             .buttonStyle(SecondaryButtonStyle(theme: theme, height: 27, horizontalPadding: 8))
             .padding(.horizontal, 14).padding(.bottom, 10)
+            if !resource.workloadActions.isEmpty {
+                HStack(spacing: 8) {
+                    workloadActions(resource)
+                    Spacer()
+                }
+                .buttonStyle(SecondaryButtonStyle(theme: theme, height: 27, horizontalPadding: 8))
+                .padding(.horizontal, 14).padding(.bottom, 10)
+            }
             Divider1(theme.border)
             if resource.kind == .pods {
                 PodDetailsView(client: client, context: context.name, pod: resource, revision: model.revision) { failure in
@@ -376,6 +384,10 @@ struct KubernetesPane: View {
         .overlay(alignment: .leading) { Divider1(theme.borderStrong, vertical: true) }
         .shadow(color: .black.opacity(0.24), radius: 12, x: -5)
 
+    }
+
+    private func openReference(_ target: KubernetesResource.Owner, from resource: KubernetesResource) {
+        model.openRelated(target.kind, name: target.name, namespace: target.kind.namespaced ? resource.namespace : nil)
     }
 
     private func workloadActions(_ resource: KubernetesResource) -> some View {
@@ -596,6 +608,9 @@ struct KubernetesPane: View {
     private func resourceMenu(_ resource: KubernetesResource) -> some View {
         Button("Details") { model.selected = resource }
         Button("View YAML") { model.showManifest(resource, theme: theme) }
+        if let target = resource.reference {
+            Button("Open " + target.kind.singularTitle) { openReference(target, from: resource) }
+        }
         if resource.kind.isController {
             Divider()
             controllerChildren(resource)
@@ -900,7 +915,7 @@ struct KubernetesNavigation: View {
                     ForEach(group.kinds) { kind in
                         navRow(kind.title, selected: !model.showsDashboard && kind == model.kind) {
                             model.selectKind(kind)
-                        }.padding(.leading, 12)
+                        }.padding(.leading, 24)
                     }
                 }
             }
@@ -948,6 +963,7 @@ private struct KubernetesActions: View {
     let resource: KubernetesResource
     let openShell: (KubernetesCommand, String) -> Void
     let openLogs: (KubernetesResource, String?) -> Void
+    let openPrevious: (String) -> Void
     @State private var container = ""
 
     var body: some View {
@@ -996,8 +1012,23 @@ private struct KubernetesActions: View {
                         Label("Forward Port…", systemImage: "arrow.left.arrow.right")
                     }
                 }
+                if resource.kind == .pods {
+                    Spacer()
+                    Button(role: .destructive) { model.pendingPodDeletion = resource } label: {
+                        Label("Delete…", systemImage: "trash").foregroundStyle(theme.ansiRed.color)
+                    }
+                    .disabled(!resource.canDeletePod || model.deletingPod)
+                    .help("Delete Pod")
+                }
             }
-            .buttonStyle(SecondaryButtonStyle(theme: theme))
+            .buttonStyle(SecondaryButtonStyle(theme: theme, horizontalPadding: 8))
+            if resource.kind == .pods && resource.previousContainers.contains(container) {
+                Button { openPrevious(container) } label: {
+                    Label("Previous Logs · " + container, systemImage: "clock.arrow.circlepath")
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                .buttonStyle(SecondaryButtonStyle(theme: theme, height: 27, horizontalPadding: 8))
+            }
         }
         .padding(14)
         .onAppear {

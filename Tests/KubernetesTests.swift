@@ -11,6 +11,28 @@ struct KubernetesTests {
         #expect(KubernetesKind.resourceQuotas.namespaced)
     }
 
+    @Test func resourceLinksRespectKindAndScope() throws {
+        func target(_ kind: KubernetesKind, _ fields: String) throws -> KubernetesResource.Owner? {
+            let data = Data("""
+            {"items":[{"metadata":{"namespace":"tools","name":"source"},\(fields)}]}
+            """.utf8)
+            return try KubernetesResource.parseList(data, kind: kind).first?.reference
+        }
+        let hpa = #""spec":{"scaleTargetRef":{"apiVersion":"apps/v1","kind":"Deployment","name":"web"}}"#
+        #expect(try target(.horizontalPodAutoscalers, hpa) == .init(kind: .deployments, name: "web", uid: nil))
+        #expect(try target(.horizontalPodAutoscalers, hpa.replacingOccurrences(of: "apps/v1", with: "custom/v1")) == nil)
+        #expect(try target(.persistentVolumeClaims, #""spec":{"volumeName":"pv-db"}"#)
+                == .init(kind: .persistentVolumes, name: "pv-db", uid: nil))
+        #expect(try target(.persistentVolumeClaims, #""spec":{"volumeName":""}"#) == nil)
+        let role = #""roleRef":{"kind":"Role","name":"reader"}"#
+        #expect(try target(.roleBindings, role) == .init(kind: .roles, name: "reader", uid: nil))
+        #expect(try target(.clusterRoleBindings, role) == nil)
+        let clusterRole = #""roleRef":{"kind":"ClusterRole","name":"reader"}"#
+        for kind in [KubernetesKind.roleBindings, .clusterRoleBindings] {
+            #expect(try target(kind, clusterRole) == .init(kind: .clusterRoles, name: "reader", uid: nil))
+        }
+    }
+
     @Test func podDeletionRequiresServerIdentity() throws {
         let data = Data("""
         {"items":[{"metadata":{"namespace":"tools","name":"worker","uid":"original"}},
