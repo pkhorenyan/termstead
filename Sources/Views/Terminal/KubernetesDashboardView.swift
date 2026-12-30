@@ -71,9 +71,12 @@ struct KubernetesDashboardView: View {
                             } label: {
                                 warningRow(warning)
                                     .padding(.horizontal, 8)
-                                    .padding(.vertical, 14)
-                                    .background(hoveredWarning == warning.id ? theme.selected.color : .clear,
-                                                in: RoundedRectangle(cornerRadius: 6))
+                                    .padding(.vertical, 8)
+                                    .background {
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .fill(hoveredWarning == warning.id ? theme.selected.color : .clear)
+                                            .padding(.vertical, -6)
+                                    }
                             }
                             .buttonStyle(.plain)
                             .help(warning.podTarget.map { "Open " + $0.namespace + "/" + $0.name } ?? "Open event")
