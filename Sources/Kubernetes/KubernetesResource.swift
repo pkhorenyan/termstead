@@ -62,6 +62,12 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     private(set) var podTarget: PodTarget?
     private(set) var owner: Owner?
     private(set) var isUnhealthy = false
+    private(set) var desiredReplicas: Int?
+    private(set) var deploymentPaused = false
+    private(set) var rollout = ""
+    private(set) var rolloutFinished = false
+    private var resourceVersion: String?
+    private var hasTemplateAnnotations = false
 
     struct Owner: Hashable, Sendable {
         let kind: KubernetesKind
@@ -247,6 +253,35 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             let template = spec["template"] as? Object
             let pod = template?["spec"] as? Object
             detail = (pod?["containers"] as? [Object] ?? []).compactMap { $0["image"] as? String }.joined(separator: ", ")
+            if kind == .deployments {
+                desiredReplicas = desired
+                deploymentPaused = spec["paused"] as? Bool == true
+                resourceVersion = metadata["resourceVersion"] as? String
+                hasTemplateAnnotations = (template?["metadata"] as? Object)?["annotations"] is Object
+                let updated = state["updatedReplicas"] as? Int ?? 0
+                let counts = "\(updated)/\(desired) updated · \(status)"
+                let generation = metadata["generation"] as? Int ?? 0
+                let observed = state["observedGeneration"] as? Int ?? 0
+                if deploymentPaused {
+                    rollout = "Paused · " + counts
+                    rolloutFinished = true
+                } else if generation == 0 || observed < generation {
+                    // Counts and failure conditions may still describe the previous revision.
+                    rollout = "Waiting for controller · " + counts
+                } else if conditions.contains(where: {
+                    ($0["type"] as? String == "Progressing" && $0["status"] as? String == "False") ||
+                    ($0["type"] as? String == "ReplicaFailure" && $0["status"] as? String == "True")
+                }) {
+                    rollout = "Failed · " + counts
+                    rolloutFinished = true
+                } else if updated == desired, ready == desired, (state["replicas"] as? Int ?? 0) == desired,
+                          (state["availableReplicas"] as? Int ?? 0) == desired {
+                    rollout = "Complete · " + counts
+                    rolloutFinished = true
+                } else {
+                    rollout = "In progress · " + counts
+                }
+            }
         case .jobs:
             let succeeded = state["succeeded"] as? Int ?? 0
             let desired = spec["completions"] as? Int ?? 1
@@ -426,7 +461,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
 
     private static func age(of timestamp: String?, now: Date) -> (String, Int?) {
         guard let timestamp, let date = (try? Date(timestamp, strategy: .iso8601))
-            ?? (try? Date(timestamp, strategy: .iso8601.time(includingFractionalSeconds: true))) else { return ("—", nil) }
+            ?? (try? Date(timestamp, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) else { return ("—", nil) }
         let seconds = max(0, Int(now.timeIntervalSince(date)))
         switch seconds {
         case 0..<60: return ("\(seconds)s", seconds)
@@ -438,6 +473,44 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
 }
 
 extension KubernetesResource {
+    func deploymentPatch(replicas: Int?) throws -> String {
+        guard kind == .deployments, let uid, !uid.isEmpty, let resourceVersion, !resourceVersion.isEmpty else {
+            throw KubernetesError.invalidTarget
+        }
+        // JSON Patch tests and the write run atomically, including if the name was reused.
+        var patch: [Object] = [
+            ["op": "test", "path": "/metadata/uid", "value": uid],
+            ["op": "test", "path": "/metadata/resourceVersion", "value": resourceVersion]
+        ]
+        if let replicas {
+            guard replicas >= 0, Int32(exactly: replicas) != nil else { throw KubernetesError.invalidTarget }
+            patch.append(["op": "add", "path": "/spec/replicas", "value": replicas])
+        } else {
+            guard !deploymentPaused else { throw KubernetesError.pausedDeployment }
+            let annotations = "/spec/template/metadata/annotations"
+            if !hasTemplateAnnotations {
+                patch.append(["op": "add", "path": annotations, "value": Object()])
+            }
+            let timestamp = Date().ISO8601Format(.init(includingFractionalSeconds: true))
+            patch.append(["op": "add", "path": annotations + "/kubectl.kubernetes.io~1restartedAt", "value": timestamp])
+        }
+        // kubectl parses the patch as YAML before sending JSON to the API.
+        let data = try JSONSerialization.data(withJSONObject: patch, options: [.withoutEscapingSlashes])
+        guard data.count <= 16 * 1024 else { throw KubernetesError.tooLarge }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    func deploymentResponse(_ data: Data) throws -> KubernetesResource {
+        guard kind == .deployments, let uid, !uid.isEmpty,
+              let item = try? JSONSerialization.jsonObject(with: data) as? Object,
+              item["kind"] as? String == "Deployment", item["apiVersion"] as? String == "apps/v1",
+              let metadata = item["metadata"] as? Object, metadata["name"] as? String == name,
+              metadata["namespace"] as? String == namespace, let currentUID = metadata["uid"] as? String,
+              !currentUID.isEmpty else { throw KubernetesError.invalidResponse }
+        guard currentUID == uid else { throw KubernetesError.replacedResource }
+        return try KubernetesResource(item, kind: .deployments, now: Date(), usage: [:])
+    }
+
     func manifest(_ data: Data) throws -> String {
         guard data.count <= 4 * 1024 * 1024 else { throw KubernetesError.tooLarge }
         guard let item = try? JSONSerialization.jsonObject(with: data) as? Object,

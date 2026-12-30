@@ -23,6 +23,8 @@ enum KubernetesError: String, LocalizedError {
     case invalidResponse = "The Kubernetes API returned an invalid response."
     case replacedPod = "This pod has been replaced. Refresh the pod list and select it again."
     case replacedResource = "This resource has been replaced. Refresh the list and select it again."
+    case pausedDeployment = "Resume this deployment before restarting it."
+    case updateRejected = "The resource changed or the request was rejected. Refresh the resource and try again."
     case tooLarge = "Kubernetes data exceeds the size limit. Try a smaller configuration or namespace."
 
     var errorDescription: String? { rawValue }
@@ -30,6 +32,9 @@ enum KubernetesError: String, LocalizedError {
     static func requestError(_ message: String) -> KubernetesError {
         if message.contains("(Forbidden)") { return .forbidden }
         if message.contains("(Unauthorized)") || message.contains("You must be logged in") { return .unauthorized }
+        if message.contains("(Conflict)") || message.contains("(Invalid)") || message.contains("The request is invalid") {
+            return .updateRejected
+        }
         return .requestFailed
     }
 }
@@ -353,6 +358,26 @@ final class KubernetesClient: Sendable {
         return try await resource.relatedResources(kind: kind) { target, namespace in
             try await resources(target, context: context, namespace: namespace)
         }
+    }
+
+    func updateDeployment(_ resource: KubernetesResource, context: String,
+                          replicas: Int?) async throws -> KubernetesResource {
+        try validate(resource, container: nil)
+        let patch = try resource.deploymentPatch(replicas: replicas)
+        let request = try command(["patch", "deployments.apps", resource.name, "--namespace=\(resource.namespace)",
+                                   "--type=json", "--patch=\(patch)", "--request-timeout=20s", "-o=json"], context: context)
+        let data = try await request.run(failure: .requestFailed)
+        try Task.checkCancellation()
+        return try resource.deploymentResponse(data)
+    }
+
+    func deployment(_ resource: KubernetesResource, context: String) async throws -> KubernetesResource {
+        guard resource.kind == .deployments else { throw KubernetesError.invalidTarget }
+        try validate(resource, container: nil)
+        let path = "\(resource.kind.api)/namespaces/\(resource.namespace)/deployments/\(resource.name)"
+        let data = try await get(path, context: context, timeout: 10)
+        try Task.checkCancellation()
+        return try resource.deploymentResponse(data)
     }
 
     private func validate(_ resource: KubernetesResource, container: String?) throws {

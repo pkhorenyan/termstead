@@ -108,8 +108,10 @@
   and memory usage when the Metrics API is available. Read pod logs, open
   a container shell in a new tab or forward a local port. Use **Ports** to
   check status, open a web service in the browser, copy the local address or
-  stop forwarding. From a Deployment,
-  open its ReplicaSets or pods across revisions. Drag the top edge of the logs
+  stop forwarding. From a Deployment, open its ReplicaSets or pods across
+  revisions. Confirm **Restart** or **Scale** after checking the cluster,
+  namespace and name. The rollout bar tracks updated and ready replicas.
+  Drag the top edge of the logs
   panel to resize it. Each pod and container opens in its own read-only
   terminal tab. Drag log tabs to reorder them. Click an underlined namespace
   to filter the list. Termstead includes kubectl.

@@ -298,6 +298,79 @@ struct KubernetesTests {
         ])
     }
 
+    private func deploymentData(paused: Bool = false, annotated: Bool = false, status: String = "{}") -> Data {
+        let metadata = annotated ? #"{"annotations":{"keep":"original"}}"# : "{}"
+        return Data("""
+        {"apiVersion":"apps/v1","kind":"Deployment",
+         "metadata":{"name":"api","namespace":"tools","uid":"d1","resourceVersion":"42","generation":8},
+         "spec":{"replicas":2,"paused":\(paused),"template":{"metadata":\(metadata)}},"status":\(status)}
+        """.utf8)
+    }
+
+    private func deployment(_ data: Data) throws -> KubernetesResource {
+        let list = Data(#"{"items":["#.utf8) + data + Data("]}".utf8)
+        return try #require(KubernetesResource.parseList(list, kind: .deployments).first)
+    }
+
+    @Test func deploymentPatchesCheckIdentityAndVersionAndPreserveAnnotations() throws {
+        func operations(_ resource: KubernetesResource, replicas: Int?) throws -> [[String: Any]] {
+            let patch = try resource.deploymentPatch(replicas: replicas)
+            #expect(!patch.contains("\\/"))
+            return try #require(JSONSerialization.jsonObject(with: Data(patch.utf8)) as? [[String: Any]])
+        }
+        let resource = try deployment(deploymentData(annotated: true))
+        let scale = try operations(resource, replicas: 0)
+        #expect(scale.compactMap { $0["op"] as? String } == ["test", "test", "add"])
+        #expect(scale.compactMap { $0["path"] as? String } == [
+            "/metadata/uid", "/metadata/resourceVersion", "/spec/replicas"
+        ])
+        #expect(scale.first?["value"] as? String == "d1")
+        #expect(scale.dropFirst().first?["value"] as? String == "42")
+        #expect(scale.last?["value"] as? Int == 0)
+        #expect(throws: KubernetesError.invalidTarget) { try resource.deploymentPatch(replicas: -1) }
+        #expect(throws: KubernetesError.invalidTarget) { try resource.deploymentPatch(replicas: Int.max) }
+        let restart = try operations(resource, replicas: nil)
+        let timestamp = try #require(restart.last?["value"] as? String)
+        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        #expect((try? Date(timestamp, strategy: format)) != nil)
+        #expect(restart.compactMap { $0["path"] as? String } == [
+            "/metadata/uid", "/metadata/resourceVersion", "/spec/template/metadata/annotations/kubectl.kubernetes.io~1restartedAt"
+        ])
+        let unannotated = try deployment(deploymentData())
+        let create = try operations(unannotated, replicas: nil)
+        #expect(create.dropLast().last?["path"] as? String == "/spec/template/metadata/annotations")
+        let paused = try deployment(deploymentData(paused: true))
+        #expect(paused.deploymentPaused && paused.rolloutFinished)
+        #expect(throws: KubernetesError.pausedDeployment) { try paused.deploymentPatch(replicas: nil) }
+        #expect(try operations(paused, replicas: 3).last?["value"] as? Int == 3)
+    }
+
+    @Test func rolloutWaitsForCurrentGenerationAndAllRevisionsToConverge() throws {
+        let resource = try deployment(deploymentData())
+        let complete = #"{"observedGeneration":8,"updatedReplicas":2,"readyReplicas":2,"availableReplicas":2,"replicas":2}"#
+        let old = complete.replacingOccurrences(of: "8", with: "7")
+        let surge = complete.replacingOccurrences(of: #""replicas":2"#, with: #""replicas":3"#)
+        for state in [old, surge] {
+            let pending = try resource.deploymentResponse(deploymentData(status: state))
+            #expect(!pending.rolloutFinished)
+        }
+        let done = try resource.deploymentResponse(deploymentData(status: complete))
+        #expect(done.rolloutFinished)
+        #expect(done.desiredReplicas == 2)
+        #expect(done.rollout == "Complete · 2/2 updated · 2/2 ready")
+        let failure = #"{"observedGeneration":8,"conditions":[{"type":"Progressing","status":"False","reason":"ProgressDeadlineExceeded"}]}"#
+        let failed = try resource.deploymentResponse(deploymentData(status: failure))
+        #expect(failed.rolloutFinished && failed.rollout.hasPrefix("Failed"))
+        let input = String(decoding: deploymentData(), as: UTF8.self)
+        let replaced = Data(input.replacingOccurrences(of: "d1", with: "d2").utf8)
+        #expect(throws: KubernetesError.replacedResource) { try resource.deploymentResponse(replaced) }
+        let unrelated = Data(input.replacingOccurrences(of: "tools", with: "other").utf8)
+        #expect(throws: KubernetesError.invalidResponse) { try resource.deploymentResponse(unrelated) }
+        let stale = KubernetesError.requestError("Error from server (Conflict): private data")
+        #expect(stale == .updateRejected)
+        #expect(!stale.localizedDescription.contains("private data"))
+    }
+
     @Test func dashboardAggregatesClusterHealthAndOrdersWarningsByLatestOccurrence() {
         let nodes = Data("""
         {"items":[

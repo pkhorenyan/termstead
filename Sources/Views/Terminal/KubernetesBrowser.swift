@@ -48,12 +48,70 @@ final class KubernetesBrowser {
     }
     var checkedPods: Set<String> = []
     @ObservationIgnored var manifestWindow: ManifestWindow?
+    struct DeploymentChange {
+        let resource: KubernetesResource
+        let scaling: Bool
+    }
+
+    var deploymentChange: DeploymentChange?
+    private(set) var rollout: KubernetesResource?
+    private(set) var rolloutMessage: String?
+    private(set) var updatingDeployment = false
+    @ObservationIgnored private var rolloutTask: Task<Void, Never>?
+
+    func dismissRollout() {
+        rolloutTask?.cancel()
+        rolloutTask = nil
+        rollout = nil
+        rolloutMessage = nil
+        updatingDeployment = false
+    }
+
+    func updateDeployment(_ resource: KubernetesResource, replicas: Int?) {
+        guard let client, let context, !updatingDeployment, deploymentChange?.resource == resource else { return }
+        guard deploymentChange?.scaling == (replicas != nil) else { return }
+        deploymentChange = nil
+        updatingDeployment = true
+        rollout = resource
+        rolloutMessage = replicas == nil ? "Restarting…" : "Scaling…"
+        rolloutTask = Task { [weak self] in
+            do {
+                var current = try await client.updateDeployment(resource, context: context.name, replicas: replicas)
+                for attempt in 0...120 {
+                    guard !Task.isCancelled, let self else { return }
+                    self.rollout = current
+                    self.rolloutMessage = nil
+                    if self.kind == .deployments, let index = self.resources.firstIndex(where: { $0.id == current.id }) {
+                        self.resources[index] = current
+                        if self.selected?.id == current.id { self.selected = current }
+                    }
+                    if current.rolloutFinished {
+                        self.updatingDeployment = false
+                        return
+                    }
+                    if attempt == 120 {
+                        self.rolloutMessage = "Tracking timed out · " + current.rollout
+                        self.updatingDeployment = false
+                        return
+                    }
+                    try await Task.sleep(for: .seconds(2))
+                    current = try await client.deployment(current, context: context.name)
+                }
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.rolloutMessage = error.localizedDescription
+                self.updatingDeployment = false
+            }
+        }
+    }
+
     var showForwards = false
     var portPod: KubernetesResource?
     var selected: KubernetesResource?
 
     func dismissTopPanel() -> Bool {
-        if showForwards { showForwards = false }
+        if deploymentChange != nil { deploymentChange = nil }
+        else if showForwards { showForwards = false }
         else if portPod != nil { portPod = nil }
         else if selected != nil { selected = nil }
         else { return false }
@@ -95,6 +153,7 @@ final class KubernetesBrowser {
 
     func selectContext(_ value: KubernetesContext) {
         guard let client else { return }
+        dismissRollout()
         context = value
         namespaces = [value.namespace]
         namespace = value.namespace
@@ -155,6 +214,7 @@ final class KubernetesBrowser {
             selected = nil
             manifestWindow?.close()
             portPod = nil
+            deploymentChange = nil
             scrollTarget = nil
             dashboard = nil
             updatedAt = nil
@@ -220,6 +280,8 @@ final class KubernetesBrowser {
     }
 
     func close() {
+        dismissRollout()
+        deploymentChange = nil
         manifestWindow?.close()
         request?.cancel()
         namespaceRequest?.cancel()

@@ -79,6 +79,7 @@ struct IconButtonStyle: ButtonStyle {
     var size: CGSize = CGSize(width: 22, height: 22)
     var cornerRadius: CGFloat = 6
     var bordered: Bool = false
+    var highlightsOnHover = false
     var borderColor: RGB?
 
     func makeBody(configuration: Configuration) -> some View {
@@ -95,7 +96,7 @@ struct IconButtonStyle: ButtonStyle {
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .modifier(TitlebarHover(theme: theme, width: nil, height: nil, enabled: bordered))
+            .modifier(TitlebarHover(theme: theme, width: nil, height: nil, enabled: bordered || highlightsOnHover))
     }
 }
 

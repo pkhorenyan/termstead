@@ -63,6 +63,9 @@ struct KubernetesPane: View {
             if let client = model.client, let context = model.context {
                 VStack(spacing: 0) {
                     toolbar(context)
+                    if let rollout = model.rollout, model.selected == nil {
+                        rolloutBar(rollout)
+                    }
                     Divider()
                     if model.showsDashboard {
                         KubernetesDashboardView(model: model)
@@ -96,7 +99,11 @@ struct KubernetesPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.chrome.color)
         .overlay {
-            if model.showForwards {
+            if let change = model.deploymentChange, let context = model.context {
+                SwiftUI.Color.black.opacity(0.35).onTapGesture { model.deploymentChange = nil }
+                DeploymentConfirmation(model: model, change: change, context: context)
+                    .id(change.resource.id)
+            } else if model.showForwards {
                 SwiftUI.Color.black.opacity(0.35).onTapGesture { model.showForwards = false }
                 VStack(alignment: .trailing, spacing: 0) {
                     ScrollView {
@@ -116,7 +123,7 @@ struct KubernetesPane: View {
                                             }
                                         } label: { Image(systemName: "arrow.up.right.square") }
                                         .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 30, height: 30),
-                                                                     bordered: true))
+                                                                     highlightsOnHover: true))
                                         .help("Open " + url.absoluteString + " in Browser")
                                         .accessibilityLabel("Open in Browser")
                                     }
@@ -125,7 +132,7 @@ struct KubernetesPane: View {
                                         NSPasteboard.general.setString(item.address, forType: .string)
                                     } label: { Image(systemName: "doc.on.doc") }
                                     .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 30, height: 30),
-                                                                 bordered: true))
+                                                                 highlightsOnHover: true))
                                     .help("Copy local address")
                                     .accessibilityLabel("Copy local address")
                                     Button("Stop") { model.stop(item) }
@@ -239,7 +246,7 @@ struct KubernetesPane: View {
                             Button { closeLog(target) } label: {
                                 Image(systemName: "xmark").font(.system(size: 10))
                             }
-                            .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 17, height: 17), bordered: true))
+                            .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 17, height: 17), highlightsOnHover: true))
                             .accessibilityLabel("Close logs for " + target.title)
                         }
                         .padding(.trailing, 10).frame(height: 27)
@@ -273,6 +280,9 @@ struct KubernetesPane: View {
                          context: KubernetesContext) -> some View {
         VStack(spacing: 0) {
             KubernetesActions(model: model, resource: resource, openShell: openShell, openLogs: openLogs)
+            if let rollout = model.rollout {
+                rolloutBar(rollout)
+            }
             HStack(spacing: 8) {
                 if let owner = resource.owner {
                     Button(owner.name) {
@@ -284,6 +294,10 @@ struct KubernetesPane: View {
                 }
                 if resource.kind == .deployments {
                     Button("ReplicaSets") { model.showChildren(of: resource, kind: .replicaSets) }
+                    Button("Restart…") { model.deploymentChange = .init(resource: resource, scaling: false) }
+                        .disabled(model.updatingDeployment || resource.deploymentPaused)
+                    Button("Scale…") { model.deploymentChange = .init(resource: resource, scaling: true) }
+                        .disabled(model.updatingDeployment || resource.desiredReplicas == nil)
                 }
                 if resource.kind == .deployments || resource.kind == .replicaSets {
                     Button("Pods") { model.showChildren(of: resource, kind: .pods) }
@@ -309,6 +323,24 @@ struct KubernetesPane: View {
         .overlay(alignment: .leading) { Divider1(theme.borderStrong, vertical: true) }
         .shadow(color: .black.opacity(0.24), radius: 12, x: -5)
 
+    }
+
+    private func rolloutBar(_ resource: KubernetesResource) -> some View {
+        HStack(spacing: 10) {
+            if model.updatingDeployment { ProgressView().controlSize(.small) }
+            Text(resource.name).font(SBFont.ui(13, .semibold)).lineLimit(1)
+            Text(model.rolloutMessage ?? resource.rollout)
+                .foregroundStyle(theme.textSecondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Pods") { model.showChildren(of: resource, kind: .pods) }
+                .buttonStyle(SecondaryButtonStyle(theme: theme, height: 26))
+            Button { model.dismissRollout() } label: { Image(systemName: "xmark") }
+                .buttonStyle(IconButtonStyle(theme: theme, highlightsOnHover: true))
+                .help("Dismiss rollout status")
+                .disabled(model.updatingDeployment)
+        }
+        .padding(.horizontal, 14).padding(.bottom, 10)
     }
 
     private func toolbar(_ context: KubernetesContext) -> some View {
@@ -353,12 +385,12 @@ struct KubernetesPane: View {
                     Image(systemName: "timer")
                         .foregroundStyle(model.autoRefresh ? theme.accent.color : theme.textSecondary.color)
                 }
-                .buttonStyle(IconButtonStyle(theme: theme, bordered: true))
+                .buttonStyle(IconButtonStyle(theme: theme, highlightsOnHover: true))
                 .help(model.autoRefresh ? "Stop auto-refresh" : "Auto-refresh every 30 seconds")
                 .accessibilityLabel("Auto-refresh every 30 seconds")
                 .accessibilityValue(model.autoRefresh ? "On" : "Off")
                 Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(IconButtonStyle(theme: theme, bordered: true)).help("Refresh")
+                    .buttonStyle(IconButtonStyle(theme: theme, highlightsOnHover: true)).help("Refresh")
             }
             if !model.showsDashboard || !model.forwards.isEmpty {
                 HStack {
@@ -466,10 +498,6 @@ struct KubernetesPane: View {
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .modifier(TitlebarHover(theme: theme, width: nil, height: nil))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 6).strokeBorder(theme.borderStronger.color)
-                            .allowsHitTesting(false)
-                    }
                     .fixedSize()
                     .help("Pod actions")
                     .accessibilityLabel("Pod actions")
@@ -492,6 +520,13 @@ struct KubernetesPane: View {
     private func resourceMenu(_ resource: KubernetesResource) -> some View {
         Button("Details") { model.selected = resource }
         Button("View YAML") { model.showManifest(resource, theme: theme) }
+        if resource.kind == .deployments {
+            Divider()
+            Button("Restart…") { model.deploymentChange = .init(resource: resource, scaling: false) }
+                .disabled(model.updatingDeployment || resource.deploymentPaused)
+            Button("Scale…") { model.deploymentChange = .init(resource: resource, scaling: true) }
+                .disabled(model.updatingDeployment || resource.desiredReplicas == nil)
+        }
         if resource.kind == .pods {
             Divider()
             if resource.containers.count > 1 {
@@ -764,7 +799,7 @@ private struct KubernetesActions: View {
                     .lineLimit(2).truncationMode(.middle).help(resource.name)
                 Spacer()
                 Button { model.selected = nil } label: { Image(systemName: "xmark") }
-                    .buttonStyle(IconButtonStyle(theme: theme, bordered: true))
+                    .buttonStyle(IconButtonStyle(theme: theme, highlightsOnHover: true))
                     .accessibilityLabel("Close details")
                     .help("Close details")
             }
@@ -822,6 +857,63 @@ private func openPodShell(_ model: KubernetesBrowser, _ resource: KubernetesReso
         let title = [context.name, resource.namespace + "/" + resource.name, container].compactMap { $0 }
         openShell(command, title.joined(separator: " · "))
     } catch { model.operationError = error.localizedDescription }
+}
+
+private struct DeploymentConfirmation: View {
+    @Environment(\.theme) private var theme
+    let model: KubernetesBrowser
+    let change: KubernetesBrowser.DeploymentChange
+    let context: KubernetesContext
+    @State private var count = ""
+
+    private var replicas: Int? {
+        guard let value = Int(count), (0...Int(Int32.max)).contains(value),
+              value != change.resource.desiredReplicas else { return nil }
+        return value
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(change.scaling ? "Scale Deployment" : "Restart Deployment")
+                .font(SBFont.ui(16, .semibold))
+            Text(context.cluster + " · " + context.name)
+                .foregroundStyle(theme.textSecondary.color)
+            Text(change.resource.namespace + "/" + change.resource.name)
+                .font(SBFont.ui(14, .semibold))
+            if change.scaling {
+                FormField(label: "Replicas") {
+                    SBTextField(text: $count, placeholder: "0", font: SBFont.mono(13))
+                }
+                if let current = change.resource.desiredReplicas {
+                    if let replicas {
+                        Text("Replicas will change from \(current) to \(replicas).")
+                        if replicas == 0 { Text("All pods in this Deployment will stop.").foregroundStyle(theme.ansiYellow.color) }
+                    } else {
+                        Text("Current replicas: \(current). Enter a different count from 0 to 2147483647.")
+                            .foregroundStyle(theme.textSecondary.color)
+                    }
+                }
+            } else {
+                Text("Kubernetes will replace the pods using the Deployment’s update strategy.")
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { model.deploymentChange = nil }
+                    .keyboardShortcut(.cancelAction)
+                    .buttonStyle(SecondaryButtonStyle(theme: theme))
+                Button(change.scaling ? "Scale" : "Restart") {
+                    model.updateDeployment(change.resource, replicas: change.scaling ? replicas : nil)
+                }
+                .disabled(change.scaling && replicas == nil)
+                .buttonStyle(PrimaryButtonStyle(theme: theme))
+                .opacity(change.scaling && replicas == nil ? 0.45 : 1)
+            }
+        }
+        .padding(20).frame(width: 390)
+        .background(theme.chrome.color, in: RoundedRectangle(cornerRadius: 12))
+        .shadow(radius: 12)
+        .onAppear { count = change.resource.desiredReplicas.map(String.init) ?? "" }
+    }
 }
 
 private struct PortForm: View {
@@ -1079,11 +1171,11 @@ private struct ManifestView: View {
                         Text(hits.isEmpty ? "0" : "\(match + 1) / \(hits.count)").monospacedDigit()
                         Button { match = (match + hits.count - 1) % hits.count } label: {
                             Image(systemName: "chevron.up")
-                        }.buttonStyle(IconButtonStyle(theme: theme, bordered: true))
+                        }.buttonStyle(IconButtonStyle(theme: theme, highlightsOnHover: true))
                             .disabled(hits.isEmpty).help("Previous match")
                         Button { match = (match + 1) % hits.count } label: {
                             Image(systemName: "chevron.down")
-                        }.buttonStyle(IconButtonStyle(theme: theme, bordered: true))
+                        }.buttonStyle(IconButtonStyle(theme: theme, highlightsOnHover: true))
                             .disabled(hits.isEmpty).help("Next match")
                     }
                 }
