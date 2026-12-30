@@ -54,6 +54,8 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     let kind: KubernetesKind
     let status: String
     let detail: String
+    private(set) var serviceAddress = ""
+    private(set) var servicePorts = ""
     let age: String
     let ageSeconds: Int?
     let created: String?
@@ -421,6 +423,8 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
                 guard let number = port["port"] as? Int else { return nil }
                 return "\(number)/\(port["protocol"] as? String ?? "TCP")"
             }
+            serviceAddress = address
+            servicePorts = portsText.joined(separator: ", ")
             detail = ([address] + portsText).filter { !$0.isEmpty }.joined(separator: " · ")
         case .ingresses:
             status = spec["ingressClassName"] as? String ?? "Ingress"
@@ -820,6 +824,7 @@ extension KubernetesResource {
 }
 
 enum KubernetesColumn: String, Sendable {
+    case detail = "Details", address = "Address", ports = "Ports"
     case name = "Name", namespace = "Namespace", cpu = "CPU", memory = "Memory"
     case containers = "Containers", restarts = "Restarts", controller = "Controlled by"
     case node = "Node", qos = "QoS", status = "Status", age = "Age"
@@ -844,6 +849,9 @@ enum KubernetesColumn: String, Sendable {
             case .schedule: return compare(a.controllerValue(self), b.controllerValue(self), ascending)
             case .containers: return ordered(a.containers.count, b.containers.count)
             case .restarts: return ordered(Int(a.restarts), Int(b.restarts))
+            case .detail: return compare(a.detail, b.detail, ascending)
+            case .address: return compare(a.serviceAddress, b.serviceAddress, ascending)
+            case .ports: return compare(a.servicePorts, b.servicePorts, ascending)
             case .name: return compare(a.name, b.name, ascending)
             case .namespace: return compare(a.namespace, b.namespace, ascending)
             case .controller: return compare(a.controller, b.controller, ascending)

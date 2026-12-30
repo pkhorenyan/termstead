@@ -56,18 +56,21 @@ struct KubernetesPane: View {
             let owner: [Column] = model.kind == .jobs || model.kind == .replicaSets ? [.controller] : []
             return [.name, .status, .namespace] + metrics + [.containers] + owner + [.age]
         }
-        return model.kind.namespaced && model.namespace == nil
-            ? [.name, .namespace, .status, .age] : [.name, .status, .age]
+        switch model.kind {
+        case .nodes: return [.name, .status, .cpu, .memory, .detail, .age]
+        case .services: return [.name, .status, .namespace, .address, .ports, .age]
+        case .ingresses: return [.name, .status, .namespace, .detail, .age]
+        case .events: return [.name, .status, .namespace, .detail, .age]
+        default: return [.name, .status, .namespace, .detail, .age]
+        }
     }
 
     private func width(_ column: Column) -> CGFloat {
         widths[column] ?? column.initialWidth
     }
 
-    private var hasRowActions: Bool { model.kind == .pods || model.kind.isController }
-
     private var tableWidth: CGFloat {
-        let extra = model.kind == .pods ? 3 * (22 + 8) : model.kind.isController ? 2 * (22 + 8) : 0
+        let extra = model.kind == .pods ? 3 * (22 + 8) : 2 * (22 + 8)
         return columns.map(width).reduce(0, +) + CGFloat(16 + extra + (columns.count - 1) * 8)
     }
 
@@ -293,17 +296,23 @@ struct KubernetesPane: View {
                          context: KubernetesContext) -> some View {
         VStack(spacing: 0) {
             KubernetesActions(model: model, resource: resource, openShell: openShell, openLogs: openLogs)
-            if let rollout = model.rollout {
-                rolloutBar(rollout)
+            if let rollout = model.rollout, rollout.id == resource.id {
+                rolloutBar(rollout, showChildren: false)
             }
             HStack(spacing: 8) {
                 if let owner = resource.owner {
-                    Button(owner.name) {
+                    Button {
                         model.openRelated(owner.kind, name: owner.name, namespace: resource.namespace, uid: owner.uid)
-                    }.help(owner.kind.title)
+                    } label: {
+                        Label(owner.kind.singularTitle + " · " + owner.name, systemImage: "square.stack.3d.up")
+                            .lineLimit(1).truncationMode(.middle)
+                    }.help(resource.controller)
                 }
                 if !resource.node.isEmpty {
-                    Button(resource.node) { model.openRelated(.nodes, name: resource.node, namespace: nil) }
+                    Button { model.openRelated(.nodes, name: resource.node, namespace: nil) } label: {
+                        Label("Node · " + resource.node, systemImage: "server.rack")
+                            .lineLimit(1).truncationMode(.middle)
+                    }.help("Open node " + resource.node)
                 }
                 if resource.kind == .deployments {
                     Button("ReplicaSets") { model.showChildren(of: resource, kind: .replicaSets) }
@@ -352,7 +361,7 @@ struct KubernetesPane: View {
         return Button(kind.title) { model.showChildren(of: resource, kind: kind) }
     }
 
-    private func rolloutBar(_ resource: KubernetesResource) -> some View {
+    private func rolloutBar(_ resource: KubernetesResource, showChildren: Bool = true) -> some View {
         HStack(spacing: 10) {
             if model.updatingWorkload { ProgressView().controlSize(.small) }
             Text(resource.name).font(SBFont.ui(13, .semibold)).lineLimit(1)
@@ -360,8 +369,10 @@ struct KubernetesPane: View {
                 .foregroundStyle(theme.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            controllerChildren(resource)
-                .buttonStyle(SecondaryButtonStyle(theme: theme, height: 26))
+            if showChildren {
+                controllerChildren(resource)
+                    .buttonStyle(SecondaryButtonStyle(theme: theme, height: 26))
+            }
             Button { model.dismissRollout() } label: { Image(systemName: "xmark") }
                 .buttonStyle(IconButtonStyle(theme: theme, highlightsOnHover: true))
                 .help("Dismiss rollout status")
@@ -515,9 +526,7 @@ struct KubernetesPane: View {
     private func tableRow(_ resource: KubernetesResource?, visible: [KubernetesResource]) -> some View {
         let selected = resource != nil && model.selected == resource
         return HStack(spacing: 8) {
-            if hasRowActions {
-                checkbox(resource, visible: visible)
-            }
+            checkbox(resource, visible: visible)
             if let resource {
                 fields(resource).contentShape(Rectangle())
                     .onTapGesture { model.selected = resource }
@@ -526,22 +535,20 @@ struct KubernetesPane: View {
             } else {
                 fields(nil)
             }
-            if hasRowActions {
-                if let resource {
-                    Menu {
-                        resourceMenu(resource)
-                    } label: {
-                        Image(systemName: "ellipsis").frame(width: 22, height: 24)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .modifier(TitlebarHover(theme: theme, width: nil, height: nil))
-                    .fixedSize()
-                    .help(model.kind.singularTitle + " actions")
-                    .accessibilityLabel(model.kind.singularTitle + " actions")
-                } else {
-                    SwiftUI.Color.clear.frame(width: 22)
+            if let resource {
+                Menu {
+                    resourceMenu(resource)
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 22, height: 24)
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .modifier(TitlebarHover(theme: theme, width: nil, height: nil))
+                .fixedSize()
+                .help(model.kind.singularTitle + " actions")
+                .accessibilityLabel(model.kind.singularTitle + " actions")
+            } else {
+                SwiftUI.Color.clear.frame(width: 22)
             }
         }
         .padding(.horizontal, 8)
@@ -572,6 +579,16 @@ struct KubernetesPane: View {
         }
         if resource.kind.isController {
             workloadActions(resource)
+        }
+        if resource.kind == .services {
+            Divider()
+            Button("Forward Port…") { model.portPod = resource }
+        }
+        if resource.kind == .nodes {
+            Button("Pods on this node") { model.showPods(on: resource.name) }
+        }
+        if let target = resource.podTarget {
+            Button("Open Pod") { model.openPod(target) }
         }
         if resource.kind == .pods {
             Divider()
@@ -665,16 +682,15 @@ struct KubernetesPane: View {
                 }
             case .qos: text(resource.qos)
             case .status:
-                if hasRowActions {
-                    let color = resourceColor(resource, theme: theme)
-                    HStack(spacing: 6) {
-                        StatusDot(color: color)
-                        Text(resource.status).foregroundStyle(color)
-                    }
-                    .help(resource.status)
-                } else {
-                    text(resource.status)
+                let color = resourceColor(resource, theme: theme)
+                HStack(spacing: 6) {
+                    StatusDot(color: color)
+                    Text(resource.status).foregroundStyle(color)
                 }
+                .help(resource.status)
+            case .detail: text(resource.detail)
+            case .address: text(resource.serviceAddress)
+            case .ports: text(resource.servicePorts)
             case .age: text(resource.age)
             case .desired, .ready, .updated, .available, .succeeded, .failed, .active, .schedule, .lastRun:
                 text(resource.controllerValue(column))
@@ -685,7 +701,7 @@ struct KubernetesPane: View {
                 sortColumn = column
             } label: {
                 HStack(spacing: 3) {
-                    Text(column == .desired && model.kind == .jobs ? "Completions" : column.rawValue)
+                    Text(column.heading(for: model.kind))
                     if sortColumn == column {
                         Image(systemName: ascending ? "chevron.up" : "chevron.down")
                             .font(.system(size: 9, weight: .semibold))
@@ -770,6 +786,19 @@ private func resourceColor(_ pod: KubernetesResource, theme: Theme) -> SwiftUI.C
         case .failed: return theme.ansiRed.color
         case .neutral: return theme.textSecondary.color
         }
+    }
+    switch pod.kind {
+    case .nodes: return (pod.isUnhealthy ? theme.ansiRed : theme.accent).color
+    case .events: return (pod.status == "Warning" ? theme.ansiYellow : theme.ansiBlue).color
+    case .persistentVolumeClaims:
+        switch pod.status {
+        case "Bound": return theme.accent.color
+        case "Pending": return theme.ansiYellow.color
+        case "Lost": return theme.ansiRed.color
+        default: return theme.textSecondary.color
+        }
+    case .pods: break
+    default: return theme.textSecondary.color
     }
     switch pod.status {
     case "Running":
@@ -862,7 +891,7 @@ private struct KubernetesActions: View {
                     .help("Close details")
             }
             HStack(spacing: 6) {
-                if resource.kind == .pods || resource.kind.isController { StatusDot(color: resourceColor(resource, theme: theme)) }
+                StatusDot(color: resourceColor(resource, theme: theme))
                 Text([resource.namespace, resource.status, resource.detail].filter { !$0.isEmpty }.joined(separator: " · "))
                     .foregroundStyle(theme.textSecondary.color)
                     .lineLimit(3).textSelection(.enabled)
@@ -1104,6 +1133,22 @@ private struct KubernetesLogs: View {
 }
 
 private extension KubernetesColumn {
+    func heading(for kind: KubernetesKind) -> String {
+        switch (self, kind) {
+        case (.desired, .jobs): "Completions"
+        case (.detail, .nodes): "Kubelet version"
+        case (.detail, .ingresses): "Hosts"
+        case (.detail, .events): "Event"
+        case (.detail, .persistentVolumeClaims): "Capacity / Storage class"
+        case (.detail, .configMaps): "Options"
+        case (.status, .services), (.status, .events): "Type"
+        case (.status, .ingresses): "Class"
+        case (.status, .configMaps): "Keys"
+        default: rawValue
+        }
+    }
+
+
     var initialWidth: CGFloat {
         switch self {
         case .name: 160
@@ -1121,6 +1166,9 @@ private extension KubernetesColumn {
         case .updated, .available, .succeeded: 82
         case .schedule: 146
         case .lastRun: 94
+        case .detail: 250
+        case .address: 160
+        case .ports: 130
         }
     }
 }

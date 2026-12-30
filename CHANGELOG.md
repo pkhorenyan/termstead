@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Give all K8S resource tables row selection, action menus and resource-specific columns.
+- Label pod owner and node links and show a single Pods action in workload details.
 - Add workload actions for StatefulSets, DaemonSets, standalone ReplicaSets, Jobs and CronJobs, and pause or resume Deployment rollouts.
 - Inspect StatefulSet pods and DaemonSet coverage by node.
 - Dismiss Kubernetes resource details by clicking empty space in the list.
