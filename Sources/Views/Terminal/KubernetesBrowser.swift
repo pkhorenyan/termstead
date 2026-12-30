@@ -211,6 +211,7 @@ final class KubernetesBrowser {
                                         local: local, remote: remote)
         try forward.start()
         forwards.append(forward)
+        showForwards = true
     }
 
     func stop(_ forward: KubernetesForward) {
@@ -235,6 +236,11 @@ final class KubernetesForward: Identifiable {
     let remote: Int
     private(set) var status = "Starting…"
     var address: String { "127.0.0.1:\(local)" }
+    var browserURL: URL? {
+        guard ready, process.isRunning else { return nil }
+        return PortForward(bindAddress: "127.0.0.1", listenPort: local, destinationPort: remote).browserURL
+    }
+    private var ready = false
     private var diagnostic = ""
     private var failure: String?
     @ObservationIgnored private let command: KubernetesCommand
@@ -268,6 +274,7 @@ final class KubernetesForward: Identifiable {
             let success = process.terminationStatus == 0
             Task { @MainActor in
                 guard let self else { return }
+                self.ready = false
                 self.status = success ? "Stopped" : self.failure ?? "Failed · Check access and pod availability"
             }
             withExtendedLifetime(command) {}
@@ -278,6 +285,7 @@ final class KubernetesForward: Identifiable {
     private func receive(_ chunk: String) {
         diagnostic = String((diagnostic + chunk).suffix(4096))
         if diagnostic.contains("Forwarding from 127.0.0.1:") && process.isRunning {
+            ready = true
             status = "Active"
         }
         let message = diagnostic.lowercased()

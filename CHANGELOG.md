@@ -9,6 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Open active Kubernetes port forwards in the browser and use bordered action buttons.
 - Follow Deployments to their ReplicaSets and pods, and inspect rollout progress.
 - Copy forwarded addresses and see port forwarding errors in K8S. Shell tabs show the container name.
 - Open the YAML viewer in a separate resizable window and use a wider hit area for the K8S horizontal scrollbar.

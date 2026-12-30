@@ -107,7 +107,8 @@
   Select a pod to inspect its containers, conditions, events, volumes and CPU
   and memory usage when the Metrics API is available. Read pod logs, open
   a container shell in a new tab or forward a local port. Use **Ports** to
-  check status, copy the local address or stop forwarding. From a Deployment,
+  check status, open a web service in the browser, copy the local address or
+  stop forwarding. From a Deployment,
   open its ReplicaSets or pods across revisions. Drag the top edge of the logs
   panel to resize it. Each pod and container opens in its own read-only
   terminal tab. Drag log tabs to reorder them. Click an underlined namespace

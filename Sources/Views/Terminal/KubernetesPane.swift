@@ -109,20 +109,35 @@ struct KubernetesPane: View {
                                         Text(item.status).foregroundStyle(theme.textSecondary.color)
                                     }
                                     Spacer()
+                                    if let url = item.browserURL {
+                                        Button {
+                                            if !NSWorkspace.shared.open(url) {
+                                                model.operationError = "Could not open the local address in your browser."
+                                            }
+                                        } label: { Image(systemName: "arrow.up.right.square") }
+                                        .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 30, height: 30),
+                                                                     bordered: true))
+                                        .help("Open " + url.absoluteString + " in Browser")
+                                        .accessibilityLabel("Open in Browser")
+                                    }
                                     Button {
                                         NSPasteboard.general.clearContents()
                                         NSPasteboard.general.setString(item.address, forType: .string)
                                     } label: { Image(systemName: "doc.on.doc") }
+                                    .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 30, height: 30),
+                                                                 bordered: true))
                                     .help("Copy local address")
                                     .accessibilityLabel("Copy local address")
                                     Button("Stop") { model.stop(item) }
+                                        .buttonStyle(SecondaryButtonStyle(theme: theme, height: 30, horizontalPadding: 8))
                                 }
                             }
                         }
                         .padding(16)
                     }
-                    .frame(width: 400, height: min(360, CGFloat(model.forwards.count) * 92 + 32))
+                    .frame(width: 440, height: min(360, CGFloat(model.forwards.count) * 92 + 32))
                     Button("Close") { model.showForwards = false }.keyboardShortcut(.cancelAction)
+                        .buttonStyle(SecondaryButtonStyle(theme: theme))
                         .padding([.bottom, .trailing], 16)
                 }
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -224,7 +239,7 @@ struct KubernetesPane: View {
                             Button { closeLog(target) } label: {
                                 Image(systemName: "xmark").font(.system(size: 10))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 17, height: 17), bordered: true))
                             .accessibilityLabel("Close logs for " + target.title)
                         }
                         .padding(.trailing, 10).frame(height: 27)
@@ -338,12 +353,12 @@ struct KubernetesPane: View {
                     Image(systemName: "timer")
                         .foregroundStyle(model.autoRefresh ? theme.accent.color : theme.textSecondary.color)
                 }
-                .buttonStyle(IconButtonStyle(theme: theme))
+                .buttonStyle(IconButtonStyle(theme: theme, bordered: true))
                 .help(model.autoRefresh ? "Stop auto-refresh" : "Auto-refresh every 30 seconds")
                 .accessibilityLabel("Auto-refresh every 30 seconds")
                 .accessibilityValue(model.autoRefresh ? "On" : "Off")
                 Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(IconButtonStyle(theme: theme)).help("Refresh")
+                    .buttonStyle(IconButtonStyle(theme: theme, bordered: true)).help("Refresh")
             }
             if !model.showsDashboard || !model.forwards.isEmpty {
                 HStack {
@@ -446,10 +461,14 @@ struct KubernetesPane: View {
                     Menu {
                         resourceMenu(resource)
                     } label: {
-                        Image(systemName: "ellipsis").frame(width: 22, height: 28)
+                        Image(systemName: "ellipsis").frame(width: 22, height: 24)
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6).strokeBorder(theme.borderStronger.color)
+                            .allowsHitTesting(false)
+                    }
                     .fixedSize()
                     .help("Pod actions")
                     .accessibilityLabel("Pod actions")
@@ -744,7 +763,7 @@ private struct KubernetesActions: View {
                     .lineLimit(2).truncationMode(.middle).help(resource.name)
                 Spacer()
                 Button { model.selected = nil } label: { Image(systemName: "xmark") }
-                    .buttonStyle(IconButtonStyle(theme: theme))
+                    .buttonStyle(IconButtonStyle(theme: theme, bordered: true))
                     .accessibilityLabel("Close details")
                     .help("Close details")
             }
@@ -1059,10 +1078,12 @@ private struct ManifestView: View {
                         Text(hits.isEmpty ? "0" : "\(match + 1) / \(hits.count)").monospacedDigit()
                         Button { match = (match + hits.count - 1) % hits.count } label: {
                             Image(systemName: "chevron.up")
-                        }.disabled(hits.isEmpty).help("Previous match")
+                        }.buttonStyle(IconButtonStyle(theme: theme, bordered: true))
+                            .disabled(hits.isEmpty).help("Previous match")
                         Button { match = (match + 1) % hits.count } label: {
                             Image(systemName: "chevron.down")
-                        }.disabled(hits.isEmpty).help("Next match")
+                        }.buttonStyle(IconButtonStyle(theme: theme, bordered: true))
+                            .disabled(hits.isEmpty).help("Next match")
                     }
                 }
                 ManifestText(yaml: yaml, selection: hits.indices.contains(match) ? hits[match] : nil, theme: theme)
