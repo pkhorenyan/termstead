@@ -10,6 +10,7 @@ struct KubernetesContext: Identifiable, Hashable, Sendable {
 }
 
 enum KubernetesError: String, LocalizedError {
+    case logOverflow = "Live logs stopped because the stream exceeded the buffer. Refresh to see the latest lines."
     case unavailable = "The bundled kubectl executable is missing."
     case invalidConfig = "Invalid kubeconfig. Check the clusters, users and contexts."
     case insecureServer = "Use an HTTPS API server. Plain HTTP is allowed only on localhost."
@@ -95,7 +96,7 @@ struct KubernetesCommand: Sendable {
     }
 
     fileprivate func streamLogs() -> AsyncThrowingStream<String, any Error> {
-        AsyncThrowingStream(bufferingPolicy: .bufferingNewest(64)) { continuation in
+        AsyncThrowingStream(bufferingPolicy: .bufferingOldest(64)) { continuation in
             let producer = Task {
                 do {
                     try await run(failure: .requestFailed, timeout: nil) { output in
@@ -110,12 +111,10 @@ struct KubernetesCommand: Sendable {
                             guard count >= 0 else { throw KubernetesError.requestFailed }
                             if count == 0 { break }
                             let text = decoder.decode(bytes.prefix(count))
-                            if !text.isEmpty, case .terminated = continuation.yield(text) {
-                                throw CancellationError()
-                            }
+                            if !text.isEmpty { try Self.enqueueLog(text, into: continuation) }
                         }
                         let tail = decoder.finish()
-                        if !tail.isEmpty { continuation.yield(tail) }
+                        if !tail.isEmpty { try Self.enqueueLog(tail, into: continuation) }
                     }
                     continuation.finish()
                 } catch {
@@ -123,6 +122,15 @@ struct KubernetesCommand: Sendable {
                 }
             }
             continuation.onTermination = { _ in producer.cancel() }
+        }
+    }
+
+    static func enqueueLog(_ text: String, into continuation: AsyncThrowingStream<String, any Error>.Continuation) throws {
+        switch continuation.yield(text) {
+        case .enqueued: break
+        case .dropped: throw KubernetesError.logOverflow
+        case .terminated: throw CancellationError()
+        @unknown default: throw KubernetesError.requestFailed
         }
     }
 
@@ -475,16 +483,27 @@ final class KubernetesClient: Sendable {
         return path
     }
 
+    func verifyLogTarget(_ pod: KubernetesResource, context: String) async throws {
+        let path = "/api/v1/namespaces/\(pod.namespace)/pods/\(pod.name)"
+        let data = try await get(path, context: context)
+        try Task.checkCancellation()
+        try pod.validateLogIdentity(data)
+    }
+
     func followLogs(pod: KubernetesResource, context: String,
-                    container: String?) throws -> AsyncThrowingStream<String, any Error> {
+                    container: String?) async throws -> AsyncThrowingStream<String, any Error> {
         let path = try logPath(pod: pod, container: container, follow: true)
+        try await verifyLogTarget(pod, context: context)
         return try command(["get", "--raw=\(path)"], context: context).streamLogs()
     }
 
     func logs(pod: KubernetesResource, context: String, container: String?, previous: Bool = false) async throws -> String {
         var path = try logPath(pod: pod, container: container, follow: false)
         if previous { path += "&previous=true" }
-        return try await String(decoding: get(path, context: context), as: UTF8.self)
+        try await verifyLogTarget(pod, context: context)
+        let data = try await get(path, context: context)
+        try await verifyLogTarget(pod, context: context)
+        return String(decoding: data, as: UTF8.self)
     }
 
     func shell(pod: KubernetesResource, context: String, container: String?,

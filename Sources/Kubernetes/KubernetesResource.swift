@@ -1004,6 +1004,15 @@ extension KubernetesResource {
         return try KubernetesResource(item, kind: .jobs, now: Date(), usage: [:])
     }
 
+    func validateLogIdentity(_ data: Data) throws {
+        guard kind == .pods, let uid, !uid.isEmpty,
+              let item = try JSONSerialization.jsonObject(with: data) as? Object,
+              let metadata = item["metadata"] as? Object,
+              metadata["namespace"] as? String == namespace, metadata["name"] as? String == name,
+              let actual = metadata["uid"] as? String, !actual.isEmpty else { throw KubernetesError.invalidResponse }
+        guard actual == uid else { throw KubernetesError.replacedPod }
+    }
+
     var canDeletePod: Bool {
         kind == .pods && status != "Terminating" && uid?.isEmpty == false
     }

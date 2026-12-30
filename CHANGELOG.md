@@ -53,6 +53,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Isolate Kubernetes sessions, protect navigation and workload updates from stale requests, and detect replaced pods and log stream overflow.
+
 - Close the K8S details panel with Escape and use slim vertical scrollbars.
 - Scroll long kubeconfigs within the session preview.
 

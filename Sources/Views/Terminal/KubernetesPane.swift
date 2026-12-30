@@ -1240,7 +1240,7 @@ private struct KubernetesLogs: View {
             message = "Loading…"
             do {
                 if live {
-                    let stream = try client.followLogs(pod: pod, context: context, container: container)
+                    let stream = try await client.followLogs(pod: pod, context: context, container: container)
                     for try await chunk in stream {
                         guard !Task.isCancelled else { return }
                         message = nil
@@ -1249,6 +1249,7 @@ private struct KubernetesLogs: View {
                             text = String(decoding: text.utf8.suffix(786_432), as: UTF8.self)
                         }
                     }
+                    try await client.verifyLogTarget(pod, context: context)
                     if !Task.isCancelled { message = "Stream ended" }
                 } else {
                     let logs = try await client.logs(pod: pod, context: context, container: container, previous: previous)
@@ -1257,7 +1258,9 @@ private struct KubernetesLogs: View {
                     message = logs.isEmpty ? "No logs" : nil
                 }
             } catch {
-                if !Task.isCancelled { message = error.localizedDescription }
+                guard !Task.isCancelled else { return }
+                if error as? KubernetesError == .replacedPod { text = "" }
+                message = error.localizedDescription
             }
         }
     }

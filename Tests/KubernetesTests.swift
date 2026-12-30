@@ -146,6 +146,23 @@ struct KubernetesTests {
         #expect(pod.cpu.isEmpty && pod.memory.isEmpty)
     }
 
+    @Test func liveLogsReportOverflowInsteadOfSilentlyDroppingLines() throws {
+        let pair = AsyncThrowingStream<String, any Error>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        try KubernetesCommand.enqueueLog("first", into: pair.continuation)
+        #expect(throws: KubernetesError.logOverflow) {
+            try KubernetesCommand.enqueueLog("second", into: pair.continuation)
+        }
+        pair.continuation.finish()
+    }
+
+    @Test func logRefreshRejectsReplacedPodWithSameName() throws {
+        let pod = try #require(KubernetesResource.parseList(pods, kind: .pods).last)
+        let original = Data(#"{"metadata":{"namespace":"tools","name":"api","uid":"p1"}}"#.utf8)
+        try pod.validateLogIdentity(original)
+        let replacement = Data(#"{"metadata":{"namespace":"tools","name":"api","uid":"new"}}"#.utf8)
+        #expect(throws: KubernetesError.replacedPod) { try pod.validateLogIdentity(replacement) }
+    }
+
     @Test func liveLogsPreserveUTF8AcrossReadBoundaries() {
         let text = "Логи · 日本語 🐳\n"
         var decoder = KubernetesLogDecoder()

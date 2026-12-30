@@ -77,6 +77,7 @@ final class KubernetesBrowser {
         updatingWorkload = true
         rollout = resource
         rolloutMessage = action.title + "…"
+        let navigation = navigationRevision
         rolloutTask = Task { [weak self] in
             do {
                 var current = try await client.updateWorkload(resource, context: context.name, action: action)
@@ -85,16 +86,24 @@ final class KubernetesBrowser {
                     self.rollout = current
                     self.rolloutMessage = nil
                     if self.kind == current.kind, let index = self.resources.firstIndex(where: { $0.id == current.id }) {
+                        // A list started before this response can contain an older version.
+                        if self.loading && self.navigationRevision == navigation {
+                            self.request?.cancel()
+                            self.loading = false
+                        }
                         self.resources[index] = current
                         if self.selected?.id == current.id { self.selected = current }
                     }
                     if current.id != resource.id {
                         self.updatingWorkload = false
-                        self.openRelated(.jobs, name: current.name, namespace: current.namespace, uid: current.id)
+                        if self.navigationRevision == navigation {
+                            self.openRelated(.jobs, name: current.name, namespace: current.namespace, uid: current.id)
+                        }
                         return
                     }
                     if current.rolloutFinished {
                         self.updatingWorkload = false
+                        if self.navigationRevision == navigation { self.reload() }
                         return
                     }
                     if attempt == 120 {
@@ -121,6 +130,7 @@ final class KubernetesBrowser {
         guard let client, let context, pendingPodDeletion == pod, !deletingPod else { return }
         pendingPodDeletion = nil
         deletingPod = true
+        let navigation = navigationRevision
         deletionTask = Task {
             defer { deletingPod = false }
             do {
@@ -128,7 +138,7 @@ final class KubernetesBrowser {
                 guard !Task.isCancelled, self.context == context else { return }
                 if selected?.id == pod.id { selected = nil }
                 checkedResources.remove(pod.id)
-                reload()
+                if navigation == navigationRevision { reload() }
             } catch {
                 guard !Task.isCancelled, self.context == context else { return }
                 operationError = error.localizedDescription
@@ -152,6 +162,7 @@ final class KubernetesBrowser {
     private(set) var scrollTarget: String?
     var operationError: String?
     @ObservationIgnored private var request: Task<Void, Never>?
+    @ObservationIgnored private var navigationRevision = 0
     @ObservationIgnored private var namespaceRequest: Task<Void, Never>?
 
     var location: String? {
@@ -237,6 +248,7 @@ final class KubernetesBrowser {
         guard let client, let context else { return }
         request?.cancel()
         if reset {
+            navigationRevision += 1
             search = ""
             unhealthyOnly = false
             nodeFilter = nil

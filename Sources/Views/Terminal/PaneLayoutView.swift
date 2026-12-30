@@ -229,6 +229,7 @@ struct PaneView: View {
                 }, settings: {
                     if let id = connection.sessionID { appState.route = .sessionSettings(id: id) }
                 })
+                .id(connection.id)
                 .onTapGesture { connectionStore.focus(pane: pane) }
             } else if let connection = connectionStore.active(in: pane), let desktop = connection.desktop {
                 RDPPane(connection: connection, desktop: desktop, theme: theme,
