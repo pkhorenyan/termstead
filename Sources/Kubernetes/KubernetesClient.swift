@@ -29,6 +29,10 @@ enum KubernetesError: String, LocalizedError {
     case pausedDeployment = "Resume this deployment before restarting it."
     case notFound = "The requested resource was not found. Refresh the list and try again."
     case updateRejected = "The resource changed or the request was rejected. Refresh the resource and try again."
+    case disruptionBudget = "Eviction blocked by a PodDisruptionBudget. Check allowed disruptions before retrying."
+    case throttled = "Kubernetes is rate limiting requests. Try again later."
+    case drainChanged = "The pods on this node changed. Review a new drain plan before continuing."
+    case drainTimeout = "Timed out waiting for evicted pods to terminate. Check the node before retrying."
     case tooLarge = "Kubernetes data exceeds the size limit. Try a smaller configuration or namespace."
 
     var errorDescription: String? { rawValue }
@@ -37,6 +41,9 @@ enum KubernetesError: String, LocalizedError {
         if message.contains("(Forbidden)") { return .forbidden }
         if message.contains("(Unauthorized)") || message.contains("You must be logged in") { return .unauthorized }
         if message.contains("(NotFound)") { return .notFound }
+        if message.localizedCaseInsensitiveContains("disruption budget") ||
+            message.localizedCaseInsensitiveContains("PodDisruptionBudget") { return .disruptionBudget }
+        if message.contains("(TooManyRequests)") { return .throttled }
         if message.contains("(Conflict)") || message.contains("(Invalid)") || message.contains("The request is invalid")
             || message.contains("(AlreadyExists)") || message.contains("(BadRequest)") {
             return .updateRejected
@@ -307,7 +314,7 @@ final class KubernetesClient: Sendable {
         return (contexts, current.name)
     }
 
-    private static func validName(_ value: String) -> Bool {
+    static func validName(_ value: String) -> Bool {
         value.range(of: #"\A[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?\z"#, options: .regularExpression) != nil
     }
 
@@ -405,6 +412,137 @@ final class KubernetesClient: Sendable {
         _ = try await request.run(failure: .requestFailed, input: pod.podDeletionOptions())
     }
 
+    private func nodePods(_ node: KubernetesResource, context: String) async throws -> Data {
+        guard node.kind == .nodes else { throw KubernetesError.invalidTarget }
+        try validate(node, container: nil)
+        return try await get("/api/v1/pods?fieldSelector=spec.nodeName%3D\(node.name)", context: context)
+    }
+
+    func nodeDiagnosticsData(_ node: KubernetesResource, context: String) async -> (pods: Data?, events: Data?) {
+        guard node.kind == .nodes, Self.validName(node.name), Self.validName(node.id) else { return (nil, nil) }
+        async let pods = try? nodePods(node, context: context)
+        async let events = try? get("/api/v1/events?fieldSelector=involvedObject.uid%3D\(node.id)",
+                                    context: context, timeout: 5)
+        return await (pods, events)
+    }
+
+    func setCordoned(_ node: KubernetesResource, context: String, cordoned: Bool) async throws -> KubernetesResource {
+        let data = try await patch(node, context: context, input: node.cordonPatch(cordoned))
+        return try node.nodeResponse(data, cordoned: cordoned)
+    }
+
+    private func drainCandidates(_ node: KubernetesResource, context: String) async throws -> KubernetesDrainPlan {
+        guard node.canManageNode else { throw KubernetesError.invalidTarget }
+        let pods = try await nodePods(node, context: context)
+        try Task.checkCancellation()
+        return try KubernetesDrainPlan(node: node, pods: pods, context: context)
+    }
+
+    private func evict(_ target: KubernetesDrainPlan.Target, context: String, dryRun: Bool) async throws {
+        let endpoint = "/api/v1/namespaces/\(target.namespace)/pods/\(target.name)/eviction" + (dryRun ? "?dryRun=All" : "")
+        let request = try command(["create", "--raw=\(endpoint)", "-f", "-", "--request-timeout=20s"], context: context)
+        let data = try await request.run(failure: .requestFailed, input: target.evictionRequest(dryRun: dryRun))
+        guard let status = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              status["kind"] as? String == "Status", status["status"] as? String == "Success" else {
+            throw KubernetesError.invalidResponse
+        }
+    }
+
+    func drainPlan(_ node: KubernetesResource, context: String) async throws -> KubernetesDrainPlan {
+        var plan = try await drainCandidates(node, context: context)
+        // Ask the eviction API about disruption budgets and admission without reserving any disruptions.
+        // Limit concurrent kubectl processes even for densely populated nodes.
+        try await withThrowingTaskGroup(of: KubernetesDrainPlan.Target?.self) { group in
+            var targets = plan.targets.makeIterator()
+            func enqueue() {
+                guard !Task.isCancelled, let target = targets.next() else { return }
+                group.addTask {
+                    do {
+                        try await self.evict(target, context: context, dryRun: true)
+                        return nil
+                    } catch KubernetesError.disruptionBudget {
+                        return target
+                    }
+                }
+            }
+            for _ in 0..<3 { enqueue() }
+            while let result = try await group.next() {
+                if let blocked = result { plan.block(blocked, error: .disruptionBudget) }
+                enqueue()
+            }
+        }
+        try Task.checkCancellation()
+        return plan
+    }
+
+    func drain(_ plan: KubernetesDrainPlan, context: String,
+               progress: @escaping @Sendable (String) async -> Void = { _ in }) async throws -> KubernetesResource {
+        guard plan.context == context, plan.canDrain else { throw KubernetesError.invalidTarget }
+        let node = plan.node
+        let path = try manifestPath(node)
+        func checkCordoned() async throws -> KubernetesResource {
+            let data = try await get(path, context: context)
+            return try node.nodeResponse(data, cordoned: true)
+        }
+
+        if node.unschedulable {
+            _ = try await checkCordoned()
+        } else {
+            _ = try await setCordoned(node, context: context, cordoned: true)
+        }
+        await progress("Cordoned \(node.name)")
+        // A pod could have landed here between opening the confirmation and the cordon.
+        let fresh = try await drainPlan(node, context: context)
+        if let blocker = fresh.blockers.first { await progress(blocker) }
+        guard fresh.canDrain, fresh.targets == plan.targets else { throw KubernetesError.drainChanged }
+        for target in plan.targets {
+            try Task.checkCancellation()
+            await progress("Evicting \(target.label)")
+            _ = try await checkCordoned()
+            try await evict(target, context: context, dryRun: false)
+            await progress("Eviction accepted for \(target.label)")
+        }
+
+        // Eviction acceptance is asynchronous. Wait for disappearance without issuing a force delete.
+        let deadline = ContinuousClock.now + .seconds(120)
+        var pending = plan.targets
+        while true {
+            let remaining = try await drainCandidates(node, context: context)
+            let active = Set(remaining.targets.map(\.uid))
+            guard remaining.canDrain, active.isSubset(of: pending.map(\.uid)) else {
+                throw KubernetesError.drainChanged
+            }
+            let waiting = active.union(remaining.terminating)
+            for target in pending where !waiting.contains(target.uid) {
+                await progress("Completed \(target.label)")
+            }
+            pending.removeAll { !waiting.contains($0.uid) }
+            if waiting.isEmpty { break }
+            guard ContinuousClock.now < deadline else { throw KubernetesError.drainTimeout }
+            try await Task.sleep(for: .seconds(2))
+        }
+        let result = try await checkCordoned()
+        await progress("Drain complete · \(result.name)")
+        return result
+    }
+
+    func rollbackComparison(_ deployment: KubernetesResource, context: String, to replicaSet: KubernetesResource)
+        async throws -> (current: String, target: String) {
+        guard deployment.canRollback(to: replicaSet) else { throw KubernetesError.invalidTarget }
+        async let current = workloadData(deployment, context: context)
+        async let source = workloadData(replicaSet, context: context)
+        return try await deployment.rollbackComparison(current: current, to: replicaSet, source: source)
+    }
+
+    func rollback(_ deployment: KubernetesResource, context: String,
+                  to replicaSet: KubernetesResource) async throws -> KubernetesResource {
+        guard deployment.canRollback(to: replicaSet) else { throw KubernetesError.invalidTarget }
+        let source = try await workloadData(replicaSet, context: context)
+        let input = try deployment.rollbackPatch(to: replicaSet, source: source)
+        let data = try await patch(deployment, context: context, input: input)
+        return try deployment.workloadResponse(data)
+    }
+
     func updateWorkload(_ resource: KubernetesResource, context: String,
                         action: WorkloadAction) async throws -> KubernetesResource {
         try validate(resource, container: nil)
@@ -418,14 +556,21 @@ final class KubernetesClient: Sendable {
             try Task.checkCancellation()
             return try resource.createdJob(data, expectedName: job.name)
         }
-        let patch = try resource.workloadPatch(action)
-        let group = resource.kind == .jobs || resource.kind == .cronJobs ? "batch" : "apps"
-        let request = try command(["patch", "\(resource.kind.rawValue).\(group)", resource.name,
-                                   "--namespace=\(resource.namespace)", "--type=json", "--patch-file=/dev/stdin",
-                                   "--request-timeout=20s", "-o=json"], context: context)
-        let data = try await request.run(failure: .requestFailed, input: Data(patch.utf8))
-        try Task.checkCancellation()
+        let input = try resource.workloadPatch(action)
+        let data = try await patch(resource, context: context, input: Data(input.utf8))
         return try resource.workloadResponse(data)
+    }
+
+    private func patch(_ resource: KubernetesResource, context: String, input: Data) async throws -> Data {
+        try validate(resource, container: nil)
+        let group = resource.kind == .jobs || resource.kind == .cronJobs ? "batch" : "apps"
+        let kind = resource.kind == .nodes ? "nodes" : "\(resource.kind.rawValue).\(group)"
+        var args = ["patch", kind, resource.name, "--type=json", "--patch-file=/dev/stdin", "--request-timeout=20s", "-o=json"]
+        if resource.kind.namespaced { args.append("--namespace=\(resource.namespace)") }
+        let request = try command(args, context: context)
+        let data = try await request.run(failure: .requestFailed, input: input)
+        try Task.checkCancellation()
+        return data
     }
 
     func workload(_ resource: KubernetesResource, context: String) async throws -> KubernetesResource {

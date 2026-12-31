@@ -124,7 +124,11 @@
   schedules. Follow CronJobs to Jobs and controllers to their pods.
   From a Deployment, open its ReplicaSets or pods across
   revisions. Open a revision to inspect its ReplicaSet. Use the buttons in
-  the details panel to restart or scale supported workloads, pause
+  the details panel to compare and roll back to an earlier pod template.
+  Nodes show recent events and pod requests and limits. Use **Cordon** to stop
+  new scheduling, **Uncordon** to resume it, or **Drain** to review and evict
+  eligible pods. Drain leaves the node cordoned and respects disruption budgets.
+  Use the details panel to restart or scale supported workloads, pause
   and resume Deployments, Jobs and CronJobs, or start a new Job from a CronJob
   or failed Job. Check the cluster, namespace and name before confirming.
   The rollout bar tracks updated and ready replicas.

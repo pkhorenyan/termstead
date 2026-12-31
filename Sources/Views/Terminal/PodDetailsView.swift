@@ -80,6 +80,7 @@ struct ResourceDetailsView: View {
                 ResourceDetailRows(rows: metadata)
                 if let node = resource.nodeDetails {
                     NodeProperties(resource: resource, node: node)
+                    NodeDiagnosticsView(resource: resource, model: model)
                 }
                 if resource.kind == .ingresses || resource.kind == .services {
                     NetworkDetails(resource: resource, model: model, openLogs: openLogs)
@@ -128,6 +129,64 @@ struct ResourceDetailsView: View {
     }
 }
 
+private struct NodeDiagnosticsView: View {
+    @Environment(\.theme) private var theme
+    let resource: KubernetesResource
+    let model: KubernetesBrowser
+    @State private var diagnostics: KubernetesNodeDiagnostics?
+
+    var body: some View {
+        Text("Pod resources").font(SBFont.ui(15, .semibold))
+            .task(id: model.revision) {
+                guard let client = model.client, let context = model.context else { return }
+                let data = await client.nodeDiagnosticsData(resource, context: context.name)
+                guard !Task.isCancelled else { return }
+                diagnostics = KubernetesNodeDiagnostics(node: resource, pods: data.pods, events: data.events)
+            }
+        Divider1(theme.border)
+        if let diagnostics {
+            if let allocations = diagnostics.allocations {
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                    GridRow {
+                        Text("Resource")
+                        Text("Usage")
+                        Text("Requests")
+                        Text("Limits")
+                    }.foregroundStyle(theme.textSecondary.color)
+                    ForEach(["cpu", "memory"], id: \.self) { key in
+                        GridRow {
+                            Text(key == "cpu" ? "CPU" : "Memory")
+                            Text(key == "cpu" ? resource.cpu : resource.memory)
+                            Text(format(allocations[key]?.requests, key: key))
+                            Text(format(allocations[key]?.limits, key: key))
+                        }
+                    }
+                }.font(SBFont.ui(13))
+                Text("Active pods · — unavailable or no aggregate limit")
+                    .font(SBFont.ui(12)).foregroundStyle(theme.textSecondary.color)
+            } else {
+                Text("Pod allocations unavailable")
+            }
+            Text("Recent events").font(SBFont.ui(15, .semibold))
+            Divider1(theme.border)
+            if let events = diagnostics.events {
+                if events.isEmpty { Text("No events") }
+                ResourceDetailRows(rows: events)
+            } else {
+                Text("Events unavailable")
+            }
+        } else {
+            ProgressView().controlSize(.small)
+        }
+    }
+
+    private func format(_ value: Double?, key: String) -> String {
+        guard let value else { return "—" }
+        let number = key == "cpu" ? value * 1000 : value / 1048576
+        return number.formatted(.number.precision(.fractionLength(0...2))) + (key == "cpu" ? "m" : "Mi")
+    }
+}
+
 private struct NodeProperties: View {
     @Environment(\.theme) private var theme
     let resource: KubernetesResource
@@ -148,6 +207,9 @@ private struct NodeProperties: View {
                     Spacer()
                     Text(condition.value).font(SBFont.ui(13, .semibold))
                         .foregroundStyle(conditionColor(condition))
+                }
+                if let reason = node.conditionReasons[condition.label] {
+                    Text(reason).foregroundStyle(theme.textSecondary.color).font(SBFont.ui(13))
                 }
             }
         }
@@ -395,6 +457,11 @@ private struct DeploymentRevisions: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { ($0 ? NSCursor.pointingHand : NSCursor.arrow).set() }
+                if resource.canRollback(to: revision) {
+                    Button("Compare & Roll Back…") { model.maintenance = .rollback(resource, revision) }
+                        .buttonStyle(SecondaryButtonStyle(theme: theme, height: 27))
+                        .disabled(model.maintenanceRunning)
+                }
             }
         } else {
             ProgressView().controlSize(.small)

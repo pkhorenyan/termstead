@@ -146,12 +146,85 @@ final class KubernetesBrowser {
         }
     }
 
+    enum Maintenance: Equatable {
+        case cordon(KubernetesResource)
+        case drain(KubernetesResource)
+        case rollback(KubernetesResource, KubernetesResource)
+
+        var resource: KubernetesResource {
+            switch self {
+            case .cordon(let resource), .drain(let resource), .rollback(let resource, _): resource
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .cordon(let node): node.unschedulable ? "Uncordon" : "Cordon"
+            case .drain: "Drain"
+            case .rollback: "Roll Back"
+            }
+        }
+    }
+
+    var maintenance: Maintenance?
+    private(set) var maintenanceRunning = false
+    private(set) var maintenanceProgress: [String] = []
+    private(set) var maintenanceError: String?
+    @ObservationIgnored private var maintenanceTask: Task<Void, Never>?
+
+    func runMaintenance(_ action: Maintenance, plan: KubernetesDrainPlan?) {
+        guard let client, let context, maintenance == action, !maintenanceRunning else { return }
+        maintenanceRunning = true
+        maintenanceProgress = []
+        maintenanceError = nil
+        let navigation = navigationRevision
+        maintenanceTask = Task {
+            defer { maintenanceRunning = false }
+            do {
+                let updated: KubernetesResource
+                switch action {
+                case .cordon(let node):
+                    updated = try await client.setCordoned(node, context: context.name, cordoned: !node.unschedulable)
+                case .drain(let node):
+                    guard let plan, plan.node.id == node.id, plan.canDrain else { throw KubernetesError.invalidTarget }
+                    updated = try await client.drain(plan, context: context.name) { [weak self] message in
+                        await self?.recordProgress(message)
+                    }
+                case .rollback(let deployment, let revision):
+                    updated = try await client.rollback(deployment, context: context.name, to: revision)
+                }
+                guard !Task.isCancelled, self.context == context else { return }
+                if case .rollback = action {
+                    rollout = updated
+                    rolloutMessage = nil
+                }
+                maintenance = nil
+            } catch {
+                guard !Task.isCancelled, self.context == context else { return }
+                maintenanceError = error.localizedDescription
+            }
+            if navigation == navigationRevision { reload() }
+        }
+    }
+
+    private func recordProgress(_ message: String) {
+        maintenanceProgress.append(message)
+    }
+
+    func dismissMaintenance() {
+        guard !maintenanceRunning else { return }
+        maintenance = nil
+        maintenanceError = nil
+        maintenanceProgress = []
+    }
+
     var showForwards = false
     var portPod: KubernetesResource?
     var selected: KubernetesResource?
 
     func dismissTopPanel() -> Bool {
-        if pendingPodDeletion != nil { pendingPodDeletion = nil }
+        if maintenance != nil { dismissMaintenance() }
+        else if pendingPodDeletion != nil { pendingPodDeletion = nil }
         else if workloadChange != nil { workloadChange = nil }
         else if showForwards { showForwards = false }
         else if portPod != nil { portPod = nil }
@@ -195,7 +268,7 @@ final class KubernetesBrowser {
     }
 
     func selectContext(_ value: KubernetesContext) {
-        guard let client else { return }
+        guard let client, !maintenanceRunning else { return }
         dismissRollout()
         context = value
         namespaces = [value.namespace]
@@ -259,6 +332,7 @@ final class KubernetesBrowser {
             for window in manifestWindows.values where !window.hasPendingChanges { window.close() }
             portPod = nil
             workloadChange = nil
+            dismissMaintenance()
             pendingPodDeletion = nil
             scrollTarget = nil
             dashboard = nil
@@ -330,6 +404,8 @@ final class KubernetesBrowser {
     }
 
     func close() {
+        maintenanceTask?.cancel()
+        maintenance = nil
         deletionTask?.cancel()
         pendingPodDeletion = nil
         dismissRollout()

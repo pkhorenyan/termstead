@@ -134,6 +134,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     private(set) var rollout = ""
     private(set) var rolloutFinished = false
     private var resourceVersion: String?
+    private var deleting = false
     private var hasTemplateMetadata = false
     private var hasTemplateAnnotations = false
     private(set) var controllerHealth: ControllerHealth = .neutral
@@ -263,14 +264,20 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
 
         let annotations: [String]
         let conditions: [KubernetesPodDetails.Row]
+        let conditionReasons: [String: String]
         let capacity: [Capacity]
 
         init(metadata: [String: Any], state: [String: Any]) {
             annotations = (metadata["annotations"] as? [String: String] ?? [:]).keys.sorted()
+            var reasons: [String: String] = [:]
             conditions = (state["conditions"] as? [[String: Any]] ?? []).compactMap { condition in
                 guard let type = condition["type"] as? String else { return nil }
+                let reason = [condition["reason"], condition["message"]].compactMap { $0 as? String }
+                    .filter { !$0.isEmpty }.joined(separator: " · ")
+                if !reason.isEmpty { reasons[type] = reason }
                 return .init(label: type, value: condition["status"] as? String ?? "Unknown")
             }
+            conditionReasons = reasons
             let totals = state["capacity"] as? [String: String] ?? [:]
             let available = state["allocatable"] as? [String: String] ?? [:]
             let standard = ["cpu", "memory", "ephemeral-storage", "hugepages-1Gi", "hugepages-2Mi", "pods"]
@@ -283,6 +290,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     }
 
     private(set) var nodeDetails: NodeDetails?
+    private(set) var unschedulable = false
     private(set) var taints: [String] = []
     private(set) var roles: [String] = []
     private(set) var nodeUsage: [KubernetesColumn: Double] = [:]
@@ -366,6 +374,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         self.kind = kind
         let uid = metadata["uid"] as? String
         self.uid = uid
+        deleting = metadata["deletionTimestamp"] != nil
         let creation = metadata["creationTimestamp"] as? String
         created = creation
         labels = metadata["labels"] as? [String: String] ?? [:]
@@ -399,8 +408,8 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         let conditions = state["conditions"] as? [Object] ?? []
         let jobSpec = (spec["jobTemplate"] as? Object)?["spec"] as? Object
         let template = (kind == .cronJobs ? jobSpec : spec)?["template"] as? Object
+        if kind.isController || kind == .nodes { resourceVersion = metadata["resourceVersion"] as? String }
         if kind.isController {
-            resourceVersion = metadata["resourceVersion"] as? String
             let templateMetadata = template?["metadata"] as? Object
             hasTemplateMetadata = templateMetadata != nil
             hasTemplateAnnotations = templateMetadata?["annotations"] is Object
@@ -606,6 +615,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             }
             detail = [role?["kind"], role?["name"]].compactMap { $0 as? String }.joined(separator: "/")
         case .nodes:
+            unschedulable = spec["unschedulable"] as? Bool == true
             nodeDetails = NodeDetails(metadata: metadata, state: state)
             let prefix = "node-role.kubernetes.io/"
             roles = labels.keys.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }.sorted()
@@ -631,7 +641,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             }.map(\.label).joined(separator: ", ")
             isUnhealthy = Self.health(item, isPod: false) == .unhealthy
             if warning?.isEmpty == true { warning = isUnhealthy ? "NotReady" : nil }
-            status = isUnhealthy ? "NotReady" : "Ready"
+            status = (isUnhealthy ? "NotReady" : "Ready") + (unschedulable ? ", SchedulingDisabled" : "")
             detail = (state["nodeInfo"] as? Object)?["kubeletVersion"] as? String ?? ""
         case .events:
             status = item["type"] as? String ?? "Event"
@@ -644,7 +654,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             }
             detail = [object?["name"], item["reason"], item["message"]].compactMap { $0 as? String }.joined(separator: " · ")
         }
-        if metadata["deletionTimestamp"] != nil { workloadActions = [] }
+        if deleting { workloadActions = [] }
         if kind != .pods {
             populateDetails(item: item, spec: spec, state: state)
         }
@@ -945,15 +955,39 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
 }
 
 extension KubernetesResource {
-    func workloadPatch(_ action: WorkloadAction) throws -> String {
+    private var hasVersionedIdentity: Bool {
+        uid?.isEmpty == false && resourceVersion?.isEmpty == false && !deleting
+    }
+
+    private func patchPreconditions() throws -> [Object] {
         guard let uid, !uid.isEmpty, let resourceVersion, !resourceVersion.isEmpty else {
             throw KubernetesError.invalidTarget
         }
         // JSON Patch tests and the write run atomically, including if the name was reused.
-        var patch: [Object] = [
+        return [
             ["op": "test", "path": "/metadata/uid", "value": uid],
             ["op": "test", "path": "/metadata/resourceVersion", "value": resourceVersion]
         ]
+    }
+
+    var canManageNode: Bool { kind == .nodes && namespace.isEmpty && hasVersionedIdentity }
+
+    func cordonPatch(_ cordoned: Bool) throws -> Data {
+        guard canManageNode, cordoned != unschedulable else { throw KubernetesError.invalidTarget }
+        var patch = try patchPreconditions()
+        patch.append(["op": "add", "path": "/spec/unschedulable", "value": cordoned])
+        return try JSONSerialization.data(withJSONObject: patch, options: [.withoutEscapingSlashes])
+    }
+
+    func nodeResponse(_ data: Data, cordoned: Bool) throws -> KubernetesResource {
+        guard canManageNode else { throw KubernetesError.invalidTarget }
+        let node = try KubernetesResource(verifiedItem(data), kind: kind, now: Date(), usage: [:])
+        guard node.canManageNode, node.unschedulable == cordoned else { throw KubernetesError.updateRejected }
+        return node
+    }
+
+    func workloadPatch(_ action: WorkloadAction) throws -> String {
+        var patch = try patchPreconditions()
         switch action {
         case .scale(let replicas):
             guard let desiredReplicas, workloadActions.contains(.scale(desiredReplicas)),
@@ -984,26 +1018,77 @@ extension KubernetesResource {
         return String(decoding: data, as: UTF8.self)
     }
 
-    private func workloadItem(_ data: Data) throws -> Object {
-        guard kind.isController, let uid, !uid.isEmpty,
+    private func verifiedItem(_ data: Data) throws -> Object {
+        let version = kind.api == "/api/v1" ? "v1" : String(kind.api.dropFirst("/apis/".count))
+        guard let uid, !uid.isEmpty,
               let item = try? JSONSerialization.jsonObject(with: data) as? Object,
               item["kind"] as? String == kind.singularTitle,
-              item["apiVersion"] as? String == String(kind.api.dropFirst("/apis/".count)),
+              item["apiVersion"] as? String == version,
               let metadata = item["metadata"] as? Object, metadata["name"] as? String == name,
-              metadata["namespace"] as? String == namespace, let currentUID = metadata["uid"] as? String,
+              (metadata["namespace"] as? String ?? "") == namespace, let currentUID = metadata["uid"] as? String,
               !currentUID.isEmpty else { throw KubernetesError.invalidResponse }
         guard currentUID == uid else { throw KubernetesError.replacedResource }
         return item
     }
 
     func workloadResponse(_ data: Data) throws -> KubernetesResource {
-        try KubernetesResource(workloadItem(data), kind: kind, now: Date(), usage: [:])
+        guard kind.isController else { throw KubernetesError.invalidTarget }
+        return try KubernetesResource(verifiedItem(data), kind: kind, now: Date(), usage: [:])
+    }
+
+    func canRollback(to replicaSet: KubernetesResource) -> Bool {
+        guard kind == .deployments, !paused, hasVersionedIdentity, !namespace.isEmpty,
+              replicaSet.kind == .replicaSets, replicaSet.hasVersionedIdentity,
+              replicaSet.namespace == namespace, replicaSet.owner == ownerReference,
+              let revision, let target = replicaSet.revision else { return false }
+        return target > 0 && target < revision
+    }
+
+    private func checkedTemplate(_ data: Data) throws -> Object {
+        let item = try verifiedItem(data)
+        let fresh = try KubernetesResource(item, kind: kind, now: Date(), usage: [:])
+        guard fresh.hasVersionedIdentity, resourceVersion == fresh.resourceVersion,
+              revision == fresh.revision, owner == fresh.owner, paused == fresh.paused else {
+            throw KubernetesError.updateRejected
+        }
+        guard let spec = item["spec"] as? Object, var template = spec["template"] as? Object,
+              let pod = template["spec"] as? Object, let containers = pod["containers"] as? [Object],
+              !containers.isEmpty else { throw KubernetesError.invalidResponse }
+        // The Deployment controller computes this label for each new ReplicaSet.
+        if kind == .replicaSets, var metadata = template["metadata"] as? Object,
+           var labels = metadata["labels"] as? Object {
+            labels.removeValue(forKey: "pod-template-hash")
+            metadata["labels"] = labels
+            template["metadata"] = metadata
+        }
+        return template
+    }
+
+    func rollbackComparison(current: Data, to replicaSet: KubernetesResource, source: Data) throws
+        -> (current: String, target: String) {
+        guard canRollback(to: replicaSet) else { throw KubernetesError.invalidTarget }
+        let before = try checkedTemplate(current)
+        let after = try replicaSet.checkedTemplate(source)
+        var currentYAML = "", targetYAML = ""
+        try Self.writeYAML(before, depth: 0, masked: true, to: &currentYAML)
+        try Self.writeYAML(after, depth: 0, masked: true, to: &targetYAML, comparing: before)
+        return (currentYAML, targetYAML)
+    }
+
+    func rollbackPatch(to replicaSet: KubernetesResource, source: Data) throws -> Data {
+        guard canRollback(to: replicaSet) else { throw KubernetesError.invalidTarget }
+        let template = try replicaSet.checkedTemplate(source)
+        var patch = try patchPreconditions()
+        patch.append(["op": "replace", "path": "/spec/template", "value": template])
+        let data = try JSONSerialization.data(withJSONObject: patch, options: [.withoutEscapingSlashes])
+        guard data.count <= 4 * 1024 * 1024 else { throw KubernetesError.tooLarge }
+        return data
     }
 
     func jobRequest(_ action: WorkloadAction, source: Data) throws -> (name: String, data: Data) {
         guard action == .run || action == .retry, workloadActions.contains(action),
               let resourceVersion, !resourceVersion.isEmpty else { throw KubernetesError.invalidTarget }
-        let item = try workloadItem(source)
+        let item = try verifiedItem(source)
         // A create cannot atomically test a different object. Clone only the confirmed source revision.
         guard (item["metadata"] as? Object)?["resourceVersion"] as? String == resourceVersion else {
             throw KubernetesError.updateRejected
@@ -1128,7 +1213,8 @@ extension KubernetesResource {
         "message", "password", "token", "authorization", "client-key-data", "options"
     ]
 
-    private static func writeYAML(_ value: Any, depth: Int, masked: Bool, to output: inout String) throws {
+    private static func writeYAML(_ value: Any, depth: Int, masked: Bool, to output: inout String,
+                                  comparing original: Any? = nil) throws {
         guard depth <= 64, output.utf8.count <= 8 * 1024 * 1024 else { throw KubernetesError.tooLarge }
         let indent = String(repeating: "  ", count: depth)
         if let object = value as? Object, !object.isEmpty {
@@ -1136,18 +1222,25 @@ extension KubernetesResource {
             let first = depth == 0 ? ["apiVersion", "kind", "metadata"].filter { object[$0] != nil } : []
             for key in first + object.keys.filter({ !first.contains($0) }).sorted() {
                 guard let entry = object[key], masked || key != "managedFields" else { continue }
+                let previous = (original as? Object)?[key]
                 output += indent + (try yamlScalar(key)) + ":"
                 if masked && (maskedFields.contains(key) || key == "managedFields") {
-                    output += " \"<redacted>\"\n"
+                    if let previous, (entry as? NSObject)?.isEqual(previous) == false {
+                        output += " \"<redacted — changed>\"\n"
+                    } else {
+                        output += " \"<redacted>\"\n"
+                    }
                 } else {
-                    try writeYAML(entry, depth: depth + 1, masked: masked, to: &output)
+                    try writeYAML(entry, depth: depth + 1, masked: masked, to: &output, comparing: previous)
                 }
             }
         } else if let entries = value as? [Any], !entries.isEmpty {
             output += "\n"
-            for entry in entries {
+            let previous = original as? [Any] ?? []
+            for (index, entry) in entries.enumerated() {
                 output += indent + "-"
-                try writeYAML(entry, depth: depth + 1, masked: masked, to: &output)
+                try writeYAML(entry, depth: depth + 1, masked: masked, to: &output,
+                              comparing: index < previous.count ? previous[index] : nil)
             }
         } else {
             output += " " + (try yamlScalar(value)) + "\n"
@@ -1162,6 +1255,89 @@ extension KubernetesResource {
         }
         let data = try JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .withoutEscapingSlashes])
         return String(decoding: data, as: UTF8.self)
+    }
+}
+
+struct KubernetesDrainPlan: Hashable, Sendable {
+    struct Target: Hashable, Sendable {
+        let namespace: String
+        let name: String
+        let uid: String
+        let version: String
+        var label: String { "\(namespace)/\(name)" }
+
+        func evictionRequest(dryRun: Bool = false) throws -> Data {
+            var options: [String: Any] = ["preconditions": ["uid": uid, "resourceVersion": version]]
+            if dryRun { options["dryRun"] = ["All"] }
+            return try JSONSerialization.data(withJSONObject: [
+                "apiVersion": "policy/v1", "kind": "Eviction",
+                "metadata": ["namespace": namespace, "name": name],
+                "deleteOptions": options
+            ] as [String: Any])
+        }
+    }
+
+    let node: KubernetesResource
+    let context: String
+    private(set) var targets: [Target] = []
+    private(set) var skipped: [String] = []
+    private(set) var blockers: [String] = []
+    private(set) var terminating: Set<String> = []
+    var evictions: [String] { targets.map(\.label) }
+    var canDrain: Bool { blockers.isEmpty }
+
+    mutating func block(_ target: Target, error: KubernetesError) {
+        targets.removeAll { $0 == target }
+        blockers.append("\(target.label) · \(error.rawValue)")
+        blockers.sort()
+    }
+
+    init(node: KubernetesResource, pods: Data, context: String = "") throws {
+        guard node.canManageNode else { throw KubernetesError.invalidTarget }
+        self.node = node
+        self.context = context
+        typealias Object = [String: Any]
+        for item in try KubernetesResource.items(pods) {
+            guard let spec = item["spec"] as? Object else { throw KubernetesError.invalidResponse }
+            guard spec["nodeName"] as? String == node.name else { continue }
+            guard let metadata = item["metadata"] as? Object,
+                  let name = metadata["name"] as? String, KubernetesClient.validName(name),
+                  let namespace = metadata["namespace"] as? String, KubernetesClient.validName(namespace) else {
+                throw KubernetesError.invalidResponse
+            }
+            let label = "\(namespace)/\(name)"
+            let annotations = metadata["annotations"] as? Object
+            let controllers = (metadata["ownerReferences"] as? [Object] ?? []).filter { $0["controller"] as? Bool == true }
+            let owner = controllers.first
+            let kind = owner?["kind"] as? String ?? ""
+            let phase = (item["status"] as? Object)?["phase"] as? String
+            let volumes = spec["volumes"] as? [Object] ?? []
+            if annotations?["kubernetes.io/config.mirror"] != nil {
+                skipped.append("\(label) · Mirror pod")
+            } else if kind == "DaemonSet" {
+                skipped.append("\(label) · DaemonSet")
+            } else if phase == "Succeeded" || phase == "Failed" {
+                skipped.append("\(label) · Completed")
+            } else if metadata["deletionTimestamp"] != nil {
+                guard let uid = metadata["uid"] as? String, !uid.isEmpty else { throw KubernetesError.invalidResponse }
+                skipped.append("\(label) · Terminating")
+                terminating.insert(uid)
+            } else if controllers.count != 1 || (owner?["uid"] as? String)?.isEmpty != false ||
+                        !["ReplicaSet", "StatefulSet", "Job", "ReplicationController"].contains(kind) {
+                blockers.append("\(label) · Unmanaged or unknown controller")
+            } else if volumes.contains(where: { $0["emptyDir"] != nil || $0["hostPath"] != nil }) {
+                blockers.append("\(label) · Local storage (emptyDir or hostPath)")
+            } else {
+                guard let uid = metadata["uid"] as? String, !uid.isEmpty,
+                      let version = metadata["resourceVersion"] as? String, !version.isEmpty else {
+                    throw KubernetesError.invalidResponse
+                }
+                targets.append(Target(namespace: namespace, name: name, uid: uid, version: version))
+            }
+        }
+        targets.sort { $0.label < $1.label }
+        skipped.sort()
+        blockers.sort()
     }
 }
 

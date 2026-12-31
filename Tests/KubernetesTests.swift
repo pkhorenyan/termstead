@@ -3,6 +3,68 @@ import Testing
 @testable import Termstead
 
 struct KubernetesTests {
+    @Test func nodeMaintenanceAndDiagnostics() throws {
+        let nodes = Data(#"{"items":[{"metadata":{"name":"n","uid":"node","resourceVersion":"4"},"spec":{}}]}"#.utf8)
+        let node = try #require(KubernetesResource.parseList(nodes, kind: .nodes).first)
+        let body = try node.cordonPatch(true)
+        #expect(!String(decoding: body, as: UTF8.self).contains(#"\/"#))
+        let patch = try JSONSerialization.jsonObject(with: body) as? [[String: Any]]
+        #expect(patch?.compactMap { $0["path"] as? String } ==
+                ["/metadata/uid", "/metadata/resourceVersion", "/spec/unschedulable"])
+        let pods = Data("""
+        {"items":[
+          {"metadata":{"namespace":"tools","name":"web","uid":"a","resourceVersion":"5",
+           "ownerReferences":[{"kind":"ReplicaSet","uid":"rs","controller":true}]},
+           "spec":{"nodeName":"n","containers":[{"resources":{"requests":{"cpu":"100m","memory":"1Gi"}}}],
+             "initContainers":[{"resources":{"requests":{"cpu":"500m"}}}]}},
+          {"metadata":{"namespace":"tools","name":"agent","ownerReferences":[{"kind":"DaemonSet","controller":true}]},
+           "spec":{"nodeName":"n","containers":[{"resources":{"requests":{"cpu":"250m"}}}]}},
+          {"metadata":{"namespace":"tools","name":"local","ownerReferences":[{"kind":"Job","uid":"j","controller":true}]},
+           "spec":{"nodeName":"n","volumes":[{"emptyDir":{}}]}},
+          {"metadata":{"namespace":"tools","name":"other"},"spec":{"nodeName":"other"}}
+        ]}
+        """.utf8)
+        let plan = try KubernetesDrainPlan(node: node, pods: pods)
+        #expect(plan.evictions == ["tools/web"])
+        #expect(plan.skipped.count == 1)
+        #expect(plan.blockers.count == 1)
+        #expect(!plan.canDrain)
+        let events = Data(#"{"items":[{"involvedObject":{"uid":"node"},"reason":"Ready"},{"involvedObject":{"uid":"old"}}]}"#.utf8)
+        let diagnostics = KubernetesNodeDiagnostics(node: node, pods: pods, events: events)
+        #expect(diagnostics.allocations?["cpu"]?.requests == 0.75)
+        #expect(diagnostics.allocations?["memory"]?.requests == 1073741824)
+        #expect(diagnostics.allocations?["cpu"]?.limits == nil)
+        #expect(diagnostics.events?.map(\.label) == ["Ready"])
+    }
+
+    @Test func rollbackUsesOnlyTheVerifiedPreviousTemplate() throws {
+        let deployment = """
+        {"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"tools","uid":"d",
+          "resourceVersion":"4","annotations":{"deployment.kubernetes.io/revision":"2"}},
+          "spec":{"replicas":3,"template":{"spec":{"containers":[{"image":"web:2"}]}}}}
+        """
+        let previous = """
+        {"apiVersion":"apps/v1","kind":"ReplicaSet","metadata":{"name":"old","namespace":"tools","uid":"rs",
+          "resourceVersion":"7","annotations":{"deployment.kubernetes.io/revision":"1"},
+          "ownerReferences":[{"kind":"Deployment","name":"web","uid":"d","controller":true}]},
+          "spec":{"template":{"metadata":{"labels":{"pod-template-hash":"abc","app":"web"}},
+          "spec":{"containers":[{"image":"web:1"}]}}}}
+        """
+        func row(_ value: String, kind: KubernetesKind) throws -> KubernetesResource {
+            try #require(KubernetesResource.parseList(Data(("{\"items\":[" + value + "]}").utf8), kind: kind).first)
+        }
+        let current = try row(deployment, kind: .deployments)
+        let revision = try row(previous, kind: .replicaSets)
+        let patch = try current.rollbackPatch(to: revision, source: Data(previous.utf8))
+        let text = String(decoding: patch, as: UTF8.self)
+        #expect(text.contains("web:1"))
+        #expect(!text.contains(#"\/"#))
+        #expect(!text.contains("pod-template-hash"))
+        #expect(!text.contains("replicas"))
+        let stale = Data(previous.replacingOccurrences(of: "\"7\"", with: "\"8\"").utf8)
+        #expect(throws: KubernetesError.updateRejected) { try current.rollbackPatch(to: revision, source: stale) }
+    }
+
     @Test func manifestEditingPreservesValuesAndPinsIdentity() throws {
         let data = Data("""
         {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"settings","namespace":"tools",

@@ -62,11 +62,18 @@ def failed_run(reason, code):
 replacement_ids = {}
 deletion_lock = Lock()
 edits = {}
+evicted = set()
 
 
 def sample_pods(namespace):
     for item in initial_pods(namespace):
         metadata = item["metadata"]
+        if (namespace, metadata["name"]) in evicted:
+            continue
+        if item["spec"]["nodeName"] == "lab-node-02":
+            item["spec"].pop("volumes", None)
+            for container in item["spec"]["containers"]:
+                container.pop("volumeMounts", None)
         metadata["uid"] = replacement_ids.get((namespace, metadata["name"]), metadata["uid"])
         yield item
 
@@ -284,6 +291,9 @@ def workload(kind, namespace):
         spec["selector"] = {"matchLabels": {"app": name}}
         template["spec"]["nodeSelector"] = {"kubernetes.io/os": "linux"}
         if kind == "deployments":
+            metadata["annotations"] = {"deployment.kubernetes.io/revision": "2"}
+            metadata["generation"] = 1
+            status["observedGeneration"] = 1
             spec["strategy"] = {"type": "RollingUpdate"}
             status.update(replicas=1, conditions=[{"type": "Available", "status": "True"},
                                                   {"type": "Progressing", "status": "True"}])
@@ -312,6 +322,7 @@ def workloads(kind, namespace):
                 previous = deepcopy(item)
                 previous["metadata"].update(name="web-52c11", annotations={
                     "deployment.kubernetes.io/revision": "1", "kubernetes.io/change-cause": "Initial rollout"})
+                previous["spec"]["template"]["spec"]["containers"][0]["image"] = "example.invalid/app:1.0"
                 previous["spec"]["replicas"] = 0
                 previous["status"] = {"replicas": 0, "readyReplicas": 0, "availableReplicas": 0}
                 yield previous
@@ -391,6 +402,66 @@ class API(BaseHTTPRequestHandler):
         self.rfile.readline()
         return body
 
+    def do_PATCH(self):
+        parts = urlsplit(self.path).path.split("/")
+        kind, name = parts[-2:]
+        namespace = parts[-3] if kind == "deployments" else ""
+        if kind not in ("nodes", "deployments"):
+            self.send_error(404)
+            return
+        patch = json.loads(self.request_body())
+        checks = {op["path"]: op["value"] for op in patch if op["op"] == "test"}
+        key = (kind, namespace, name)
+        with deletion_lock:
+            current = edits.get(key)
+            if current is None:
+                if kind == "nodes":
+                    current = {"kind": "Node", "apiVersion": "v1", "metadata": {"name": name, "uid": "node-" + name},
+                               "spec": {}}
+                else:
+                    current = next(item for item in workloads(kind, namespace) if item["metadata"]["name"] == name)
+                    current.update(kind="Deployment", apiVersion="apps/v1")
+                    current["metadata"]["uid"] = f"{namespace}-deployment-{name}"
+                current["metadata"]["resourceVersion"] = "1"
+            meta = current["metadata"]
+            if checks.get("/metadata/uid") != meta["uid"] or checks.get("/metadata/resourceVersion") != meta["resourceVersion"]:
+                self.conflict()
+                return
+            for op in patch:
+                if op["path"] == "/spec/unschedulable":
+                    current["spec"]["unschedulable"] = op["value"]
+                elif op["path"] == "/spec/template":
+                    current["spec"]["template"] = op["value"]
+                    meta["annotations"]["deployment.kubernetes.io/revision"] = "3"
+                    meta["generation"] = meta.get("generation", 1) + 1
+                    current.setdefault("status", {})["observedGeneration"] = meta["generation"]
+            meta["resourceVersion"] = str(int(meta["resourceVersion"]) + 1)
+            edits[key] = current
+        self.reply(json.dumps(current), "application/json")
+
+    def conflict(self):
+        self.send_response(409)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Conflict","code":409}')
+
+    def do_POST(self):
+        parts = urlsplit(self.path).path.split("/")
+        if len(parts) != 8 or parts[-1] != "eviction":
+            self.send_error(404)
+            return
+        namespace, name = parts[4], parts[6]
+        body = json.loads(self.request_body())
+        uid = body.get("deleteOptions", {}).get("preconditions", {}).get("uid")
+        with deletion_lock:
+            pod = next((p for p in sample_pods(namespace) if p["metadata"]["name"] == name), None)
+            if not pod or pod["metadata"]["uid"] != uid:
+                self.conflict()
+                return
+            if parse_qs(urlsplit(self.path).query).get("dryRun") != ["All"]:
+                evicted.add((namespace, name))
+        self.reply('{"kind":"Status","apiVersion":"v1","status":"Success","code":201}', "application/json", 201)
+
     def do_PUT(self):
         body = json.loads(self.request_body())
         meta = body["metadata"]
@@ -452,17 +523,33 @@ class API(BaseHTTPRequestHandler):
         selected = [ns for ns in namespaces if namespace in (None, ns)]
 
         nodes = ["lab-node-01", "lab-node-02"]
+        if path == "/api":
+            self.reply(json.dumps({"kind": "APIVersions", "versions": ["v1"]}), "application/json")
+            return
+        if path == "/apis":
+            group = {"groupVersion": "apps/v1", "version": "v1"}
+            self.reply(json.dumps({"kind": "APIGroupList", "groups": [
+                {"name": "apps", "versions": [group], "preferredVersion": group}]}), "application/json")
+            return
+        if path in ("/api/v1", "/apis/apps/v1"):
+            name = "nodes" if path == "/api/v1" else "deployments"
+            resource = {"name": name, "singularName": name[:-1], "kind": KINDS[name],
+                        "namespaced": name != "nodes", "verbs": ["get", "patch"]}
+            self.reply(json.dumps({"kind": "APIResourceList", "groupVersion": path.split("/", 2)[-1],
+                                   "resources": [resource]}), "application/json")
+            return
         if path == "/api/v1/namespaces":
             items = [{"metadata": {"name": name}, "status": {"phase": "Active"},
                       "spec": {"finalizers": ["kubernetes"]}} for name in namespaces]
         elif path == "/api/v1/nodes":
             items = [{"spec": {"taints": [{"key": "dedicated", "value": "monitoring", "effect": "NoSchedule"}]
                                          if index else []},
-                      "metadata": {"name": name, "labels": {"kubernetes.io/hostname": name,
+                      "metadata": {"name": name, "uid": "node-" + name,
+                                  "labels": {"kubernetes.io/hostname": name,
                                   "node-role.kubernetes.io/worker": "",
                                   "topology.kubernetes.io/zone": "lab-west", "kubernetes.io/arch": "arm64"},
                                   "annotations": {"lab.example.invalid/zone": "west"}},
-                      "status": {"conditions": [{"type": "Ready", "status": "True"},
+                      "status": {"conditions": [{"type": "Ready", "status": "True", "reason": "KubeletReady"},
                                                 {"type": "MemoryPressure", "status": "False"},
                                                 {"type": "DiskPressure", "status": "False"}],
                                  "addresses": [{"type": "InternalIP", "address": f"10.0.0.{index + 5}"},
@@ -490,6 +577,9 @@ class API(BaseHTTPRequestHandler):
             items = [item for ns in selected if namespace in (None, ns) for item in workloads(kind, ns)]
         elif path.endswith("/pods"):
             pods = [item for ns in selected for item in sample_pods(ns)]
+            selector = parse_qs(urlsplit(self.path).query).get("fieldSelector", [""])[0]
+            if selector.startswith("spec.nodeName="):
+                pods = [pod for pod in pods if pod["spec"]["nodeName"] == selector.split("=", 1)[1]]
             if is_metrics:
                 items = [metrics(item) for item in pods if item["status"]["phase"] == "Running"]
             else:
@@ -497,6 +587,12 @@ class API(BaseHTTPRequestHandler):
         elif path.endswith("/events"):
             selector = parse_qs(urlsplit(self.path).query).get("fieldSelector", [""])[0]
             items = list(events(item for ns in selected for item in sample_pods(ns)))
+            if namespace is None:
+                for name in nodes:
+                    items.append({"metadata": {"name": name + ".ready", "namespace": "default"},
+                                  "involvedObject": {"kind": "Node", "name": name, "uid": "node-" + name},
+                                  "lastTimestamp": "2026-12-30T10:00:00Z", "type": "Normal",
+                                  "reason": "NodeReady", "message": "Kubelet reports the node is ready."})
             if selector == "type=Warning":
                 items = [item for item in items if item["type"] == "Warning"]
             elif selector.startswith("involvedObject.uid="):
@@ -549,7 +645,8 @@ class API(BaseHTTPRequestHandler):
                 meta.setdefault("resourceVersion", "1")
                 edited = edits.get((kind, meta.get("namespace", ""), meta["name"]))
                 if edited and edited["metadata"]["uid"] == meta["uid"]:
-                    items[index] = {**item, **edited}
+                    items[index] = {**item, **edited, "metadata": {**meta, **edited["metadata"]},
+                                    "spec": {**item.get("spec", {}), **edited.get("spec", {})}}
         if name_filter is not None:
             result = next((item for item in items if item["metadata"]["name"] == name_filter), None)
             if result is None:
@@ -559,9 +656,9 @@ class API(BaseHTTPRequestHandler):
             result = {"items": items}
         self.reply(json.dumps(result), "application/json")
 
-    def reply(self, body, content_type):
+    def reply(self, body, content_type, status=200):
         data = body.encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()

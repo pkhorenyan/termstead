@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Add Kubernetes node diagnostics, Cordon, Uncordon, Drain and Deployment revision comparison and rollback.
+
 - Open Kubernetes YAML in separate preview and editor windows, with masked previews and version-checked updates.
 
 - Show node utilization, roles and taints, Deployment revisions and controller scheduling details in Kubernetes.

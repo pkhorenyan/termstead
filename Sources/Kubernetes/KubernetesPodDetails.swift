@@ -270,3 +270,76 @@ private extension Dictionary where Key == String, Value == Any {
         return String(decoding: data, as: UTF8.self)
     }
 }
+
+struct KubernetesNodeDiagnostics: Sendable {
+    struct Allocation: Sendable {
+        let requests: Double
+        let limits: Double?
+    }
+
+    let allocations: [String: Allocation]?
+    let events: [KubernetesPodDetails.Row]?
+
+    init(node: KubernetesResource, pods: Data?, events: Data?) {
+        let assigned = pods.flatMap { try? KubernetesResource.items($0) }?.filter { pod in
+            pod.object("spec").string("nodeName") == node.name &&
+                !["Succeeded", "Failed"].contains(pod.object("status").string("phase") ?? "")
+        }
+        allocations = assigned.map { pods in
+            var result: [String: Allocation] = [:]
+            for key in ["cpu", "memory"] {
+                let requests = Self.total(pods, key: key, field: "requests")
+                let limits = Self.total(pods, key: key, field: "limits")
+                if let requests { result[key] = Allocation(requests: requests, limits: limits) }
+            }
+            return result
+        }
+        self.events = events.flatMap { try? KubernetesResource.items($0) }.map { items in
+            items.filter { $0.object("involvedObject").string("uid") == node.id }
+                .sorted { Self.timestamp($0) > Self.timestamp($1) }
+                .prefix(10).map { event in
+                    .init(label: event.string("reason") ?? "Event",
+                          value: [Self.timestamp(event), event.string("message")].compactMap { $0 }.joined(separator: " · "))
+                }
+        }
+    }
+
+    private static func timestamp(_ event: Object) -> String {
+        event.object("series").string("lastObservedTime") ?? event.string("lastTimestamp")
+            ?? event.string("eventTime") ?? event.object("metadata").string("creationTimestamp") ?? ""
+    }
+
+    private static func total(_ pods: [Object], key: String, field: String) -> Double? {
+        var sum = 0.0
+        for pod in pods {
+            let spec = pod.object("spec")
+            let fallback = field == "requests" ? 0.0 : nil
+            func amount(_ container: Object) -> Double? {
+                guard let value = container.object("resources").object(field).string(key) else { return fallback }
+                return KubernetesResource.quantity(value)
+            }
+            let containers = spec.objects("containers")
+            var running = 0.0
+            var peak = 0.0
+            for initContainer in spec.objects("initContainers") {
+                guard let value = amount(initContainer) else { return nil }
+                peak = max(peak, running + value)
+                if initContainer.string("restartPolicy") == "Always" { running += value }
+            }
+            for container in containers {
+                guard let value = amount(container) else { return nil }
+                running += value
+            }
+            let override = spec.object("resources").object(field).string(key)
+            let overhead = spec.object("overhead").string(key) ?? "0"
+            guard let extra = KubernetesResource.quantity(overhead) else { return nil }
+            if let override {
+                guard let value = KubernetesResource.quantity(override) else { return nil }
+                sum += value + extra
+            } else {
+                sum += max(peak, running) + extra
+            }
+        }
+        return sum
+    }
+}

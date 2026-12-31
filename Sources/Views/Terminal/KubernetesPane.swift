@@ -118,7 +118,11 @@ struct KubernetesPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.chrome.color)
         .overlay {
-            if let pod = model.pendingPodDeletion, let context = model.context {
+            if let action = model.maintenance, let context = model.context {
+                SwiftUI.Color.black.opacity(0.35).onTapGesture { model.dismissMaintenance() }
+                MaintenanceConfirmation(model: model, action: action, context: context)
+                    .id(action.resource.id)
+            } else if let pod = model.pendingPodDeletion, let context = model.context {
                 SwiftUI.Color.black.opacity(0.35).onTapGesture { model.pendingPodDeletion = nil }
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Delete Pod").font(SBFont.ui(16, .semibold))
@@ -370,6 +374,14 @@ struct KubernetesPane: View {
             }
             .buttonStyle(SecondaryButtonStyle(theme: theme, height: 27, horizontalPadding: 8))
             .padding(.horizontal, 14).padding(.bottom, 10)
+            if resource.kind == .nodes {
+                HStack(spacing: 8) {
+                    nodeActions(resource)
+                    Spacer()
+                }
+                .buttonStyle(SecondaryButtonStyle(theme: theme, height: 27, horizontalPadding: 8))
+                .padding(.horizontal, 14).padding(.bottom, 10)
+            }
             if !resource.workloadActions.isEmpty {
                 HStack(spacing: 8) {
                     workloadActions(resource)
@@ -397,6 +409,14 @@ struct KubernetesPane: View {
 
     private func openReference(_ target: KubernetesResource.Owner, from resource: KubernetesResource) {
         model.openRelated(target.kind, name: target.name, namespace: target.kind.namespaced ? resource.namespace : nil)
+    }
+
+    @ViewBuilder
+    private func nodeActions(_ node: KubernetesResource) -> some View {
+        Button(node.unschedulable ? "Uncordon…" : "Cordon…") { model.maintenance = .cordon(node) }
+            .disabled(!node.canManageNode || model.maintenanceRunning)
+        Button("Drain…") { model.maintenance = .drain(node) }
+            .disabled(!node.canManageNode || model.maintenanceRunning)
     }
 
     private func workloadActions(_ resource: KubernetesResource) -> some View {
@@ -644,6 +664,7 @@ struct KubernetesPane: View {
         }
         if resource.kind == .nodes {
             Button("Pods on this node") { model.showPods(on: resource.name) }
+            nodeActions(resource)
         }
         if let target = resource.podTarget {
             Button("Open Pod") { model.openPod(target) }
@@ -1099,6 +1120,112 @@ private func openPodShell(_ model: KubernetesBrowser, _ resource: KubernetesReso
         let title = [context.name, resource.namespace + "/" + resource.name, container].compactMap { $0 }
         openShell(command, title.joined(separator: " · "))
     } catch { model.operationError = error.localizedDescription }
+}
+
+private struct MaintenanceConfirmation: View {
+    @Environment(\.theme) private var theme
+    let model: KubernetesBrowser
+    let action: KubernetesBrowser.Maintenance
+    let context: KubernetesContext
+    @State private var plan: KubernetesDrainPlan?
+    @State private var comparison: (current: String, target: String)?
+    @State private var error: String?
+
+    private var ready: Bool {
+        guard error == nil, model.maintenanceError == nil, !model.maintenanceRunning else { return false }
+        switch action {
+        case .cordon: return true
+        case .drain: return plan?.canDrain == true
+        case .rollback: return comparison != nil
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(action.title + " · " + action.resource.name).font(SBFont.ui(16, .semibold))
+            Text([context.cluster, context.name, action.resource.namespace].filter { !$0.isEmpty }.joined(separator: " · "))
+                .foregroundStyle(theme.textSecondary.color)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if !model.maintenanceProgress.isEmpty {
+                        group("Progress", Array(model.maintenanceProgress.reversed()))
+                    }
+                    if let message = error ?? model.maintenanceError {
+                        Text(message).foregroundStyle(theme.ansiRed.color)
+                    }
+                    switch action {
+                    case .cordon(let node):
+                        Text(node.unschedulable ? "Allow new pods to be scheduled on this node."
+                             : "Prevent new pods from being scheduled. Existing pods keep running.")
+                    case .drain:
+                        Text("Cordon the node and evict eligible pods. Disruption budgets can block eviction. The node stays cordoned.")
+                        if let plan {
+                            group("Evict", plan.evictions)
+                            group("Keep", plan.skipped)
+                            group("Blocked", plan.blockers)
+                        } else if error == nil { ProgressView("Checking pods…") }
+                    case .rollback(_, let revision):
+                        Text("Restore the pod template from " + revision.name + ". Current replica count and rollout strategy are preserved.")
+                        if let comparison {
+                            HStack(alignment: .top, spacing: 12) {
+                                template("Current", comparison.current)
+                                template("Revision " + (revision.revision.map(String.init) ?? revision.name), comparison.target)
+                            }
+                        } else if error == nil { ProgressView("Comparing templates…") }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: action.resource.kind == .nodes && plan == nil && error == nil && !model.maintenanceRunning ? 86 : 350)
+            HStack {
+                Spacer()
+                Button(model.maintenanceError == nil ? "Cancel" : "Close") { model.dismissMaintenance() }
+                    .keyboardShortcut(.cancelAction).disabled(model.maintenanceRunning)
+                    .buttonStyle(SecondaryButtonStyle(theme: theme))
+                Button(model.maintenanceRunning ? "Working…" : action.title) {
+                    model.runMaintenance(action, plan: plan)
+                }
+                .disabled(!ready).opacity(ready ? 1 : 0.5)
+                .buttonStyle(PrimaryButtonStyle(theme: theme))
+            }
+        }
+        .padding(20).frame(width: 620)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .shadow(radius: 12)
+        .task {
+            guard let client = model.client else { return }
+            do {
+                switch action {
+                case .cordon: break
+                case .drain(let node):
+                    plan = try await client.drainPlan(node, context: context.name)
+                case .rollback(let deployment, let revision):
+                    comparison = try await client.rollbackComparison(deployment, context: context.name, to: revision)
+                }
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    private func group(_ title: String, _ rows: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !rows.isEmpty {
+                Text(title + " · " + String(rows.count)).font(SBFont.ui(13, .semibold))
+                ForEach(rows.indices, id: \.self) { index in
+                    Text(verbatim: rows[index]).font(SBFont.ui(13))
+                }
+            }
+        }
+    }
+
+    private func template(_ title: String, _ yaml: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(SBFont.ui(13, .semibold))
+            Text(verbatim: yaml).font(SBFont.mono(12)).textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
 
 private struct WorkloadConfirmation: View {
