@@ -1081,7 +1081,13 @@ extension KubernetesResource {
         ] as Object)
     }
 
-    func manifest(_ data: Data) throws -> String {
+    struct Manifest: Sendable {
+        let preview: String
+        let editable: String?
+        let version: String?
+    }
+
+    func manifest(_ data: Data) throws -> Manifest {
         guard data.count <= 4 * 1024 * 1024 else { throw KubernetesError.tooLarge }
         guard let item = try? JSONSerialization.jsonObject(with: data) as? Object,
               item["kind"] as? String == kind.singularTitle,
@@ -1089,9 +1095,30 @@ extension KubernetesResource {
               (metadata["namespace"] as? String ?? "") == namespace,
               let uid = metadata["uid"] as? String, !uid.isEmpty else { throw KubernetesError.invalidResponse }
         guard uid == id else { throw KubernetesError.replacedResource }
-        var result = ""
-        try Self.writeYAML(item, depth: 0, to: &result)
-        return result
+        let version = metadata["resourceVersion"] as? String
+        var preview = ""
+        try Self.writeYAML(item, depth: 0, masked: true, to: &preview)
+        guard let version, !version.isEmpty, kind != .events else {
+            return Manifest(preview: preview, editable: nil, version: nil)
+        }
+        var editable = ""
+        try Self.writeYAML(item, depth: 0, masked: false, to: &editable)
+        return Manifest(preview: preview, editable: editable, version: version)
+    }
+
+    func manifestUpdate(_ data: Data, version: String) throws -> Data {
+        guard data.count <= 4 * 1024 * 1024 else { throw KubernetesError.tooLarge }
+        let apiVersion = kind.api == "/api/v1" ? "v1" : String(kind.api.dropFirst("/apis/".count))
+        guard kind != .events, let uid, !uid.isEmpty, !version.isEmpty,
+              var item = try? JSONSerialization.jsonObject(with: data) as? Object,
+              item["kind"] as? String == kind.singularTitle, item["apiVersion"] as? String == apiVersion,
+              var metadata = item["metadata"] as? Object, metadata["name"] as? String == name,
+              (metadata["namespace"] as? String ?? "") == namespace, metadata["uid"] as? String == uid,
+              metadata["resourceVersion"] as? String == version else { throw KubernetesError.manifestIdentity }
+        metadata.removeValue(forKey: "managedFields")
+        item["metadata"] = metadata
+        item.removeValue(forKey: "status")
+        return try JSONSerialization.data(withJSONObject: item)
     }
 
     // Read JSON via get --raw so masking happens structurally, before any text reaches the UI.
@@ -1101,26 +1128,26 @@ extension KubernetesResource {
         "message", "password", "token", "authorization", "client-key-data", "options"
     ]
 
-    private static func writeYAML(_ value: Any, depth: Int, to output: inout String) throws {
+    private static func writeYAML(_ value: Any, depth: Int, masked: Bool, to output: inout String) throws {
         guard depth <= 64, output.utf8.count <= 8 * 1024 * 1024 else { throw KubernetesError.tooLarge }
         let indent = String(repeating: "  ", count: depth)
         if let object = value as? Object, !object.isEmpty {
             if depth > 0 { output += "\n" }
             let first = depth == 0 ? ["apiVersion", "kind", "metadata"].filter { object[$0] != nil } : []
             for key in first + object.keys.filter({ !first.contains($0) }).sorted() {
-                guard let entry = object[key] else { continue }
+                guard let entry = object[key], masked || key != "managedFields" else { continue }
                 output += indent + (try yamlScalar(key)) + ":"
-                if maskedFields.contains(key) || key == "managedFields" {
+                if masked && (maskedFields.contains(key) || key == "managedFields") {
                     output += " \"<redacted>\"\n"
                 } else {
-                    try writeYAML(entry, depth: depth + 1, to: &output)
+                    try writeYAML(entry, depth: depth + 1, masked: masked, to: &output)
                 }
             }
         } else if let entries = value as? [Any], !entries.isEmpty {
             output += "\n"
             for entry in entries {
                 output += indent + "-"
-                try writeYAML(entry, depth: depth + 1, to: &output)
+                try writeYAML(entry, depth: depth + 1, masked: masked, to: &output)
             }
         } else {
             output += " " + (try yamlScalar(value)) + "\n"

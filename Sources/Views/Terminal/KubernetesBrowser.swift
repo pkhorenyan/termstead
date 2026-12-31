@@ -256,7 +256,7 @@ final class KubernetesBrowser {
             resources = []
             checkedResources.removeAll()
             selected = nil
-            manifestWindow?.close()
+            if manifestWindow?.hasPendingChanges == false { manifestWindow?.close() }
             portPod = nil
             workloadChange = nil
             pendingPodDeletion = nil

@@ -61,6 +61,7 @@ def failed_run(reason, code):
 
 replacement_ids = {}
 deletion_lock = Lock()
+edits = {}
 
 
 def sample_pods(namespace):
@@ -390,6 +391,28 @@ class API(BaseHTTPRequestHandler):
         self.rfile.readline()
         return body
 
+    def do_PUT(self):
+        body = json.loads(self.request_body())
+        meta = body["metadata"]
+        namespace, name = meta.get("namespace", ""), meta["name"]
+        kind = urlsplit(self.path).path.split("/")[-2]
+        if kind not in KINDS or body["kind"] != KINDS[kind]:
+            self.send_error(400)
+            return
+        key = (kind, namespace, name)
+        with deletion_lock:
+            previous = edits.get(key)
+            version = previous["metadata"]["resourceVersion"] if previous else "1"
+            if meta["resourceVersion"] != version:
+                self.send_response(409)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Conflict","code":409}')
+                return
+            meta["resourceVersion"] = str(int(version) + 1)
+            edits[key] = body
+        self.reply(json.dumps(body), "application/json")
+
     def do_DELETE(self):
         parts = urlsplit(self.path).path.split("/")
         if len(parts) != 7 or parts[1:4] != ["api", "v1", "namespaces"] or parts[5] != "pods":
@@ -518,11 +541,15 @@ class API(BaseHTTPRequestHandler):
         else:
             items = []
         if kind in KINDS and not is_metrics:
-            for item in items:
+            for index, item in enumerate(items):
                 item.update(kind=KINDS[kind], apiVersion="/".join(parts[2:4]) if parts[1] == "apis" else "v1")
                 meta = item["metadata"]
                 meta.setdefault("creationTimestamp", "2026-12-28T10:00:00Z")
                 meta.setdefault("uid", f"{meta.get('namespace', '')}-{KINDS[kind].lower()}-{meta['name']}")
+                meta.setdefault("resourceVersion", "1")
+                edited = edits.get((kind, meta.get("namespace", ""), meta["name"]))
+                if edited and edited["metadata"]["uid"] == meta["uid"]:
+                    items[index] = {**item, **edited}
         if name_filter is not None:
             result = next((item for item in items if item["metadata"]["name"] == name_filter), None)
             if result is None:

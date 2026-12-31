@@ -3,6 +3,26 @@ import Testing
 @testable import Termstead
 
 struct KubernetesTests {
+    @Test func manifestEditingPreservesValuesAndPinsIdentity() throws {
+        let data = Data("""
+        {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"settings","namespace":"tools",
+          "uid":"a","resourceVersion":"123","managedFields":[]},"data":{"key":"hidden"},"status":{}}
+        """.utf8)
+        let list = Data(("{\"items\":[" + String(decoding: data, as: UTF8.self) + "]}").utf8)
+        let resource = try #require(KubernetesResource.parseList(list, kind: .configMaps).first)
+        let document = try resource.manifest(data)
+        #expect(!document.preview.contains("hidden"))
+        #expect(document.editable?.contains("hidden") == true)
+        #expect(document.editable?.contains("managedFields") == false)
+        let body = try resource.manifestUpdate(data, version: "123")
+        let object = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+        #expect(object?["data"] as? [String: String] == ["key": "hidden"])
+        #expect(object?["status"] == nil)
+        #expect(throws: KubernetesError.manifestIdentity) { try resource.manifestUpdate(data, version: "124") }
+        let changed = Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: "tools", with: "other").utf8)
+        #expect(throws: KubernetesError.manifestIdentity) { try resource.manifestUpdate(changed, version: "123") }
+    }
+
     @Test func sidebarCoversEveryResourceOnce() {
         let kinds = KubernetesKind.groups.flatMap(\.kinds)
         #expect(Set(kinds) == Set(KubernetesKind.allCases))

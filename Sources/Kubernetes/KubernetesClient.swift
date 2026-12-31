@@ -10,6 +10,8 @@ struct KubernetesContext: Identifiable, Hashable, Sendable {
 }
 
 enum KubernetesError: String, LocalizedError {
+    case invalidYAML = "Invalid YAML. Check indentation and use a single resource."
+    case manifestIdentity = "Keep the original kind, API version, name, namespace, UID and resource version."
     case logOverflow = "Live logs stopped because the stream exceeded the buffer. Refresh to see the latest lines."
     case unavailable = "The bundled kubectl executable is missing."
     case invalidConfig = "Invalid kubeconfig. Check the clusters, users and contexts."
@@ -450,13 +452,30 @@ final class KubernetesClient: Sendable {
         }
     }
 
-    func manifest(_ resource: KubernetesResource, context: String) async throws -> String {
+    private func manifestPath(_ resource: KubernetesResource) throws -> String {
         try validate(resource, container: nil)
         let scope = resource.kind.namespaced ? "/namespaces/\(resource.namespace)" : ""
-        let path = "\(resource.kind.api)\(scope)/\(resource.kind.rawValue)/\(resource.name)"
-        let data = try await get(path, context: context)
+        return "\(resource.kind.api)\(scope)/\(resource.kind.rawValue)/\(resource.name)"
+    }
+
+    func manifest(_ resource: KubernetesResource, context: String) async throws -> KubernetesResource.Manifest {
+        let data = try await get(manifestPath(resource), context: context)
         try Task.checkCancellation()
         return try resource.manifest(data)
+    }
+
+    func applyManifest(_ resource: KubernetesResource, context: String, yaml: String,
+                       version: String) async throws -> KubernetesResource.Manifest {
+        guard yaml.utf8.count <= 8 * 1024 * 1024 else { throw KubernetesError.tooLarge }
+        let path = try manifestPath(resource)
+        // Parse locally before sending a single version-checked PUT to the original endpoint.
+        let parser = try command(["patch", "--local", "-f", "-", "--type=merge", "-p", "{}", "-o=json"], context: context)
+        let parsed = try await parser.run(failure: .invalidYAML, input: Data(yaml.utf8))
+        let body = try resource.manifestUpdate(parsed, version: version)
+        try Task.checkCancellation()
+        let request = try command(["replace", "--raw=\(path)", "-f", "-", "--request-timeout=20s"], context: context)
+        let response = try await request.run(failure: .requestFailed, input: body)
+        return try resource.manifest(response)
     }
 
     func podDetails(pod: KubernetesResource, context: String) async throws -> KubernetesPodDetails {

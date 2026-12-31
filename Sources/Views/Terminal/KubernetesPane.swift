@@ -1379,9 +1379,14 @@ extension KubernetesBrowser {
             return
         }
         let previous = manifestWindow?.window?.frame
+        if let manifestWindow, !manifestWindow.canClose() { return }
         manifestWindow?.close()
         let controller = ManifestWindow(resource: resource, client: client, context: context.name, theme: theme)
         controller.onClose = { [weak self] in self?.manifestWindow = nil }
+        controller.onApply = { [weak self] in
+            guard let self, self.context == context, self.kind == resource.kind else { return }
+            self.reload()
+        }
         manifestWindow = controller
         if let previous { controller.window?.setFrame(previous, display: false) }
         controller.showWindow(nil)
@@ -1391,6 +1396,21 @@ extension KubernetesBrowser {
 final class ManifestWindow: NSWindowController, NSWindowDelegate {
     let resourceID: String
     var onClose: (() -> Void)?
+    var onApply: (() -> Void)?
+    private let draft = ManifestDraft()
+    var hasPendingChanges: Bool { draft.dirty || draft.saving }
+
+    func canClose() -> Bool {
+        guard !draft.saving else { return false }
+        guard draft.dirty else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Discard YAML changes?"
+        alert.addButton(withTitle: "Keep Editing")
+        alert.addButton(withTitle: "Discard")
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { canClose() }
 
     init(resource: KubernetesResource, client: KubernetesClient, context: String, theme: Theme) {
         resourceID = resource.id
@@ -1403,8 +1423,10 @@ final class ManifestWindow: NSWindowController, NSWindowDelegate {
         window.title = "\(resource.name) — YAML"
         window.appearance = theme.appearance
         window.backgroundColor = theme.chrome.nsColor
-        window.onCancel = { [weak self] in self?.close() }
-        let view = ManifestView(client: client, context: context, resource: resource)
+        window.onCancel = { [weak self] in self?.window?.performClose(nil) }
+        let view = ManifestView(client: client, context: context, resource: resource, draft: draft) { [weak self] in
+            self?.onApply?()
+        }
             .environment(\.theme, theme)
         let host = NSHostingController(rootView: view)
         host.sizingOptions = []
@@ -1422,13 +1444,27 @@ final class ManifestWindow: NSWindowController, NSWindowDelegate {
     }
 }
 
+@MainActor
+@Observable
+private final class ManifestDraft {
+    var document: KubernetesResource.Manifest?
+    var text = ""
+    var editing = false
+    var saving = false
+    var dirty: Bool { editing && document?.editable != text }
+}
+
 private struct ManifestView: View {
     @Environment(\.theme) private var theme
     let client: KubernetesClient
     let context: String
     let resource: KubernetesResource
-    @State private var yaml = ""
+    @Bindable var draft: ManifestDraft
+    let onApply: () -> Void
     @State private var error: String?
+    @State private var confirmEdit = false
+    @State private var applied = false
+    private var yaml: String { draft.text }
     @State private var query = ""
     @State private var match = 0
 
@@ -1450,22 +1486,39 @@ private struct ManifestView: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack {
-                Text(resource.kind.singularTitle).font(SBFont.ui(14, .semibold))
+                Text(resource.kind.singularTitle + " · " + context).font(SBFont.ui(14, .semibold))
+                    .lineLimit(1)
                 Spacer()
-                Button("Copy YAML") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(yaml, forType: .string)
-                }.disabled(yaml.isEmpty)
+                if draft.editing {
+                    Button("Cancel") { showPreview() }.disabled(draft.saving)
+                    Button(draft.saving ? "Applying…" : "Apply") { apply() }
+                        .keyboardShortcut("s", modifiers: .command)
+                        .disabled(!draft.dirty || draft.saving)
+                } else {
+                    Button("Copy YAML") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(yaml, forType: .string)
+                    }.disabled(yaml.isEmpty)
+                    Button("Edit") { confirmEdit = true }.disabled(draft.document?.editable == nil)
+                }
             }
             if let error {
-                Text(error).frame(maxHeight: .infinity)
-            } else if yaml.isEmpty {
-                ProgressView().frame(maxHeight: .infinity)
+                Text(error).foregroundStyle(theme.ansiRed.color).frame(maxWidth: .infinity, alignment: .leading)
+            } else if applied {
+                Text("Changes applied").foregroundStyle(theme.accent.color)
+            }
+            if draft.editing {
+                Text("Live resource · Sensitive values are visible. Apply updates this resource in " + context + ".")
+                    .foregroundStyle(theme.textSecondary.color).font(SBFont.ui(12))
+            }
+            if draft.document == nil {
+                if error == nil { ProgressView().frame(maxHeight: .infinity) }
             } else {
                 let hits = matches
                 HStack {
                     SBTextField(text: $query, placeholder: "Find in YAML", font: SBFont.ui(13))
                         .onChange(of: query) { match = 0 }
+                        .onChange(of: yaml) { match = 0 }
                     if !query.isEmpty {
                         Text(hits.isEmpty ? "0" : "\(match + 1) / \(hits.count)").monospacedDigit()
                         Button { match = (match + hits.count - 1) % hits.count } label: {
@@ -1478,40 +1531,94 @@ private struct ManifestView: View {
                             .disabled(hits.isEmpty).help("Next match")
                     }
                 }
-                ManifestText(yaml: yaml, selection: hits.indices.contains(match) ? hits[match] : nil, theme: theme)
+                ManifestText(yaml: $draft.text, editable: draft.editing && !draft.saving,
+                             selection: hits.indices.contains(match) ? hits[match] : nil, theme: theme)
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundStyle(theme.text.color)
         .background(theme.chrome.color)
+        .alert("Show full YAML?", isPresented: $confirmEdit) {
+            Button("Cancel", role: .cancel) {}
+            Button("Edit") {
+                guard let text = draft.document?.editable else { return }
+                draft.text = text
+                draft.editing = true
+                applied = false
+                error = nil
+            }
+        } message: {
+            Text("Editing reveals values hidden in the preview, including configuration data and credentials.")
+        }
         .task(id: resource.id) {
             do {
-                yaml = try await client.manifest(resource, context: context)
+                draft.document = try await client.manifest(resource, context: context)
+                showPreview()
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+    private func showPreview() {
+        draft.editing = false
+        draft.text = draft.document?.preview ?? ""
+        error = nil
+        match = 0
+    }
+
+    private func apply() {
+        guard let version = draft.document?.version, draft.dirty, !draft.saving else { return }
+        draft.saving = true
+        error = nil
+        Task {
+            defer { draft.saving = false }
+            do {
+                draft.document = try await client.applyManifest(resource, context: context, yaml: yaml, version: version)
+                showPreview()
+                applied = true
+                onApply()
+            } catch {
+                self.error = error.localizedDescription
             }
         }
     }
 }
 
 private struct ManifestText: NSViewRepresentable {
-    let yaml: String
+    @Binding var yaml: String
+    let editable: Bool
     let selection: NSRange?
     let theme: Theme
 
-    final class Coordinator {
+    final class Coordinator: NSObject, NSTextViewDelegate {
         var selection: NSRange?
         var themeID: String?
+        var rendered = ""
+        var yaml: Binding<String>
+
+        init(yaml: Binding<String>) { self.yaml = yaml }
+
+        func textDidChange(_ notification: Notification) {
+            guard let text = notification.object as? NSTextView else { return }
+            yaml.wrappedValue = text.string
+        }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(yaml: $yaml) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
         guard let text = scroll.documentView as? NSTextView else { return scroll }
-        text.isEditable = false
+        text.delegate = context.coordinator
+        text.isEditable = editable
         text.isRichText = false
+        text.allowsUndo = true
+        text.isAutomaticQuoteSubstitutionEnabled = false
+        text.isAutomaticDashSubstitutionEnabled = false
+        text.isAutomaticTextReplacementEnabled = false
+        text.isAutomaticSpellingCorrectionEnabled = false
+        text.isContinuousSpellCheckingEnabled = false
         text.textContainerInset = NSSize(width: 8, height: 8)
         text.string = yaml
         text.font = SBFont.nsMono(12)
@@ -1520,9 +1627,19 @@ private struct ManifestText: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let text = scroll.documentView as? NSTextView else { return }
-        if context.coordinator.themeID != theme.id {
-            context.coordinator.themeID = theme.id
+        let coordinator = context.coordinator
+        coordinator.yaml = $yaml
+        text.isEditable = editable
+        if text.string != yaml {
+            text.string = yaml
+            text.undoManager?.removeAllActions()
+            coordinator.selection = nil
+        }
+        if coordinator.themeID != theme.id || coordinator.rendered != yaml {
+            coordinator.themeID = theme.id
+            coordinator.rendered = yaml
             text.backgroundColor = theme.terminal.nsColor
+            text.insertionPointColor = theme.ansiText.nsColor
             highlight(text)
         }
         guard context.coordinator.selection != selection else { return }

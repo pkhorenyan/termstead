@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Edit Kubernetes YAML in place with a version-checked update and a masked read-only preview.
+
 - Show node utilization, roles and taints, Deployment revisions and controller scheduling details in Kubernetes.
 
 - Select terminal columns with Option-drag or Shift-Option-drag in apps that capture the mouse.
