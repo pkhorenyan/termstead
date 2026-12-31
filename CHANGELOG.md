@@ -70,6 +70,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Align Kubernetes resource names with group titles and hide empty metadata groups.
+
 - Group Kubernetes node properties by address, system and scheduling and align expandable metadata counts.
 
 - Show pod and controller actions as individual buttons in the Kubernetes details panel.

@@ -249,8 +249,12 @@ private struct ResourceMetadata: View {
     let annotations: [String]
 
     var body: some View {
-        MetadataGroup(title: "Labels", values: labels.keys.sorted().map { $0 + "=" + (labels[$0] ?? "") })
-        MetadataGroup(title: "Annotations", values: annotations)
+        if !labels.isEmpty {
+            MetadataGroup(title: "Labels", values: labels.keys.sorted().map { $0 + "=" + (labels[$0] ?? "") })
+        }
+        if !annotations.isEmpty {
+            MetadataGroup(title: "Annotations", values: annotations)
+        }
     }
 }
 
