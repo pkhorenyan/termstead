@@ -33,6 +33,8 @@ struct SessionSheet: View {
 
     @State private var kind: SessionKind = .ssh
     @State private var name = ""
+    @State private var attemptedSave = false
+    @State private var editedName = false
     @State private var kubeconfigSource: KubeconfigSource = .file
     @State private var fileConfig = ""
     @State private var kubeconfigFileName: String?
@@ -196,6 +198,8 @@ struct SessionSheet: View {
     @State private var confirmsReconnect = false
 
     private func requestReconnect() {
+        attemptedSave = true
+        guard isValid else { return }
         reconnectCount = editingSessionID.flatMap { sessionStore.session($0) }.map {
             connectionStore.reconnectableTabs(for: $0).filter { $0.state.isRunning }.count
         } ?? 0
@@ -261,6 +265,8 @@ struct SessionSheet: View {
         .background(theme.chrome.color)
         .onAppear(perform: load)
         .onDisappear { configTask?.cancel() }
+        .onChange(of: kind) { attemptedSave = false }
+        .onChange(of: name) { if !name.isEmpty { editedName = true } }
         .onChange(of: kubeconfigSource) { kubeError = nil }
         .onChange(of: pastedConfig) { kubeError = nil }
         .alert("Could not save credentials in Keychain.", isPresented: $keychainFailure) {
@@ -283,14 +289,20 @@ struct SessionSheet: View {
                             font: SBFont.ui(14))
             }
 
+            if (attemptedSave || editedName), let nameIssue {
+                validationMessage(nameIssue)
+            }
             if kind == .kubernetes {
-                if let nameIssue {
-                    Text(nameIssue).font(SBFont.ui(12)).foregroundStyle(theme.ansiRed.color)
+                if attemptedSave && kubeconfig.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    validationMessage(kubeconfigSource == .file ? "Choose a kubeconfig file." : "Paste a kubeconfig.")
                 }
                 InsetNote(text: "Choose a file or paste a kubeconfig. Termstead stores the configuration in Keychain.")
             } else if kind == .serial {
                 FormField(label: "Serial device") {
                     SBTextField(text: $host, placeholder: "/dev/cu.usbserial…", font: SBFont.mono(13))
+                }
+                if attemptedSave && !SerialOptions.validPath(host.trimmingCharacters(in: .whitespaces)) {
+                    validationMessage("Choose a serial device.")
                 }
                 HStack(spacing: 8) {
                     Button("Choose device") {
@@ -312,6 +324,9 @@ struct SessionSheet: View {
             } else if kind == .s3 {
                 FormField(label: "Endpoint") {
                     SBTextField(text: $endpoint, placeholder: "https://storage.example.com", font: SBFont.mono(13))
+                }
+                if attemptedSave && S3Options.endpoint(endpoint.trimmingCharacters(in: .whitespaces)) == nil {
+                    validationMessage("Enter a valid endpoint.")
                 }
                 FormField(label: "Bucket") {
                     SBTextField(text: $s3.bucket, placeholder: "Leave blank to list buckets", font: SBFont.mono(13))
@@ -342,6 +357,9 @@ struct SessionSheet: View {
                 .frame(width: 84)
             }
 
+            if attemptedSave && host.trimmingCharacters(in: .whitespaces).isEmpty {
+                validationMessage("Enter a host.")
+            }
             // Telnet has no user of its own: the server asks on screen.
             if kind != .telnet {
                 FormField(label: kind == .vnc ? "User (ARD or TLS username login)" : "User") {
@@ -855,8 +873,14 @@ struct SessionSheet: View {
                 FormField(label: "Access Key ID") {
                     SBTextField(text: $accessKey, placeholder: "Access key", font: SBFont.mono(13))
                 }
+                if attemptedSave && accessKey.trimmingCharacters(in: .whitespaces).isEmpty {
+                    validationMessage("Enter an access key ID.")
+                }
                 secretField(label: "Secret Access Key", text: $s3Secret, placeholder: "Required",
                             account: s3Identity.map(S3Options.secretAccount))
+                if attemptedSave && s3Secret.isEmpty && s3Identity.map(S3Options.secretAccount).map(storedAccounts.contains) != true {
+                    validationMessage("Enter a secret access key.")
+                }
                 VStack(alignment: .leading, spacing: 6) {
                     secretField(label: "Session Token", text: $sessionToken, placeholder: "Optional, for temporary credentials",
                                 account: s3Identity.map(S3Options.tokenAccount))
@@ -1512,6 +1536,9 @@ struct SessionSheet: View {
             Button("Cancel") { close() }
                 .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
                                                   horizontalPadding: 16, fontSize: 13.5))
+            if attemptedSave && !isValid && !validatingConfig && nameIssue == nil {
+                validationMessage("Check the required connection settings.")
+            }
             if kind == .kubernetes && validatingConfig {
                 ProgressView().controlSize(.small)
                 Text("Checking kubeconfig…").font(SBFont.ui(12))
@@ -1520,16 +1547,20 @@ struct SessionSheet: View {
             Button("Save") { save(thenConnect: false) }
                 .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
                                                   horizontalPadding: 16, fontSize: 13.5, filled: true))
-                .disabled(!isValid)
+                .disabled(validatingConfig)
             Button(isEditing ? "Save & reconnect" : "Save & connect", action: requestReconnect)
                 .buttonStyle(PrimaryButtonStyle(theme: theme, height: 36,
                                                 horizontalPadding: 18, fontSize: 13.5))
-                .disabled(!isValid)
+                .disabled(validatingConfig)
         }
         .padding(.horizontal, 28)
         .padding(.top, 16)
         .padding(.bottom, 22)
         .overlay(alignment: .top) { Divider1(theme.border) }
+    }
+
+    private func validationMessage(_ message: String) -> some View {
+        Text(message).font(SBFont.ui(12)).foregroundStyle(theme.ansiRed.color)
     }
 
     private var nameIssue: String? {
@@ -1714,6 +1745,7 @@ struct SessionSheet: View {
     }
 
     private func save(thenConnect: Bool) {
+        attemptedSave = true
         guard isValid else { return }
         guard kind == .kubernetes else {
             saveValidated(thenConnect: thenConnect)
