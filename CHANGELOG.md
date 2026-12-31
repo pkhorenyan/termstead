@@ -61,6 +61,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Improve contrast in Kubernetes dialogs and align node resource usage, requests and limits.
+
 - Isolate Kubernetes sessions, protect navigation and workload updates from stale requests, and detect replaced pods and log stream overflow.
 
 - Close the K8S details panel with Escape and use slim vertical scrollbars.

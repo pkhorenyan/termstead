@@ -146,24 +146,30 @@ private struct NodeDiagnosticsView: View {
         Divider1(theme.border)
         if let diagnostics {
             if let allocations = diagnostics.allocations {
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 10) {
                     GridRow {
-                        Text("Resource")
-                        Text("Usage")
-                        Text("Requests")
-                        Text("Limits")
-                    }.foregroundStyle(theme.textSecondary.color)
+                        Text("Resource").gridColumnAlignment(.leading)
+                        Text("Usage").frame(maxWidth: .infinity, alignment: .trailing)
+                        Text("Requests").frame(maxWidth: .infinity, alignment: .trailing)
+                        Text("Limits").frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .font(SBFont.ui(12, .semibold))
+                    .foregroundStyle(theme.textSecondary.color)
+                    Divider1(theme.border)
                     ForEach(["cpu", "memory"], id: \.self) { key in
                         GridRow {
-                            Text(key == "cpu" ? "CPU" : "Memory")
+                            Text(key == "cpu" ? "CPU" : "Memory").font(SBFont.ui(13, .medium))
                             Text(key == "cpu" ? resource.cpu : resource.memory)
                             Text(format(allocations[key]?.requests, key: key))
                             Text(format(allocations[key]?.limits, key: key))
                         }
+                        .monospacedDigit()
                     }
                 }.font(SBFont.ui(13))
-                Text("Active pods · — unavailable or no aggregate limit")
-                    .font(SBFont.ui(12)).foregroundStyle(theme.textSecondary.color)
+                if allocations.values.contains(where: { $0.limits == nil }) {
+                    Text("—  No aggregate limit")
+                        .font(SBFont.ui(12)).foregroundStyle(theme.textSecondary.color)
+                }
             } else {
                 Text("Pod allocations unavailable")
             }
@@ -183,7 +189,7 @@ private struct NodeDiagnosticsView: View {
     private func format(_ value: Double?, key: String) -> String {
         guard let value else { return "—" }
         let number = key == "cpu" ? value * 1000 : value / 1048576
-        return number.formatted(.number.precision(.fractionLength(0...2))) + (key == "cpu" ? "m" : "Mi")
+        return number.formatted(.number.grouping(.never).precision(.fractionLength(0...2))) + (key == "cpu" ? "m" : "Mi")
     }
 }
 

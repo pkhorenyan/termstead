@@ -133,15 +133,22 @@ struct KubernetesPane: View {
                          : "This stops all containers. The controller may create a replacement pod.")
                     HStack {
                         Spacer()
-                        Button("Cancel") { model.pendingPodDeletion = nil }.keyboardShortcut(.cancelAction)
-                        Button("Delete", role: .destructive) { model.deletePod(pod) }
-                            .foregroundStyle(theme.ansiRed.color)
+                        Button("Cancel") { model.pendingPodDeletion = nil }
+                            .keyboardShortcut(.cancelAction)
+                            .buttonStyle(SecondaryButtonStyle(theme: theme))
+                        Button(role: .destructive) { model.deletePod(pod) } label: {
+                            Label("Delete", systemImage: "trash")
+                                .font(SBFont.ui(13, .semibold))
+                                .foregroundStyle(theme.isDark ? theme.terminal.color : SwiftUI.Color.white)
+                                .padding(.horizontal, 14)
+                                .frame(height: 32)
+                                .background(theme.ansiRed.color, in: RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(SecondaryButtonStyle(theme: theme))
                 }
                 .padding(20).frame(width: 410)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                .shadow(radius: 12)
+                .modifier(KubernetesDialogSurface())
             } else if let change = model.workloadChange, let context = model.context {
                 SwiftUI.Color.black.opacity(0.35).onTapGesture { model.workloadChange = nil }
                 WorkloadConfirmation(model: model, change: change, context: context)
@@ -190,8 +197,7 @@ struct KubernetesPane: View {
                         .buttonStyle(SecondaryButtonStyle(theme: theme))
                         .padding([.bottom, .trailing], 16)
                 }
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                .shadow(radius: 12)
+                .modifier(KubernetesDialogSurface())
             } else if let portPod = model.portPod {
                 SwiftUI.Color.black.opacity(0.35).onTapGesture { model.portPod = nil }
                 VStack(alignment: .trailing, spacing: 0) {
@@ -200,8 +206,7 @@ struct KubernetesPane: View {
                         .padding([.bottom, .trailing], 16)
                 }
                 .foregroundStyle(theme.text.color)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                .shadow(radius: 12)
+                .modifier(KubernetesDialogSurface())
             }
         }
         .onChange(of: model.forwards.count) { if model.forwards.isEmpty { model.showForwards = false } }
@@ -1122,6 +1127,18 @@ private func openPodShell(_ model: KubernetesBrowser, _ resource: KubernetesReso
     } catch { model.operationError = error.localizedDescription }
 }
 
+private struct KubernetesDialogSurface: ViewModifier {
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(theme.text.color)
+            .background(theme.elevated.color, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.borderStrong.color))
+            .shadow(color: .black.opacity(0.22), radius: 14, y: 5)
+    }
+}
+
 private struct MaintenanceConfirmation: View {
     @Environment(\.theme) private var theme
     let model: KubernetesBrowser
@@ -1176,7 +1193,7 @@ private struct MaintenanceConfirmation: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: action.resource.kind == .nodes && plan == nil && error == nil && !model.maintenanceRunning ? 86 : 350)
+            .frame(maxHeight: compact ? 86 : 350)
             HStack {
                 Spacer()
                 Button(model.maintenanceError == nil ? "Cancel" : "Close") { model.dismissMaintenance() }
@@ -1189,9 +1206,8 @@ private struct MaintenanceConfirmation: View {
                 .buttonStyle(PrimaryButtonStyle(theme: theme))
             }
         }
-        .padding(20).frame(width: 620)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .shadow(radius: 12)
+        .padding(20).frame(width: compact ? 470 : 620)
+        .modifier(KubernetesDialogSurface())
         .task {
             guard let client = model.client else { return }
             do {
@@ -1206,6 +1222,11 @@ private struct MaintenanceConfirmation: View {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
+    }
+
+    private var compact: Bool {
+        if case .cordon = action { return true }
+        return false
     }
 
     private func group(_ title: String, _ rows: [String]) -> some View {
@@ -1309,8 +1330,7 @@ private struct WorkloadConfirmation: View {
             }
         }
         .padding(20).frame(width: 390)
-        .background(theme.chrome.color, in: RoundedRectangle(cornerRadius: 12))
-        .shadow(radius: 12)
+        .modifier(KubernetesDialogSurface())
         .onAppear { count = change.resource.desiredReplicas.map(String.init) ?? "" }
     }
 }
