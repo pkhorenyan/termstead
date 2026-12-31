@@ -326,7 +326,7 @@ struct KubernetesTests {
         func value(_ section: String, _ label: String) -> String? {
             details.sections.first { $0.id == section }?.rows.first { $0.label == label }?.value
         }
-        #expect(value("metadata", "Labels") == "app=web, tier=api")
+        #expect(details.labels == ["app": "web", "tier": "api"])
         #expect(value("status", "Pod IPs") == "10.1.1.2, fd00::2")
         #expect(value("conditions", "Ready") == "False · ContainersNotReady")
         #expect(value("scheduling", "Node selector") == "zone=west")

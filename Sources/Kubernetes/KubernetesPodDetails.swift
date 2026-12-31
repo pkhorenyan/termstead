@@ -20,6 +20,8 @@ struct KubernetesPodDetails: Hashable, Sendable {
         let previous: Bool
     }
 
+    let labels: [String: String]
+    let annotationKeys: [String]
     let failures: [Failure]
     let sections: [Section]
 
@@ -32,6 +34,8 @@ struct KubernetesPodDetails: Hashable, Sendable {
               let uid = metadata.string("uid") else { throw KubernetesError.invalidResponse }
         guard uid == pod.id else { throw KubernetesError.replacedPod }
 
+        labels = metadata["labels"] as? [String: String] ?? [:]
+        annotationKeys = metadata.object("annotations").keys.sorted()
         let spec = item.object("spec"), status = item.object("status")
         failures = ["initContainerStatuses", "containerStatuses", "ephemeralContainerStatuses"]
             .flatMap { status.objects($0) }
@@ -48,7 +52,7 @@ struct KubernetesPodDetails: Hashable, Sendable {
         func section(_ id: String, _ title: String, _ rows: Rows) {
             if !rows.values.isEmpty { groups.append(Section(id: id, title: title, rows: rows.values)) }
         }
-        section("metadata", "Metadata", Self.metadataRows(metadata))
+        section("metadata", "Properties", Self.metadataRows(metadata))
         section("status", "Status", Self.statusRows(metadata, spec, status))
         section("metrics", "Resource usage", Self.metricRows(metrics, pod: pod))
         section("scheduling", "Scheduling", Self.schedulingRows(spec))
@@ -105,9 +109,6 @@ struct KubernetesPodDetails: Hashable, Sendable {
         for owner in metadata.objects("ownerReferences") {
             rows.add("Owner", owner.string("kind"), owner.string("name"))
         }
-        rows.add("Labels", metadata.object("labels").pairs)
-        // Annotation values can contain a complete last-applied manifest, including inline credentials.
-        rows.add("Annotations", metadata.object("annotations").keys.sorted().joined(separator: ", "))
         return rows
     }
 

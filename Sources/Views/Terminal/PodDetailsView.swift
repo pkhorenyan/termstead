@@ -12,7 +12,7 @@ struct PodDetailsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 if let error {
                     Text(error).foregroundStyle(theme.ansiRed.color)
                 } else if let details {
@@ -37,11 +37,10 @@ struct PodDetailsView: View {
                         .background(theme.selected.color, in: RoundedRectangle(cornerRadius: 8))
                     }
                     ForEach(details.sections) { section in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(section.title)
-                                .font(SBFont.ui(15, .semibold))
-                            Divider1(theme.border)
-                            ResourceDetailRows(rows: section.rows)
+                        DetailHeading(title: section.title)
+                        ResourceDetailRows(rows: section.rows, age: section.id == "metadata" ? pod.age : nil)
+                        if section.id == "metadata" {
+                            ResourceMetadata(labels: details.labels, annotations: details.annotationKeys)
                         }
                     }
                 } else {
@@ -75,27 +74,20 @@ struct ResourceDetailsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text(resource.kind == .nodes || resource.kind.isController ? "Properties" : "Metadata").font(SBFont.ui(15, .semibold))
-                Divider1(theme.border)
-                ResourceDetailRows(rows: metadata)
+                DetailHeading(title: "Properties")
+                ResourceDetailRows(rows: metadata, age: resource.age)
+                ResourceMetadata(labels: resource.labels, annotations: resource.annotationKeys)
                 if let node = resource.nodeDetails {
                     NodeProperties(resource: resource, node: node)
                     NodeDiagnosticsView(resource: resource, model: model)
                 }
+
+                if resource.kind != .nodes && !resource.details.isEmpty {
+                    DetailHeading(title: resource.kind.title)
+                    ResourceDetailRows(rows: resource.details)
+                }
                 if resource.kind == .ingresses || resource.kind == .services {
                     NetworkDetails(resource: resource, model: model, openLogs: openLogs)
-                }
-                if resource.kind.isController {
-                    let labels = resource.labels.keys.sorted().map { $0 + "=" + (resource.labels[$0] ?? "") }
-                    MetadataGroup(title: "Labels", values: labels)
-                    MetadataGroup(title: "Annotations", values: resource.annotationKeys)
-                }
-                if resource.kind != .nodes && !resource.details.isEmpty {
-                    if !resource.kind.isController {
-                        Text(resource.kind.title).font(SBFont.ui(15, .semibold))
-                        Divider1(theme.border)
-                    }
-                    ResourceDetailRows(rows: resource.details)
                 }
                 ForEach(resource.schedulingRules.keys.sorted(), id: \.self) { key in
                     MetadataGroup(title: key, values: resource.schedulingRules[key] ?? [])
@@ -116,16 +108,9 @@ struct ResourceDetailsView: View {
     private var metadata: [KubernetesPodDetails.Row] {
         var rows: [KubernetesPodDetails.Row] = [.init(label: "Name", value: resource.name)]
         if !resource.namespace.isEmpty { rows.append(.init(label: "Namespace", value: resource.namespace)) }
-        if let created = resource.created {
-            let value = KubernetesResource.date(created).map {
-                resource.age + " ago · " + $0.formatted(date: .abbreviated, time: .shortened)
-            } ?? created
-            rows.append(.init(label: "Created", value: value))
-        }
-        if resource.kind == .nodes || resource.kind.isController { return rows }
-        rows.append(.init(label: "UID", value: resource.id))
-        for key in resource.labels.keys.sorted() {
-            rows.append(.init(label: "Label", value: "\(key)=\(resource.labels[key] ?? "")"))
+        if let created = resource.created { rows.append(.init(label: "Created", value: created)) }
+        if resource.kind != .nodes && !resource.kind.isController {
+            rows.append(.init(label: "UID", value: resource.id))
         }
         return rows
     }
@@ -175,8 +160,7 @@ private struct NodeDiagnosticsView: View {
             } else {
                 Text("Pod allocations unavailable")
             }
-            Text("Recent events").font(SBFont.ui(15, .semibold))
-            Divider1(theme.border)
+            DetailHeading(title: "Recent events")
             if let events = diagnostics.events {
                 if events.isEmpty { Text("No events") }
                 ResourceDetailRows(rows: events)
@@ -201,17 +185,12 @@ private struct NodeProperties: View {
     let node: KubernetesResource.NodeDetails
 
     var body: some View {
-        let labels = resource.labels.keys.sorted().map { $0 + "=" + (resource.labels[$0] ?? "") }
-        MetadataGroup(title: "Labels", values: labels)
-        MetadataGroup(title: "Annotations", values: node.annotations)
         ForEach(resource.nodeSections) { section in
-            Text(section.title).font(SBFont.ui(15, .semibold)).padding(.top, 6)
-            Divider1(theme.border)
+            DetailHeading(title: section.title)
             ResourceDetailRows(rows: section.rows)
         }
         if !node.conditions.isEmpty {
-            Text("Conditions").font(SBFont.ui(15, .semibold))
-            Divider1(theme.border)
+            DetailHeading(title: "Conditions")
             ForEach(node.conditions.indices, id: \.self) { index in
                 let condition = node.conditions[index]
                 HStack {
@@ -226,8 +205,7 @@ private struct NodeProperties: View {
             }
         }
         if !node.capacity.isEmpty {
-            Text("Capacity").font(SBFont.ui(15, .semibold))
-            Divider1(theme.border)
+            DetailHeading(title: "Capacity")
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                 GridRow {
                     Text("Resource")
@@ -253,6 +231,26 @@ private struct NodeProperties: View {
         guard condition.value == "True" || condition.value == "False" else { return theme.ansiYellow.color }
         let healthy = (condition.label == "Ready") == (condition.value == "True")
         return healthy ? theme.accent.color : theme.ansiRed.color
+    }
+}
+
+private struct DetailHeading: View {
+    @Environment(\.theme) private var theme
+    let title: String
+
+    var body: some View {
+        Text(title).font(SBFont.ui(15, .semibold)).padding(.top, 6)
+        Divider1(theme.border)
+    }
+}
+
+private struct ResourceMetadata: View {
+    let labels: [String: String]
+    let annotations: [String]
+
+    var body: some View {
+        MetadataGroup(title: "Labels", values: labels.keys.sorted().map { $0 + "=" + (labels[$0] ?? "") })
+        MetadataGroup(title: "Annotations", values: annotations)
     }
 }
 
@@ -294,6 +292,12 @@ private struct MetadataGroup: View {
 private struct ResourceDetailRows: View {
     @Environment(\.theme) private var theme
     let rows: [KubernetesPodDetails.Row]
+    var age: String? = nil
+
+    private func displayValue(_ row: KubernetesPodDetails.Row) -> String {
+        guard row.label == "Created", let age, let date = KubernetesResource.date(row.value) else { return row.value }
+        return age + " ago · " + date.formatted(date: .abbreviated, time: .shortened)
+    }
 
     var body: some View {
         ForEach(rows.indices, id: \.self) { index in
@@ -302,7 +306,7 @@ private struct ResourceDetailRows: View {
                 Text(row.label).font(SBFont.ui(13, .medium))
                     .foregroundStyle(theme.textSecondary.color)
                     .frame(width: 124, alignment: .leading)
-                Text(verbatim: row.value).font(SBFont.ui(13))
+                Text(verbatim: displayValue(row)).font(SBFont.ui(13))
                     .lineSpacing(3)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -323,8 +327,7 @@ private struct NetworkDetails: View {
 
     var body: some View {
         if resource.kind == .ingresses {
-            Text("Backends").font(SBFont.ui(15, .semibold))
-            Divider1(theme.border)
+            DetailHeading(title: "Backends")
             if resource.backends.isEmpty { Text("No service backends") }
             ForEach(resource.backends.indices, id: \.self) { index in
                 let backend = resource.backends[index]
@@ -343,8 +346,7 @@ private struct NetworkDetails: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Endpoints").font(SBFont.ui(15, .semibold))
-                Divider1(theme.border)
+                DetailHeading(title: "Endpoints")
                 if let error {
                     Text(error).foregroundStyle(theme.textSecondary.color)
                 } else if let endpoints {

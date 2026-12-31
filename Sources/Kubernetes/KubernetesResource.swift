@@ -379,9 +379,9 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         let creation = metadata["creationTimestamp"] as? String
         created = creation
         labels = metadata["labels"] as? [String: String] ?? [:]
+        let annotations = metadata["annotations"] as? [String: String] ?? [:]
+        annotationKeys = annotations.keys.sorted()
         if kind.isController {
-            let annotations = metadata["annotations"] as? [String: String] ?? [:]
-            annotationKeys = annotations.keys.sorted()
             revision = annotations["deployment.kubernetes.io/revision"].flatMap(Int.init)
             revisionSummary = annotations["kubernetes.io/change-cause"] ?? ""
         }
