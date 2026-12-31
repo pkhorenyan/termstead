@@ -32,10 +32,17 @@ struct KubeconfigPreview: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.border.color))
             }
-            Text(source == .file ? "Use a self-contained kubeconfig with a token or embedded certificates."
-                 : "Paste a self-contained kubeconfig. Termstead saves it in Keychain.")
-                .font(SBFont.ui(12))
-                .foregroundStyle(theme.textSecondary.color)
+            if let error {
+                Text(error)
+                    .font(SBFont.ui(12))
+                    .foregroundStyle(theme.ansiRed.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(source == .file ? "Use a self-contained kubeconfig with a token or embedded certificates."
+                     : "Paste a self-contained kubeconfig. Termstead saves it in Keychain.")
+                    .font(SBFont.ui(12))
+                    .foregroundStyle(theme.textSecondary.color)
+            }
             if source == .file { Spacer() }
         }
     }

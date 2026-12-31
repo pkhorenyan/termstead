@@ -261,11 +261,8 @@ struct SessionSheet: View {
         .background(theme.chrome.color)
         .onAppear(perform: load)
         .onDisappear { configTask?.cancel() }
-        .alert("Kubeconfig", isPresented: Binding(get: { kubeError != nil }, set: { if !$0 { kubeError = nil } })) {
-            Button("OK") { kubeError = nil }
-        } message: {
-            Text(kubeError ?? "")
-        }
+        .onChange(of: kubeconfigSource) { kubeError = nil }
+        .onChange(of: pastedConfig) { kubeError = nil }
         .alert("Could not save credentials in Keychain.", isPresented: $keychainFailure) {
             Button("OK") {}
         }
@@ -287,6 +284,9 @@ struct SessionSheet: View {
             }
 
             if kind == .kubernetes {
+                if let nameIssue {
+                    Text(nameIssue).font(SBFont.ui(12)).foregroundStyle(theme.ansiRed.color)
+                }
                 InsetNote(text: "Choose a file or paste a kubeconfig. Termstead stores the configuration in Keychain.")
             } else if kind == .serial {
                 FormField(label: "Serial device") {
@@ -1512,6 +1512,10 @@ struct SessionSheet: View {
             Button("Cancel") { close() }
                 .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
                                                   horizontalPadding: 16, fontSize: 13.5))
+            if kind == .kubernetes && validatingConfig {
+                ProgressView().controlSize(.small)
+                Text("Checking kubeconfig…").font(SBFont.ui(12))
+            }
             Spacer(minLength: 0)
             Button("Save") { save(thenConnect: false) }
                 .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
@@ -1528,9 +1532,17 @@ struct SessionSheet: View {
         .overlay(alignment: .top) { Divider1(theme.border) }
     }
 
-    private var isValid: Bool {
+    private var nameIssue: String? {
         let trimmedName = name.trimmingCharacters(in: .whitespaces)
-        guard !trimmedName.isEmpty, trimmedName == editingSessionID || sessionStore.session(trimmedName) == nil else { return false }
+        if trimmedName.isEmpty { return "Enter a session name." }
+        if trimmedName != editingSessionID && sessionStore.session(trimmedName) != nil {
+            return "This session name is already in use."
+        }
+        return nil
+    }
+
+    private var isValid: Bool {
+        guard nameIssue == nil else { return false }
         if kind == .kubernetes {
             return !validatingConfig && !kubeconfig.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
@@ -1709,6 +1721,7 @@ struct SessionSheet: View {
         }
         let config = kubeconfig
         let source = kubeconfigSource
+        kubeError = nil
         validatingConfig = true
         configTask = Task {
             defer { validatingConfig = false }
@@ -1721,7 +1734,11 @@ struct SessionSheet: View {
             } catch {
                 guard !Task.isCancelled, source == kubeconfigSource,
                       config == kubeconfig, kind == .kubernetes else { return }
-                kubeError = error.localizedDescription
+                if let issue = error as? KubernetesError, issue == .externalFiles {
+                    kubeError = "This kubeconfig references local files. Choose a config with embedded certificates, keys and tokens."
+                } else {
+                    kubeError = error.localizedDescription
+                }
             }
         }
     }
@@ -1818,7 +1835,7 @@ struct SessionSheet: View {
         if kind == .kubernetes {
             guard SessionStore.kubeconfigForLab(session) == kubeconfig ||
                   KeychainStore.shared.set(kubeconfig, for: SessionKind.kubeconfigAccount(identity)) else {
-                keychainFailure = true
+                kubeError = "Could not save the kubeconfig in Keychain."
                 return
             }
         }

@@ -64,6 +64,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Show Kubernetes session validation and Keychain errors directly in the form.
+
 - Improve contrast in Kubernetes dialogs and align node resource usage, requests and limits.
 
 - Isolate Kubernetes sessions, protect navigation and workload updates from stale requests, and detect replaced pods and log stream overflow.
