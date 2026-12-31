@@ -47,7 +47,7 @@ final class KubernetesBrowser {
         reload(reset: true, related: (name, uid))
     }
     var checkedResources: Set<String> = []
-    @ObservationIgnored var manifestWindows: [ManifestMode: ManifestWindow] = [:]
+    @ObservationIgnored var manifestWindow: ManifestWindow?
     struct WorkloadChange {
         let resource: KubernetesResource
         let action: WorkloadAction
@@ -329,7 +329,7 @@ final class KubernetesBrowser {
             resources = []
             checkedResources.removeAll()
             selected = nil
-            for window in manifestWindows.values where !window.hasPendingChanges { window.close() }
+            if let manifestWindow, !manifestWindow.hasPendingChanges { manifestWindow.close() }
             portPod = nil
             workloadChange = nil
             dismissMaintenance()
@@ -410,7 +410,7 @@ final class KubernetesBrowser {
         pendingPodDeletion = nil
         dismissRollout()
         workloadChange = nil
-        for window in manifestWindows.values { window.close() }
+        manifestWindow?.close()
         request?.cancel()
         namespaceRequest?.cancel()
         for forward in forwards { forward.stop() }

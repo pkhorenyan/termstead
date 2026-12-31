@@ -14,7 +14,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Add Kubernetes node diagnostics, Cordon, Uncordon, Drain and Deployment revision comparison and rollback.
 
-- Open Kubernetes YAML in separate preview and editor windows, with masked previews and version-checked updates.
+- Open Kubernetes YAML directly in one editor with version-checked updates and masked read-only previews for events.
 
 - Show node utilization, roles and taints, Deployment revisions and controller scheduling details in Kubernetes.
 
@@ -52,7 +52,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Filter K8S resources by clicking their namespace and scroll to pods opened from Overview.
 
 - Filter unhealthy pods from the K8S Overview, follow workload owners and inspect node usage.
-- Search and copy read-only YAML from K8S resource details or the context menu.
+- Search and copy YAML from K8S resource details or the context menu.
 - Show the arrow cursor over the pod log scrollbar.
 - View Kubernetes logs in separate read-only terminal tabs for each pod and container.
 - Open Kubernetes pod logs in a resizable bottom panel and show pod status next to the name.
@@ -81,7 +81,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Collapse and expand Kubernetes resource groups from the sidebar.
 
 - Distinguish Kubernetes sidebar headings from resource rows and expand the Overview warning hover highlight.
-- Separate line numbers from YAML with a vertical rule in the kubeconfig preview.
+- Show a disabled kubeconfig preview before file selection and omit line numbers.
 - Show cluster navigation in the K8S sidebar and open resource details in a
   sliding panel on the right, keeping the list in place.
 

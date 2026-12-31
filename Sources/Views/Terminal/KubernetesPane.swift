@@ -369,13 +369,9 @@ struct KubernetesPane: View {
                 }
                 Spacer()
                 if resource.kind != .secrets {
-                    Button { model.showManifest(resource, theme: theme, mode: .view) } label: {
-                        Label("View YAML", systemImage: "doc.text")
-                    }
-                }
-                if resource.kind != .events && resource.kind != .secrets {
-                    Button { model.showManifest(resource, theme: theme, mode: .edit) } label: {
-                        Label("Edit YAML", systemImage: "pencil")
+                    Button { model.showManifest(resource, theme: theme) } label: {
+                        Label(resource.kind == .events ? "View YAML" : "Edit YAML",
+                              systemImage: resource.kind == .events ? "doc.text" : "pencil")
                     }
                 }
             }
@@ -644,10 +640,9 @@ struct KubernetesPane: View {
     private func resourceMenu(_ resource: KubernetesResource) -> some View {
         Button("Details") { model.selected = resource }
         if resource.kind != .secrets {
-            Button("View YAML") { model.showManifest(resource, theme: theme, mode: .view) }
-        }
-        if resource.kind != .events && resource.kind != .secrets {
-            Button("Edit YAML…") { model.showManifest(resource, theme: theme, mode: .edit) }
+            Button(resource.kind == .events ? "View YAML" : "Edit YAML") {
+                model.showManifest(resource, theme: theme)
+            }
         }
         if let target = resource.reference {
             Button("Open " + target.kind.singularTitle) { openReference(target, from: resource) }
@@ -1533,46 +1528,24 @@ private struct LogTerminal: NSViewRepresentable {
     }
 }
 
-enum ManifestMode: String {
-    case view = "View YAML"
-    case edit = "Edit YAML"
-}
-
 extension KubernetesBrowser {
-    func showManifest(_ resource: KubernetesResource, theme: Theme, mode: ManifestMode) {
+    func showManifest(_ resource: KubernetesResource, theme: Theme) {
         guard let client, let context else { return }
-        let manifestWindow = manifestWindows[mode]
         if let manifestWindow, manifestWindow.resourceID == resource.id, manifestWindow.context == context.name {
             manifestWindow.showWindow(nil)
             return
         }
         let previous = manifestWindow?.window?.frame
         if let manifestWindow, !manifestWindow.canClose() { return }
-        if mode == .edit {
-            let alert = NSAlert()
-            alert.messageText = "Edit YAML for " + resource.name + "?"
-            alert.informativeText = "The editor shows full values, including configuration data and credentials."
-            alert.addButton(withTitle: "Edit")
-            alert.addButton(withTitle: "Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-        }
         manifestWindow?.close()
-        let controller = ManifestWindow(resource: resource, client: client, context: context.name, theme: theme, mode: mode)
-        controller.onClose = { [weak self] in self?.manifestWindows[mode] = nil }
-        controller.onApply = { [weak self] document in
-            guard let self else { return }
-            if let preview = self.manifestWindows[.view], preview.resourceID == resource.id,
-               preview.context == context.name {
-                preview.updatePreview(document)
-            }
-            guard self.context == context, self.kind == resource.kind else { return }
+        let controller = ManifestWindow(resource: resource, client: client, context: context.name, theme: theme)
+        controller.onClose = { [weak self] in self?.manifestWindow = nil }
+        controller.onApply = { [weak self] _ in
+            guard let self, self.context == context, self.kind == resource.kind else { return }
             self.reload()
         }
-        manifestWindows[mode] = controller
+        manifestWindow = controller
         if let previous { controller.window?.setFrame(previous, display: false) }
-        else if let other = manifestWindows[mode == .view ? .edit : .view]?.window {
-            controller.window?.setFrameOrigin(NSPoint(x: other.frame.minX + 28, y: other.frame.minY - 28))
-        }
         controller.showWindow(nil)
     }
 }
@@ -1584,12 +1557,6 @@ final class ManifestWindow: NSWindowController, NSWindowDelegate {
     var onApply: ((KubernetesResource.Manifest) -> Void)?
     private let draft: ManifestDraft
     var hasPendingChanges: Bool { draft.dirty || draft.saving }
-
-    func updatePreview(_ document: KubernetesResource.Manifest) {
-        guard draft.mode == .view else { return }
-        draft.document = document
-        draft.text = document.preview
-    }
 
     func canClose() -> Bool {
         guard !draft.saving else { return false }
@@ -1603,17 +1570,18 @@ final class ManifestWindow: NSWindowController, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { canClose() }
 
-    init(resource: KubernetesResource, client: KubernetesClient, context: String, theme: Theme, mode: ManifestMode) {
+    init(resource: KubernetesResource, client: KubernetesClient, context: String, theme: Theme) {
         resourceID = resource.id
         self.context = context
-        draft = ManifestDraft(mode: mode)
+        draft = ManifestDraft()
         let window = FormWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 620),
                                 styleMask: [.titled, .closable, .resizable, .miniaturizable],
                                 backing: .buffered, defer: false)
         super.init(window: window)
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.title = "\(resource.name) — \(mode.rawValue)"
+        let title = resource.kind == .events ? "View YAML" : "Edit YAML"
+        window.title = "\(resource.name) — \(title)"
         window.appearance = theme.appearance
         window.backgroundColor = theme.chrome.nsColor
         window.onCancel = { [weak self] in self?.window?.performClose(nil) }
@@ -1642,11 +1610,9 @@ final class ManifestWindow: NSWindowController, NSWindowDelegate {
 private final class ManifestDraft {
     var document: KubernetesResource.Manifest?
     var text = ""
-    let mode: ManifestMode
-    init(mode: ManifestMode) { self.mode = mode }
-    var editing: Bool { mode == .edit }
+    var editing: Bool { document?.editable != nil }
     var saving = false
-    var dirty: Bool { editing && document?.editable != nil && document?.editable != text }
+    var dirty: Bool { editing && document?.editable != text }
 }
 
 private struct ManifestView: View {
@@ -1688,12 +1654,11 @@ private struct ManifestView: View {
                     Button(draft.saving ? "Applying…" : "Apply") { apply() }
                         .keyboardShortcut("s", modifiers: .command)
                         .disabled(!draft.dirty || draft.saving)
-                } else {
-                    Button("Copy YAML") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(yaml, forType: .string)
-                    }.disabled(yaml.isEmpty)
                 }
+                Button("Copy YAML") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(yaml, forType: .string)
+                }.disabled(yaml.isEmpty)
             }
             if let error {
                 Text(error).foregroundStyle(theme.ansiRed.color).frame(maxWidth: .infinity, alignment: .leading)
@@ -1724,7 +1689,7 @@ private struct ManifestView: View {
                             .disabled(hits.isEmpty).help("Next match")
                     }
                 }
-                ManifestText(yaml: $draft.text, editable: draft.editing && draft.document?.editable != nil && !draft.saving,
+                ManifestText(yaml: $draft.text, editable: draft.editing && !draft.saving,
                              selection: hits.indices.contains(match) ? hits[match] : nil, theme: theme)
             }
         }
@@ -1744,8 +1709,8 @@ private struct ManifestView: View {
         }
     }
     private func displayDocument() {
-        draft.text = (draft.editing ? draft.document?.editable : draft.document?.preview) ?? ""
-        error = draft.editing && draft.document?.editable == nil ? "This resource cannot be edited." : nil
+        draft.text = draft.document?.editable ?? draft.document?.preview ?? ""
+        error = nil
         applied = false
         match = 0
     }
