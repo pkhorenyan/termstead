@@ -86,6 +86,10 @@ struct ResourceDetailsView: View {
                     DetailHeading(title: resource.kind.title)
                     ResourceDetailRows(rows: resource.details)
                 }
+                if resource.kind == .secrets, let client = model.client, let context = model.context {
+                    SecretValuesView(client: client, context: context.name, resource: resource)
+                        .id(context.name)
+                }
                 if resource.kind == .ingresses || resource.kind == .services {
                     NetworkDetails(resource: resource, model: model, openLogs: openLogs)
                 }
@@ -113,6 +117,67 @@ struct ResourceDetailsView: View {
             rows.append(.init(label: "UID", value: resource.id))
         }
         return rows
+    }
+}
+
+private struct SecretValuesView: View {
+    @Environment(\.theme) private var theme
+    let client: KubernetesClient
+    let context: String
+    let resource: KubernetesResource
+    @State private var values: [String: String]?
+    @State private var error: String?
+
+    var body: some View {
+        DetailHeading(title: "Data")
+            .task {
+                do {
+                    values = try await client.secretValues(resource, context: context)
+                } catch {
+                    if !Task.isCancelled { self.error = error.localizedDescription }
+                }
+            }
+        if let error {
+            Text(error).foregroundStyle(theme.ansiRed.color)
+        } else if let values {
+            if values.isEmpty { Text("No keys").foregroundStyle(theme.textSecondary.color) }
+            ForEach(values.keys.sorted(), id: \.self) { key in
+                SecretValueRow(name: key, encoded: values[key] ?? "")
+            }
+        } else {
+            ProgressView().controlSize(.small)
+        }
+    }
+}
+
+private struct SecretValueRow: View {
+    @Environment(\.theme) private var theme
+    let name: String
+    let encoded: String
+    @State private var decoded = false
+
+    private var displayValue: String {
+        guard decoded else { return encoded }
+        guard let bytes = Data(base64Encoded: encoded) else { return "Invalid Base64" }
+        return String(data: bytes, encoding: .utf8) ?? "Binary data · \(bytes.count) bytes"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(name).font(SBFont.ui(13, .semibold))
+                Spacer()
+                Text(decoded ? "Decoded" : "Base64").foregroundStyle(theme.textSecondary.color)
+                Button(decoded ? "Show Base64" : "Decode") { decoded.toggle() }
+                    .buttonStyle(SecondaryButtonStyle(theme: theme, height: 27, horizontalPadding: 8))
+            }
+            Text(verbatim: encoded.isEmpty ? "Empty value" : displayValue)
+                .font(.system(size: 12, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(9)
+                .background(theme.elevated.color, in: RoundedRectangle(cornerRadius: 6))
+        }
     }
 }
 

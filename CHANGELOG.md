@@ -10,7 +10,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Open a simulated container shell in the Kubernetes sample session.
-- Browse Kubernetes Secrets by namespace, type, age and key count without displaying their contents.
+- Browse Kubernetes Secrets and decode individual Base64 values in the details panel.
 
 - Add Kubernetes node diagnostics, Cordon, Uncordon, Drain and Deployment revision comparison and rollback.
 
@@ -81,7 +81,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Collapse and expand Kubernetes resource groups from the sidebar.
 
 - Distinguish Kubernetes sidebar headings from resource rows and expand the Overview warning hover highlight.
-- Show a disabled kubeconfig preview before file selection and omit line numbers.
+- Edit the loaded kubeconfig in the session form without line numbers.
 - Show cluster navigation in the K8S sidebar and open resource details in a
   sliding panel on the right, keeping the list in place.
 

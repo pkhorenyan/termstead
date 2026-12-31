@@ -100,7 +100,8 @@
   Browse namespaces, workload policies, quotas, storage, network endpoints and
   access rules. Cluster-wide resources use the entire cluster.
   **Secrets** lists metadata, type and key count. The list requires permission
-  to read Secrets. Values and YAML are hidden.
+  to read Secrets. Open a Secret to see Base64 values and use **Decode** on individual keys.
+  Use **Show Base64** to switch back. Secret YAML is unavailable.
   Follow an autoscaler to its workload, a volume claim to its volume or a role binding to its role.
   Click the unhealthy pod count to filter the current namespace. Follow a pod's
   controller to its ReplicaSet and Deployment, or open its node to see usage,

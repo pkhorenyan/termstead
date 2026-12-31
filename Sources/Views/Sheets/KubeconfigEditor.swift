@@ -14,9 +14,9 @@ struct KubeconfigPreview: View {
                 Button("Choose File…", action: chooseFile)
                     .buttonStyle(SecondaryButtonStyle(theme: theme))
             }
-            ConfigTextView(text: text)
-                .disabled(text.isEmpty)
-                .opacity(text.isEmpty ? 0.6 : 1)
+            ConfigTextView(text: $text, enabled: loaded)
+                .disabled(!loaded)
+                .opacity(loaded ? 1 : 0.6)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.border.color))
             Text("Use a self-contained kubeconfig with a token or embedded certificates.")
@@ -24,6 +24,9 @@ struct KubeconfigPreview: View {
                 .foregroundStyle(theme.textSecondary.color)
         }
     }
+
+    @State private var fileLoaded = false
+    private var loaded: Bool { fileLoaded || !text.isEmpty }
 
     private func chooseFile() {
         let panel = NSOpenPanel()
@@ -36,6 +39,7 @@ struct KubeconfigPreview: View {
                 error = "Choose a UTF-8 kubeconfig file."
                 return
             }
+            fileLoaded = true
             text = config
             error = nil
         } catch {
@@ -46,7 +50,21 @@ struct KubeconfigPreview: View {
 
 private struct ConfigTextView: NSViewRepresentable {
     @Environment(\.theme) private var theme
-    let text: String
+    @Binding var text: String
+    let enabled: Bool
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var text: Binding<String>
+
+        init(text: Binding<String>) { self.text = text }
+
+        func textDidChange(_ notification: Notification) {
+            guard let editor = notification.object as? NSTextView else { return }
+            text.wrappedValue = editor.string
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 406, height: 400))
@@ -68,8 +86,8 @@ private struct ConfigTextView: NSViewRepresentable {
         editor.isHorizontallyResizable = false
         editor.textContainer?.widthTracksTextView = true
         scroll.documentView = editor
-        editor.isEditable = false
-        editor.isSelectable = true
+        editor.delegate = context.coordinator
+        editor.allowsUndo = true
         editor.isRichText = false
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
@@ -105,6 +123,8 @@ private struct ConfigTextView: NSViewRepresentable {
         )
         scroll.drawsBackground = true
         editor.needsDisplay = true
-        editor.isSelectable = !text.isEmpty
+        editor.isEditable = enabled
+        editor.isSelectable = enabled
+        editor.insertionPointColor = color
     }
 }

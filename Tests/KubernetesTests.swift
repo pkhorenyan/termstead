@@ -15,6 +15,13 @@ struct KubernetesTests {
         #expect(secret.annotationKeys == ["note"])
         #expect(!String(describing: secret).contains("hidden-key"))
         #expect(!String(describing: secret).contains("cHJpdmF0ZQ=="))
+        let item = try #require(KubernetesResource.items(data).first)
+        let response = try JSONSerialization.data(withJSONObject: item)
+        #expect(try secret.secretValues(response) == ["hidden-key": "cHJpdmF0ZQ=="])
+        var replaced = item
+        replaced["metadata"] = ["name": "settings", "namespace": "tools", "uid": "b"]
+        let replacement = try JSONSerialization.data(withJSONObject: replaced)
+        #expect(throws: KubernetesError.replacedResource) { try secret.secretValues(replacement) }
         #expect(throws: KubernetesError.invalidTarget) { try secret.manifest(data) }
         #expect(throws: KubernetesError.manifestIdentity) { try secret.manifestUpdate(data, version: "1") }
     }

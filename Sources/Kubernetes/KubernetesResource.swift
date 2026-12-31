@@ -1182,6 +1182,19 @@ extension KubernetesResource {
         ] as Object)
     }
 
+    func secretValues(_ data: Data) throws -> [String: String] {
+        guard kind == .secrets else { throw KubernetesError.invalidTarget }
+        guard let item = try JSONSerialization.jsonObject(with: data) as? Object,
+              item["kind"] as? String == "Secret", item["apiVersion"] as? String == "v1",
+              let metadata = item["metadata"] as? Object,
+              metadata["name"] as? String == name, metadata["namespace"] as? String == namespace,
+              let uid = metadata["uid"] as? String else { throw KubernetesError.invalidResponse }
+        guard uid == id else { throw KubernetesError.replacedResource }
+        guard let payload = item["data"] else { return [:] }
+        guard let values = payload as? [String: String] else { throw KubernetesError.invalidResponse }
+        return values
+    }
+
     struct Manifest: Sendable {
         let preview: String
         let editable: String?

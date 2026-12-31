@@ -623,11 +623,22 @@ final class KubernetesClient: Sendable {
         }
     }
 
-    private func manifestPath(_ resource: KubernetesResource) throws -> String {
-        guard resource.kind != .secrets else { throw KubernetesError.invalidTarget }
+    private func resourcePath(_ resource: KubernetesResource) throws -> String {
         try validate(resource, container: nil)
         let scope = resource.kind.namespaced ? "/namespaces/\(resource.namespace)" : ""
         return "\(resource.kind.api)\(scope)/\(resource.kind.rawValue)/\(resource.name)"
+    }
+
+    func secretValues(_ resource: KubernetesResource, context: String) async throws -> [String: String] {
+        guard resource.kind == .secrets else { throw KubernetesError.invalidTarget }
+        let data = try await get(resourcePath(resource), context: context)
+        try Task.checkCancellation()
+        return try resource.secretValues(data)
+    }
+
+    private func manifestPath(_ resource: KubernetesResource) throws -> String {
+        guard resource.kind != .secrets else { throw KubernetesError.invalidTarget }
+        return try resourcePath(resource)
     }
 
     func manifest(_ resource: KubernetesResource, context: String) async throws -> KubernetesResource.Manifest {
