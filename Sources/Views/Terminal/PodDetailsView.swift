@@ -117,7 +117,9 @@ struct ResourceDetailsView: View {
         var rows: [KubernetesPodDetails.Row] = [.init(label: "Name", value: resource.name)]
         if !resource.namespace.isEmpty { rows.append(.init(label: "Namespace", value: resource.namespace)) }
         if let created = resource.created {
-            let value = resource.kind == .nodes ? resource.age + " ago · " + created : created
+            let value = KubernetesResource.date(created).map {
+                resource.age + " ago · " + $0.formatted(date: .abbreviated, time: .shortened)
+            } ?? created
             rows.append(.init(label: "Created", value: value))
         }
         if resource.kind == .nodes || resource.kind.isController { return rows }
@@ -202,7 +204,11 @@ private struct NodeProperties: View {
         let labels = resource.labels.keys.sorted().map { $0 + "=" + (resource.labels[$0] ?? "") }
         MetadataGroup(title: "Labels", values: labels)
         MetadataGroup(title: "Annotations", values: node.annotations)
-        ResourceDetailRows(rows: resource.details)
+        ForEach(resource.nodeSections) { section in
+            Text(section.title).font(SBFont.ui(15, .semibold)).padding(.top, 6)
+            Divider1(theme.border)
+            ResourceDetailRows(rows: section.rows)
+        }
         if !node.conditions.isEmpty {
             Text("Conditions").font(SBFont.ui(15, .semibold))
             Divider1(theme.border)
@@ -254,25 +260,35 @@ private struct MetadataGroup: View {
     @Environment(\.theme) private var theme
     let title: String
     let values: [String]
+    @State private var expanded = false
 
     var body: some View {
-        DisclosureGroup {
-            ForEach(values.indices, id: \.self) { index in
-                Text(verbatim: values[index]).font(SBFont.ui(13)).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
-            }
-        } label: {
-            HStack {
-                Text(title)
+        Button { expanded.toggle() } label: {
+            HStack(spacing: 12) {
+                HStack(spacing: 6) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold)).frame(width: 10)
+                    Text(title)
+                }
+                .foregroundStyle(theme.textSecondary.color)
+                .frame(width: 124, alignment: .leading)
+                Text(String(values.count)).monospacedDigit()
                 Spacer()
-                Text(String(values.count))
             }
             .font(SBFont.ui(13))
-            .foregroundStyle(theme.textSecondary.color)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .disabled(values.isEmpty)
+        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+        if expanded {
+            ForEach(values.indices, id: \.self) { index in
+                Text(verbatim: values[index]).font(SBFont.ui(13)).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 16)
+            }
+        }
     }
-
 }
 
 private struct ResourceDetailRows: View {
@@ -283,10 +299,10 @@ private struct ResourceDetailRows: View {
         ForEach(rows.indices, id: \.self) { index in
             let row = rows[index]
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(row.label).font(SBFont.ui(13))
+                Text(row.label).font(SBFont.ui(13, .medium))
                     .foregroundStyle(theme.textSecondary.color)
                     .frame(width: 124, alignment: .leading)
-                Text(verbatim: row.value).font(SBFont.ui(14))
+                Text(verbatim: row.value).font(SBFont.ui(13))
                     .lineSpacing(3)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)

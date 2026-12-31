@@ -289,6 +289,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         }
     }
 
+    private(set) var nodeSections: [KubernetesPodDetails.Section] = []
     private(set) var nodeDetails: NodeDetails?
     private(set) var unschedulable = false
     private(set) var taints: [String] = []
@@ -775,15 +776,21 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             for address in state["addresses"] as? [Object] ?? [] {
                 add(address["type"] as? String ?? "Address", address["address"])
             }
+            let addressCount = details.count
             add("OS", [info["operatingSystem"], info["architecture"]].compactMap { $0 as? String }.joined(separator: " · "))
             add("OS image", info["osImage"])
             add("Kernel version", info["kernelVersion"])
             add("Container runtime", info["containerRuntimeVersion"])
             add("Kubelet version", info["kubeletVersion"])
+            let systemEnd = details.count
             add("Roles", roles.joined(separator: ", "))
             add("Taints", taints.joined(separator: "\n"))
-            add("CPU usage", cpu)
-            add("Memory usage", memory)
+            let sections = [("Addresses", details.prefix(addressCount)),
+                            ("System", details[addressCount..<systemEnd]),
+                            ("Scheduling", details.dropFirst(systemEnd))]
+            nodeSections = sections.compactMap { title, rows in
+                rows.isEmpty ? nil : .init(id: title, title: title, rows: Array(rows))
+            }
         case .ingresses:
             add("Class", spec["ingressClassName"])
             func addBackend(_ backend: Object?, path: String) {
@@ -936,7 +943,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         return value.isFinite ? value : nil
     }
 
-    private static func date(_ timestamp: String?) -> Date? {
+    static func date(_ timestamp: String?) -> Date? {
         guard let timestamp else { return nil }
         return (try? Date(timestamp, strategy: .iso8601))
             ?? (try? Date(timestamp, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
