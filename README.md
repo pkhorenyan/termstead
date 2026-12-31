@@ -94,7 +94,7 @@
   into Explorer and back — a Mac folder can be shared as a drive, and
   Ctrl+Alt+Del and the Windows key are in the Session menu. The server's certificate is checked as a browser would, and
   one you have not seen before is asked about in the tab.
-- **K8S.** Choose a self-contained kubeconfig file for read-only preview or paste YAML into the form.
+- **K8S.** Choose a self-contained kubeconfig file or paste YAML into the form. File mode shows the selected filename.
   Termstead stores the selected configuration in Keychain. Switch clusters,
   contexts and resources in the K8S sidebar. The Overview shows cluster health,
   CPU and memory usage, workloads and warnings. Choose a namespace above the list.

@@ -340,6 +340,7 @@ struct Session: Identifiable, Hashable, Codable, Sendable {
     /// Read through `rdp`; `nil` until an RDP session is saved.
     var rdpOptions: RDPOptions? = nil
     var kubeconfigSource: KubeconfigSource? = nil
+    var kubeconfigFileName: String? = nil
     var s3Options: S3Options? = nil
     var vncOptions: VNCOptions? = nil
     var serialOptions: SerialOptions? = nil

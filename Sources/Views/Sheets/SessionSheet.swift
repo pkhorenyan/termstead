@@ -35,6 +35,7 @@ struct SessionSheet: View {
     @State private var name = ""
     @State private var kubeconfigSource: KubeconfigSource = .file
     @State private var fileConfig = ""
+    @State private var kubeconfigFileName: String?
     @State private var pastedConfig = ""
     private var kubeconfig: String { kubeconfigSource == .file ? fileConfig : pastedConfig }
     @State private var kubeError: String?
@@ -220,7 +221,7 @@ struct SessionSheet: View {
                     if kind == .kubernetes {
                         // The editor owns scrolling, including wheel and trackpad gestures.
                         KubeconfigPreview(source: $kubeconfigSource, file: $fileConfig,
-                                          pasted: $pastedConfig, error: $kubeError)
+                                          fileName: $kubeconfigFileName, pasted: $pastedConfig, error: $kubeError)
                             .frame(width: Self.rightColumnWidth, height: Self.columnHeight)
                     } else {
                         // The jump chain is the only part that grows without bound, so
@@ -1615,7 +1616,10 @@ struct SessionSheet: View {
                 kubeconfigSource = session.kubeconfigSource ?? .file
                 let saved = SessionStore.kubeconfigForLab(session) ??
                     KeychainStore.shared.secret(for: SessionKind.kubeconfigAccount(id)) ?? ""
-                if kubeconfigSource == .file { fileConfig = saved }
+                if kubeconfigSource == .file {
+                    fileConfig = saved
+                    kubeconfigFileName = saved.isEmpty ? nil : session.kubeconfigFileName
+                }
                 else { pastedConfig = saved }
             }
             if session.kind == .s3 {
@@ -1762,6 +1766,7 @@ struct SessionSheet: View {
             session.agentForwarding = agentForwarding
         case .kubernetes:
             session.kubeconfigSource = kubeconfigSource == .paste ? .paste : nil
+            session.kubeconfigFileName = kubeconfigSource == .file ? kubeconfigFileName : nil
             session.user = ""
             session.host = ""
             session.port = kind.defaultPort

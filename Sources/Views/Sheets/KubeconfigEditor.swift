@@ -5,6 +5,7 @@ struct KubeconfigPreview: View {
     @Environment(\.theme) private var theme
     @Binding var source: KubeconfigSource
     @Binding var file: String
+    @Binding var fileName: String?
     @Binding var pasted: String
     @Binding var error: String?
 
@@ -12,28 +13,32 @@ struct KubeconfigPreview: View {
         VStack(alignment: .leading, spacing: 10) {
             SegmentedPicker(options: KubeconfigSource.allCases, selection: $source,
                             label: \.rawValue, title: "Kubeconfig source")
-            HStack {
-                FormLabel("Kubeconfig")
-                Spacer()
-                if source == .file {
+            if source == .file {
+                HStack {
+                    Label(fileName ?? (file.isEmpty ? "No file selected" : "Saved kubeconfig"),
+                          systemImage: "doc.text")
+                        .font(SBFont.ui(13))
+                        .foregroundStyle(file.isEmpty ? theme.textSecondary.color : theme.text.color)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(fileName ?? "")
+                    Spacer()
                     Button("Choose File…", action: chooseFile)
                         .buttonStyle(SecondaryButtonStyle(theme: theme))
                 }
+            } else {
+                FormLabel("Kubeconfig")
+                ConfigTextView(text: $pasted)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.border.color))
             }
-            ConfigTextView(text: source == .file ? $file : $pasted, editable: source == .paste)
-                .id(source)
-                .disabled(!loaded)
-                .opacity(loaded ? 1 : 0.6)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.border.color))
             Text(source == .file ? "Use a self-contained kubeconfig with a token or embedded certificates."
                  : "Paste a self-contained kubeconfig. Termstead saves it in Keychain.")
                 .font(SBFont.ui(12))
                 .foregroundStyle(theme.textSecondary.color)
+            if source == .file { Spacer() }
         }
     }
-
-    private var loaded: Bool { source == .paste || !file.isEmpty }
 
     private func chooseFile() {
         let panel = NSOpenPanel()
@@ -46,7 +51,12 @@ struct KubeconfigPreview: View {
                 error = "Choose a UTF-8 kubeconfig file."
                 return
             }
+            guard !config.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                error = "The selected file is empty."
+                return
+            }
             file = config
+            fileName = url.lastPathComponent
             error = nil
         } catch {
             self.error = "Could not read the selected file."
@@ -57,7 +67,6 @@ struct KubeconfigPreview: View {
 private struct ConfigTextView: NSViewRepresentable {
     @Environment(\.theme) private var theme
     @Binding var text: String
-    let editable: Bool
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var text: Binding<String>
@@ -93,7 +102,7 @@ private struct ConfigTextView: NSViewRepresentable {
         editor.textContainer?.widthTracksTextView = true
         scroll.documentView = editor
         editor.delegate = context.coordinator
-        editor.allowsUndo = editable
+        editor.allowsUndo = true
         editor.isRichText = false
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
@@ -129,8 +138,6 @@ private struct ConfigTextView: NSViewRepresentable {
         )
         scroll.drawsBackground = true
         editor.needsDisplay = true
-        editor.isEditable = editable
-        editor.isSelectable = editable || !text.isEmpty
         editor.insertionPointColor = color
     }
 }
