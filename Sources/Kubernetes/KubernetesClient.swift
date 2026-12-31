@@ -392,6 +392,13 @@ final class KubernetesClient: Sendable {
                                          events: lists[.events], workloads: workloads)
     }
 
+    func watchPods(context: String, namespace: String?) throws -> AsyncThrowingStream<String, any Error> {
+        if let namespace, !Self.validName(namespace) { throw KubernetesError.invalidTarget }
+        let scope = namespace.map { "/namespaces/\($0)" } ?? ""
+        let path = "/api/v1\(scope)/pods?watch=true&resourceVersion=0"
+        return try command(["get", "--raw=\(path)"], context: context).streamLogs()
+    }
+
     func resources(_ kind: KubernetesKind, context: String, namespace: String?) async throws -> [KubernetesResource] {
         var path = ""
         if let namespace, kind.namespaced {

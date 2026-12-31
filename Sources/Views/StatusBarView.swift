@@ -18,9 +18,12 @@ struct StatusBarView: View {
                 let groupTextColor = GroupColor.rgb(for: colorID, on: theme)
 
                 HStack(spacing: 6) {
-                    if let browser = tab.kubernetes, browser.loading || browser.error != nil {
-                        StatusDot(color: browser.loading ? theme.textFaint.color : theme.ansiRed.color)
-                        Text(browser.loading ? "Loading" : "Request failed")
+                    if let browser = tab.kubernetes, browser.error != nil {
+                        StatusDot(color: theme.ansiRed.color)
+                        Text("Request failed")
+                    } else if let browser = tab.kubernetes, browser.client == nil && browser.loading {
+                        StatusDot(color: theme.textFaint.color)
+                        Text("Loading")
                     } else {
                         StatusDot(color: tab.state.isRunning ? theme.accent.color : theme.ansiRed.color)
                         Text(stateLabel(tab.state))

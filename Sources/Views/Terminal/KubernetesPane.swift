@@ -20,6 +20,14 @@ struct KubernetesPane: View {
     @State private var logHeight: CGFloat = 240
     @State private var resizeStart: CGFloat?
 
+    private struct RefreshScope: Equatable {
+        let enabled: Bool
+        let context: KubernetesContext?
+        let namespace: String?
+        let kind: KubernetesKind
+        let overview: Bool
+    }
+
     private struct LogTarget: Hashable {
         let pod: KubernetesResource
         let container: String?
@@ -218,7 +226,10 @@ struct KubernetesPane: View {
             activeLog = nil
         }
         .onChange(of: model.kind) { sortColumn = nil }
-        .task(id: model.autoRefresh) { await model.refreshWhileVisible() }
+        .task(id: RefreshScope(enabled: model.autoRefresh, context: model.context,
+                               namespace: model.namespace, kind: model.kind, overview: model.showsDashboard)) {
+            await model.refreshWhileVisible()
+        }
         .alert("Kubernetes", isPresented: Binding(get: { model.operationError != nil },
                                                   set: { if !$0 { model.operationError = nil } })) {
             Button("OK") { model.operationError = nil }
@@ -499,7 +510,7 @@ struct KubernetesPane: View {
                         .foregroundStyle(model.autoRefresh ? theme.accent.color : theme.textSecondary.color)
                 }
                 .buttonStyle(IconButtonStyle(theme: theme, highlightsOnHover: true))
-                .help(model.autoRefresh ? "Stop auto-refresh" : "Auto-refresh every 30 seconds")
+                .help(model.autoRefresh ? "Stop auto-refresh" : "Enable auto-refresh")
                 .accessibilityLabel("Auto-refresh every 30 seconds")
                 .accessibilityValue(model.autoRefresh ? "On" : "Off")
                 Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
@@ -554,7 +565,7 @@ struct KubernetesPane: View {
         }
         let rows = sortColumn?.sorted(filtered, ascending: ascending) ?? filtered
         return VStack(spacing: 0) {
-            if model.loading {
+            if model.loading && model.resources.isEmpty {
                 ProgressView().controlSize(.small).padding(10)
             }
             if let error = model.error {
@@ -1372,11 +1383,12 @@ private struct KubernetesLogs: View {
     let previousOnly: Bool
     @State private var showPrevious = false
     private var previous: Bool { previousOnly || showPrevious }
-    @State private var live = false
     @State private var paused = false
+    private var live: Bool { !previous && !paused }
     @State private var search = ""
     @State private var revision = 0
     @State private var message: String?
+    @State private var failed = false
 
     private var filteredText: String {
         guard !search.isEmpty else { return text }
@@ -1395,13 +1407,15 @@ private struct KubernetesLogs: View {
                 } else {
                     Toggle("Previous container", isOn: $showPrevious)
                         .help("Show logs from the previous run of this container in the same pod.")
-                        .onChange(of: previous) { live = false; paused = false }
+                        .onChange(of: previous) { paused = false }
                 }
-                Button(live ? "Pause" : paused ? "Resume" : "Live") {
-                    paused = live
-                    live.toggle()
-                }.disabled(previous)
-                Button("Refresh") { paused = false; revision += 1 }
+                if failed {
+                    Button("Retry") { revision += 1 }
+                } else if previous {
+                    Button("Refresh") { revision += 1 }
+                } else {
+                    Button(paused ? "Resume" : "Pause") { paused.toggle() }
+                }
             }
             if let message {
                 Text(message).foregroundStyle(theme.textSecondary.color)
@@ -1411,22 +1425,29 @@ private struct KubernetesLogs: View {
         .padding(.horizontal, 10).padding(.vertical, 6)
         .foregroundStyle(theme.text.color)
         .task(id: "\(revision)-\(previous)-\(live)") {
+            failed = false
             if paused { message = "Paused"; return }
-            text = ""
+            if previous { text = "" }
             message = "Loading…"
             do {
                 if live {
-                    let stream = try await client.followLogs(pod: pod, context: context, container: container)
-                    for try await chunk in stream {
-                        guard !Task.isCancelled else { return }
-                        message = nil
-                        text += chunk
-                        if text.utf8.count > 1_048_576 {
-                            text = String(decoding: text.utf8.suffix(786_432), as: UTF8.self)
+                    while !Task.isCancelled {
+                        let stream = try await client.followLogs(pod: pod, context: context, container: container)
+                        var firstChunk = true
+                        for try await chunk in stream {
+                            guard !Task.isCancelled else { return }
+                            message = nil
+                            if firstChunk { text = ""; firstChunk = false }
+                            text += chunk
+                            if text.utf8.count > 1_048_576 {
+                                text = String(decoding: text.utf8.suffix(786_432), as: UTF8.self)
+                            }
                         }
+                        try await client.verifyLogTarget(pod, context: context)
+                        guard !Task.isCancelled else { return }
+                        message = "Reconnecting…"
+                        try await Task.sleep(for: .seconds(2))
                     }
-                    try await client.verifyLogTarget(pod, context: context)
-                    if !Task.isCancelled { message = "Stream ended" }
                 } else {
                     let logs = try await client.logs(pod: pod, context: context, container: container, previous: previous)
                     guard !Task.isCancelled else { return }
@@ -1436,6 +1457,7 @@ private struct KubernetesLogs: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 if error as? KubernetesError == .replacedPod { text = "" }
+                failed = true
                 message = error.localizedDescription
             }
         }

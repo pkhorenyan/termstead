@@ -17,7 +17,7 @@ final class KubernetesBrowser {
     private(set) var loading = false
     private(set) var error: String?
     private(set) var forwards: [KubernetesForward] = []
-    var autoRefresh = false
+    var autoRefresh = true
     var search = ""
     var unhealthyOnly = false
     var nodeFilter: String?
@@ -309,8 +309,46 @@ final class KubernetesBrowser {
     }
 
     func refreshWhileVisible() async {
+        guard autoRefresh else { return }
+        guard !showsDashboard, kind == .pods, let client, let context else {
+            await pollResources(every: 30)
+            return
+        }
+        let changes = Task {
+            do {
+                let stream = try client.watchPods(context: context.name, namespace: namespace)
+                for try await chunk in stream {
+                    guard !Task.isCancelled else { return }
+                    guard !chunk.allSatisfy(\.isWhitespace) else { continue }
+                    podsChanged = true
+                }
+            } catch {
+                // Some identities can list pods but cannot watch them.
+            }
+            if !Task.isCancelled { watchEnded = true }
+        }
+        defer { changes.cancel() }
+        watchEnded = false
+        podsChanged = false
+        var ticks = 0
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            guard !Task.isCancelled, autoRefresh else { return }
+            ticks += 1
+            if !loading && (podsChanged || ticks >= (watchEnded ? 3 : 30)) {
+                podsChanged = false
+                ticks = 0
+                reload()
+            }
+        }
+    }
+
+    @ObservationIgnored private var podsChanged = false
+    @ObservationIgnored private var watchEnded = false
+
+    private func pollResources(every seconds: Int) async {
         while autoRefresh && !Task.isCancelled {
-            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
             guard !Task.isCancelled, autoRefresh else { return }
             if !loading && client != nil { reload() }
         }
@@ -339,11 +377,12 @@ final class KubernetesBrowser {
             updatedAt = nil
         }
         loading = true
-        error = nil
+        if reset { error = nil }
         request = Task {
             if showsDashboard {
                 let result = await client.dashboard(context: context.name)
                 guard !Task.isCancelled else { return }
+                error = nil
                 dashboard = result
                 updatedAt = Date()
                 loading = false
@@ -357,7 +396,8 @@ final class KubernetesBrowser {
                     rows = try await client.resources(kind, context: context.name, namespace: namespace)
                 }
                 guard !Task.isCancelled else { return }
-                resources = rows
+                error = nil
+                if resources != rows { resources = rows }
                 if !updatingWorkload, rolloutMessage == nil, let rollout,
                    let refreshed = rows.first(where: { $0.id == rollout.id }) {
                     self.rollout = refreshed

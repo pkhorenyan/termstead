@@ -65,6 +65,10 @@ edits = {}
 evicted = set()
 
 
+def demo_revision():
+    return int(time.monotonic() // 8)
+
+
 def sample_pods(namespace):
     for item in initial_pods(namespace):
         metadata = item["metadata"]
@@ -75,6 +79,13 @@ def sample_pods(namespace):
             for container in item["spec"]["containers"]:
                 container.pop("volumeMounts", None)
         metadata["uid"] = replacement_ids.get((namespace, metadata["name"]), metadata["uid"])
+        if namespace == "tools" and metadata["name"] == "api-01":
+            revision = demo_revision()
+            ready = revision % 2 == 0
+            status = item["status"]
+            status["containerStatuses"][0]["ready"] = ready
+            status["conditions"][0]["status"] = "True" if ready else "False"
+            metadata["resourceVersion"] = str(revision)
         yield item
 
 
@@ -527,6 +538,28 @@ class API(BaseHTTPRequestHandler):
         selected = [ns for ns in namespaces if namespace in (None, ns)]
 
         nodes = ["lab-node-01", "lab-node-02"]
+        query = parse_qs(urlsplit(self.path).query)
+        if kind == "pods" and query.get("watch") == ["true"]:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            try:
+                revision = None
+                while True:
+                    if revision != demo_revision():
+                        revision = demo_revision()
+                        if "tools" in selected:
+                            item = next(p for p in sample_pods("tools") if p["metadata"]["name"] == "api-01")
+                            item.update(kind="Pod", apiVersion="v1")
+                            event = {"type": "MODIFIED", "object": item}
+                            self.wfile.write((json.dumps(event) + "\n").encode())
+                    else:
+                        self.wfile.write(b"\n")
+                    self.wfile.flush()
+                    time.sleep(1)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
         if path == "/api":
             self.reply(json.dumps({"kind": "APIVersions", "versions": ["v1"]}), "application/json")
             return
@@ -608,8 +641,11 @@ class API(BaseHTTPRequestHandler):
                 self.send_header("Content-Type", "text/plain")
                 self.end_headers()
                 try:
-                    for number in range(60):
-                        self.wfile.write(f"Request {number} · ready\n".encode())
+                    container = query.get("container", ["app"])[0]
+                    self.wfile.write(container_logs(parts[-2], container).encode())
+                    while True:
+                        number = int(time.monotonic() * 2)
+                        self.wfile.write(f"Request {number} · {parts[-2]}/{container} · ready\n".encode())
                         self.wfile.flush()
                         time.sleep(0.5)
                 except (BrokenPipeError, ConnectionResetError):

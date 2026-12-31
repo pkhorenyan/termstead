@@ -119,7 +119,9 @@
   **Delete Pod** asks for confirmation and checks the pod UID on the server.
   Select a pod to inspect its containers, conditions, events, volumes and CPU
   and memory usage when the Metrics API is available. Read pod logs, open
-  a container shell in a new tab or forward a local port. **Previous container**
+  a container shell in a new tab or forward a local port. Pod lists watch for changes
+  by default and poll when watching is unavailable. Current logs follow the container
+  automatically. Use **Pause** and **Resume** to control the stream. **Previous container**
   shows logs from the previous run of the same container in the pod.
   Follow Ingress backends to Services and inspect endpoint readiness, ports
   and linked pods. Use **Ports** to

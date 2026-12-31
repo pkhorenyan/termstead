@@ -64,6 +64,9 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Show session validation errors after interaction or a save attempt.
+- Watch pod changes by default and follow current container logs on opening.
+- Keep the connection status steady during refreshes and offer one log action at a time.
 - Show Kubernetes session validation and Keychain errors directly in the form.
 
 - Improve contrast in Kubernetes dialogs and align node resource usage, requests and limits.
