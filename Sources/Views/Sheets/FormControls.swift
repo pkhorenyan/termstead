@@ -14,19 +14,19 @@ struct FormLabel: View {
     }
 
     var body: some View {
-        Text(text)
-            .font(SBFont.ui(12.5))
-            .foregroundStyle(theme.textSecondary.color)
-            .frame(maxWidth: issue == nil ? nil : .infinity, alignment: .leading)
-            .overlay(alignment: .trailing) {
-                if let issue {
-                    Text(issue)
-                        .font(SBFont.ui(12))
-                        .foregroundStyle(theme.ansiRed.color)
-                        .lineLimit(1)
-                        .help(issue)
-                }
+        HStack(spacing: 8) {
+            Text(text)
+                .font(SBFont.ui(12.5))
+                .foregroundStyle(theme.textSecondary.color)
+                .layoutPriority(1)
+            if let issue {
+                Text(issue)
+                    .font(SBFont.ui(12))
+                    .foregroundStyle(theme.ansiRed.color)
+                    .lineLimit(1)
+                    .help(issue)
             }
+        }
     }
 }
 
