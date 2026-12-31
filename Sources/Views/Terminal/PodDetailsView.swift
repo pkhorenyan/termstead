@@ -75,7 +75,7 @@ struct ResourceDetailsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text(resource.kind == .nodes ? "Properties" : "Metadata").font(SBFont.ui(15, .semibold))
+                Text(resource.kind == .nodes || resource.kind.isController ? "Properties" : "Metadata").font(SBFont.ui(15, .semibold))
                 Divider1(theme.border)
                 ResourceDetailRows(rows: metadata)
                 if let node = resource.nodeDetails {
@@ -84,13 +84,26 @@ struct ResourceDetailsView: View {
                 if resource.kind == .ingresses || resource.kind == .services {
                     NetworkDetails(resource: resource, model: model, openLogs: openLogs)
                 }
-                if resource.kind == .daemonSets || resource.kind == .statefulSets {
-                    ControllerPods(resource: resource, model: model)
+                if resource.kind.isController {
+                    let labels = resource.labels.keys.sorted().map { $0 + "=" + (resource.labels[$0] ?? "") }
+                    MetadataGroup(title: "Labels", values: labels)
+                    MetadataGroup(title: "Annotations", values: resource.annotationKeys)
                 }
                 if resource.kind != .nodes && !resource.details.isEmpty {
-                    Text(resource.kind.title).font(SBFont.ui(15, .semibold))
-                    Divider1(theme.border)
+                    if !resource.kind.isController {
+                        Text(resource.kind.title).font(SBFont.ui(15, .semibold))
+                        Divider1(theme.border)
+                    }
                     ResourceDetailRows(rows: resource.details)
+                }
+                ForEach(resource.schedulingRules.keys.sorted(), id: \.self) { key in
+                    MetadataGroup(title: key, values: resource.schedulingRules[key] ?? [])
+                }
+                if resource.kind == .deployments {
+                    DeploymentRevisions(resource: resource, model: model)
+                }
+                if resource.kind == .daemonSets || resource.kind == .statefulSets {
+                    ControllerPods(resource: resource, model: model)
                 }
             }
             .padding(16)
@@ -106,7 +119,7 @@ struct ResourceDetailsView: View {
             let value = resource.kind == .nodes ? resource.age + " ago · " + created : created
             rows.append(.init(label: "Created", value: value))
         }
-        if resource.kind == .nodes { return rows }
+        if resource.kind == .nodes || resource.kind.isController { return rows }
         rows.append(.init(label: "UID", value: resource.id))
         for key in resource.labels.keys.sorted() {
             rows.append(.init(label: "Label", value: "\(key)=\(resource.labels[key] ?? "")"))
@@ -122,8 +135,8 @@ private struct NodeProperties: View {
 
     var body: some View {
         let labels = resource.labels.keys.sorted().map { $0 + "=" + (resource.labels[$0] ?? "") }
-        metadataGroup("Labels", values: labels)
-        metadataGroup("Annotations", values: node.annotations)
+        MetadataGroup(title: "Labels", values: labels)
+        MetadataGroup(title: "Annotations", values: node.annotations)
         ResourceDetailRows(rows: resource.details)
         if !node.conditions.isEmpty {
             Text("Conditions").font(SBFont.ui(15, .semibold))
@@ -162,7 +175,19 @@ private struct NodeProperties: View {
         }
     }
 
-    private func metadataGroup(_ title: String, values: [String]) -> some View {
+    private func conditionColor(_ condition: KubernetesPodDetails.Row) -> Color {
+        guard condition.value == "True" || condition.value == "False" else { return theme.ansiYellow.color }
+        let healthy = (condition.label == "Ready") == (condition.value == "True")
+        return healthy ? theme.accent.color : theme.ansiRed.color
+    }
+}
+
+private struct MetadataGroup: View {
+    @Environment(\.theme) private var theme
+    let title: String
+    let values: [String]
+
+    var body: some View {
         DisclosureGroup {
             ForEach(values.indices, id: \.self) { index in
                 Text(verbatim: values[index]).font(SBFont.ui(13)).textSelection(.enabled)
@@ -180,11 +205,6 @@ private struct NodeProperties: View {
         .disabled(values.isEmpty)
     }
 
-    private func conditionColor(_ condition: KubernetesPodDetails.Row) -> Color {
-        guard condition.value == "True" || condition.value == "False" else { return theme.ansiYellow.color }
-        let healthy = (condition.label == "Ready") == (condition.value == "True")
-        return healthy ? theme.accent.color : theme.ansiRed.color
-    }
 }
 
 private struct ResourceDetailRows: View {
@@ -341,6 +361,59 @@ private struct EndpointActions: View {
     }
 }
 
+private struct DeploymentRevisions: View {
+    @Environment(\.theme) private var theme
+    let resource: KubernetesResource
+    let model: KubernetesBrowser
+    @State private var revisions: [KubernetesResource]?
+    @State private var error: String?
+
+    var body: some View {
+        Text("Revisions").font(SBFont.ui(15, .semibold))
+            .task(id: model.revision) { await load() }
+        Divider1(theme.border)
+        if let error {
+            Text(error).foregroundStyle(theme.textSecondary.color)
+        } else if let revisions {
+            if revisions.isEmpty { Text("No ReplicaSets") }
+            ForEach(revisions) { revision in
+                Button {
+                    model.openRelated(.replicaSets, name: revision.name, namespace: revision.namespace, uid: revision.id)
+                } label: {
+                    HStack {
+                        Text(revision.revision.map { "#\($0)" } ?? "—").font(SBFont.ui(13, .semibold))
+                        VStack(alignment: .leading) {
+                            Text(revision.name).foregroundStyle(theme.ansiBlue.color)
+                            if !revision.revisionSummary.isEmpty {
+                                Text(revision.revisionSummary).foregroundStyle(theme.textSecondary.color)
+                            }
+                        }
+                        Spacer()
+                        Text(revision.status)
+                        Text(revision.age).foregroundStyle(theme.textSecondary.color)
+                    }.font(SBFont.ui(13)).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { ($0 ? NSCursor.pointingHand : NSCursor.arrow).set() }
+            }
+        } else {
+            ProgressView().controlSize(.small)
+        }
+    }
+
+    private func load() async {
+        guard let client = model.client, let context = model.context else { return }
+        do {
+            let rows = try await client.relatedResources(resource, context: context.name, kind: .replicaSets)
+            guard !Task.isCancelled else { return }
+            revisions = rows.sorted { ($0.revision ?? -1) > ($1.revision ?? -1) }
+            error = nil
+        } catch {
+            if !Task.isCancelled { self.error = error.localizedDescription }
+        }
+    }
+}
+
 private struct ControllerPods: View {
     @Environment(\.theme) private var theme
     let resource: KubernetesResource
@@ -358,17 +431,25 @@ private struct ControllerPods: View {
                 Text(error).foregroundStyle(theme.textSecondary.color)
             } else if let pods {
                 if pods.isEmpty { Text("No pods") }
+                let counts = Dictionary(grouping: pods, by: \.status).mapValues(\.count)
+                Text(counts.keys.sorted().map { "\($0) · \(counts[$0] ?? 0)" }.joined(separator: "   "))
+                    .foregroundStyle(theme.textSecondary.color)
                 ForEach(pods) { pod in
-                    HStack {
-                        Button(pod.name) {
-                            model.openPod(.init(namespace: pod.namespace, name: pod.name, uid: pod.id))
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Button(pod.name) {
+                                model.openPod(.init(namespace: pod.namespace, name: pod.name, uid: pod.id))
+                            }
+                            .buttonStyle(.plain).foregroundStyle(theme.ansiBlue.color)
+                            Spacer()
+                            Text(pod.isUnhealthy ? pod.status + " · Not ready" : pod.status)
+                                .foregroundStyle(pod.isUnhealthy ? theme.ansiYellow.color : theme.accent.color)
                         }
-                        .buttonStyle(.plain).foregroundStyle(theme.ansiBlue.color)
-                        Spacer()
-                        Text(pod.node).foregroundStyle(theme.textSecondary.color)
-                        Text(pod.isUnhealthy ? pod.status + " · Not ready" : pod.status)
-                            .foregroundStyle(pod.isUnhealthy ? theme.ansiYellow.color : theme.accent.color)
-                    }
+                        Text([pod.node, pod.namespace, pod.ready + " ready", pod.cpu, pod.memory]
+                            .filter { !$0.isEmpty }.joined(separator: " · "))
+                            .foregroundStyle(theme.textSecondary.color)
+                    }.font(SBFont.ui(13))
+                    Divider1(theme.border)
                 }
                 let assigned = Set(pods.map(\.node))
                 let missing = nodes.filter { !assigned.contains($0) }
@@ -381,7 +462,7 @@ private struct ControllerPods: View {
                 ProgressView().controlSize(.small)
             }
         }
-        .task(id: resource) {
+        .task(id: model.revision) {
             guard let client = model.client, let context = model.context else { return }
             do {
                 let rows = try await client.relatedResources(resource, context: context.name, kind: .pods)

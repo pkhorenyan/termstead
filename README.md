@@ -121,7 +121,8 @@
   stop forwarding. Controller tables show replica counts, job results or
   schedules. Follow CronJobs to Jobs and controllers to their pods.
   From a Deployment, open its ReplicaSets or pods across
-  revisions. Use **Actions** to restart or scale supported workloads, pause
+  revisions. Open a revision to inspect its ReplicaSet. Use the buttons in
+  the details panel to restart or scale supported workloads, pause
   and resume Deployments, Jobs and CronJobs, or start a new Job from a CronJob
   or failed Job. Check the cluster, namespace and name before confirming.
   The rollout bar tracks updated and ready replicas.

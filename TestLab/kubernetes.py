@@ -278,6 +278,20 @@ def workload(kind, namespace):
     if kind == "jobs":
         metadata["ownerReferences"] = [owner(namespace, "CronJob", "backup")]
     template = {"spec": {"containers": sample_container_specs("export" if kind == "cronjobs" else name)}}
+    if kind in ("deployments", "daemonsets", "statefulsets"):
+        metadata["labels"] = {"app": name, "tier": "backend"}
+        spec["selector"] = {"matchLabels": {"app": name}}
+        template["spec"]["nodeSelector"] = {"kubernetes.io/os": "linux"}
+        if kind == "deployments":
+            spec["strategy"] = {"type": "RollingUpdate"}
+            status.update(replicas=1, conditions=[{"type": "Available", "status": "True"},
+                                                  {"type": "Progressing", "status": "True"}])
+        else:
+            spec["updateStrategy"] = {"type": "RollingUpdate"}
+            template["spec"]["tolerations"] = [{"key": "dedicated", "operator": "Exists", "effect": "NoSchedule"}]
+            template["spec"]["affinity"] = {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {
+                "nodeSelectorTerms": [{"matchExpressions": [{"key": "kubernetes.io/arch",
+                                                             "operator": "In", "values": ["arm64"]}]}]}}}
     if kind == "cronjobs":
         spec["jobTemplate"] = {"spec": {"template": template}}
     else:
@@ -290,13 +304,24 @@ def workloads(kind, namespace):
         for item in workloads("deployments", namespace):
             name = item["metadata"]["name"]
             item["metadata"].update(name=f"{name}-7c854", ownerReferences=[owner(namespace, "Deployment", name)])
+            item["metadata"]["annotations"] = {"deployment.kubernetes.io/revision": "2"}
             item["status"].pop("updatedReplicas")
             yield item
+            if name == "web":
+                previous = deepcopy(item)
+                previous["metadata"].update(name="web-52c11", annotations={
+                    "deployment.kubernetes.io/revision": "1", "kubernetes.io/change-cause": "Initial rollout"})
+                previous["spec"]["replicas"] = 0
+                previous["status"] = {"replicas": 0, "readyReplicas": 0, "availableReplicas": 0}
+                yield previous
         return
     yield workload(kind, namespace)
     if kind == "deployments":
         item = workload(kind, namespace)
         item["metadata"]["name"] = "worker"
+        item["metadata"]["labels"]["app"] = "worker"
+        item["spec"]["selector"]["matchLabels"]["app"] = "worker"
+        item["status"]["conditions"] = [{"type": "Available", "status": "False"}]
         item["status"].update(readyReplicas=0, availableReplicas=0)
         item["spec"]["template"]["spec"]["containers"] = pod("worker", namespace, False)["spec"]["containers"]
         yield item
@@ -306,9 +331,12 @@ def workloads(kind, namespace):
         for name, desired, ready in (("api", 16, 16), ("collector", 12, 11), ("renderer", 12, 10)):
             item = workload(kind, namespace)
             item["metadata"]["name"] = name
+            item["metadata"]["labels"]["app"] = name
+            item["spec"]["selector"]["matchLabels"]["app"] = name
             item["spec"]["replicas"] = desired
             item["spec"]["template"]["spec"]["containers"] = sample_container_specs(name)
-            item["status"].update(readyReplicas=ready, availableReplicas=ready, updatedReplicas=desired)
+            item["status"].update(replicas=desired, readyReplicas=ready, availableReplicas=ready,
+                                  updatedReplicas=desired, unavailableReplicas=desired - ready)
             yield item
     elif kind in ("jobs", "cronjobs"):
         item = workload(kind, namespace)
@@ -405,7 +433,10 @@ class API(BaseHTTPRequestHandler):
             items = [{"metadata": {"name": name}, "status": {"phase": "Active"},
                       "spec": {"finalizers": ["kubernetes"]}} for name in namespaces]
         elif path == "/api/v1/nodes":
-            items = [{"metadata": {"name": name, "labels": {"kubernetes.io/hostname": name,
+            items = [{"spec": {"taints": [{"key": "dedicated", "value": "monitoring", "effect": "NoSchedule"}]
+                                         if index else []},
+                      "metadata": {"name": name, "labels": {"kubernetes.io/hostname": name,
+                                  "node-role.kubernetes.io/worker": "",
                                   "topology.kubernetes.io/zone": "lab-west", "kubernetes.io/arch": "arm64"},
                                   "annotations": {"lab.example.invalid/zone": "west"}},
                       "status": {"conditions": [{"type": "Ready", "status": "True"},

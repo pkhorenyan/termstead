@@ -283,6 +283,13 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     }
 
     private(set) var nodeDetails: NodeDetails?
+    private(set) var taints: [String] = []
+    private(set) var roles: [String] = []
+    private(set) var nodeUsage: [KubernetesColumn: Double] = [:]
+    private(set) var annotationKeys: [String] = []
+    private(set) var revision: Int?
+    private(set) var revisionSummary = ""
+    private(set) var schedulingRules: [String: [String]] = [:]
     private(set) var node = ""
     private(set) var qos = ""
     private(set) var cpu = ""
@@ -317,7 +324,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         }
         let rows = try items(data).map { item in
             var resource = try KubernetesResource(item, kind: kind, now: now, usage: usage)
-            resource.warning = warnings[resource.id]
+            if kind == .pods { resource.warning = warnings[resource.id] }
             return resource
         }
         return rows.sorted { ($0.namespace, $0.name) < ($1.namespace, $1.name) }
@@ -362,6 +369,12 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         let creation = metadata["creationTimestamp"] as? String
         created = creation
         labels = metadata["labels"] as? [String: String] ?? [:]
+        if kind.isController {
+            let annotations = metadata["annotations"] as? [String: String] ?? [:]
+            annotationKeys = annotations.keys.sorted()
+            revision = annotations["deployment.kubernetes.io/revision"].flatMap(Int.init)
+            revisionSummary = annotations["kubernetes.io/change-cause"] ?? ""
+        }
         let timestamp = kind == .events ? Self.eventTime(item) : creation
         (age, ageSeconds) = Self.age(of: Self.date(timestamp), now: now)
         let owners = metadata["ownerReferences"] as? [Object] ?? []
@@ -594,7 +607,30 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             detail = [role?["kind"], role?["name"]].compactMap { $0 as? String }.joined(separator: "/")
         case .nodes:
             nodeDetails = NodeDetails(metadata: metadata, state: state)
+            let prefix = "node-role.kubernetes.io/"
+            roles = labels.keys.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }.sorted()
+            if let role = labels["kubernetes.io/role"], !role.isEmpty, !roles.contains(role) { roles.append(role) }
+            taints = (spec["taints"] as? [Object] ?? []).compactMap { taint in
+                guard let key = taint["key"] as? String else { return nil }
+                let value = taint["value"] as? String ?? ""
+                let effect = taint["effect"] as? String ?? ""
+                return key + (value.isEmpty ? "" : "=" + value) + " · " + effect
+            }
+            let sample = usage["/" + name]
+            let sampleUID = (sample?["metadata"] as? Object)?["uid"] as? String
+            let samples = (sampleUID ?? uid) == uid ? sample?["usage"] as? Object ?? [:] : [:]
+            let available = state["allocatable"] as? Object ?? [:]
+            for (column, key) in [(KubernetesColumn.cpu, "cpu"), (.memory, "memory"), (.disk, "ephemeral-storage")] {
+                if let raw = samples[key] as? String, let used = Self.quantity(raw),
+                   let limit = available[key] as? String, let total = Self.quantity(limit), total > 0 {
+                    nodeUsage[column] = used / total
+                }
+            }
+            warning = nodeDetails?.conditions.filter {
+                $0.value == "Unknown" || ($0.label != "Ready" && $0.value == "True")
+            }.map(\.label).joined(separator: ", ")
             isUnhealthy = Self.health(item, isPod: false) == .unhealthy
+            if warning?.isEmpty == true { warning = isUnhealthy ? "NotReady" : nil }
             status = isUnhealthy ? "NotReady" : "Ready"
             detail = (state["nodeInfo"] as? Object)?["kubeletVersion"] as? String ?? ""
         case .events:
@@ -667,6 +703,25 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         }
         switch kind {
         case .deployments, .replicaSets, .daemonSets, .statefulSets:
+            let template = ((spec["template"] as? Object)?["spec"] as? Object) ?? [:]
+            let selector = spec["selector"] as? Object ?? [:]
+            add("Selector", Self.keyValues(selector["matchLabels"]))
+            add("Node selector", Self.keyValues(template["nodeSelector"]))
+            let images = ["containers", "initContainers"].flatMap { template[$0] as? [Object] ?? [] }
+            add("Images", images.compactMap { $0["image"] as? String }.joined(separator: "\n"))
+            let tolerations = (template["tolerations"] as? [Object] ?? []).map { Self.keyValues($0) }
+            if !tolerations.isEmpty { schedulingRules["Tolerations"] = tolerations }
+            let affinity = (template["affinity"] as? Object)?["nodeAffinity"] as? Object ?? [:]
+            let required = affinity["requiredDuringSchedulingIgnoredDuringExecution"] as? Object
+            let terms = required?["nodeSelectorTerms"] as? [Object] ?? []
+            let preferred = affinity["preferredDuringSchedulingIgnoredDuringExecution"] as? [Object] ?? []
+            let rules = terms.map { ("Required", $0) } + preferred.map { ("Preferred", $0["preference"] as? Object ?? [:]) }
+            if !rules.isEmpty {
+                schedulingRules["Node affinities"] = rules.map { title, term in
+                    let expressions = (term["matchExpressions"] as? [Object] ?? []) + (term["matchFields"] as? [Object] ?? [])
+                    return title + " · " + expressions.map { Self.keyValues($0) }.joined(separator: " · ")
+                }
+            }
             add("Desired", spec["replicas"] ?? state["desiredNumberScheduled"])
             add("Ready", state["readyReplicas"] ?? state["numberReady"])
             add("Available", state["availableReplicas"] ?? state["numberAvailable"])
@@ -678,10 +733,10 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
                 add("Observed generation", state["observedGeneration"])
                 add("Total replicas", state["replicas"])
                 if spec["paused"] as? Bool == true { add("Paused", "Yes") }
-                for condition in state["conditions"] as? [Object] ?? [] {
-                    let fields = ["type", "status", "reason", "lastTransitionTime"]
-                    add("Condition", fields.compactMap { condition[$0] as? String }.joined(separator: " · "))
-                }
+            }
+            for condition in state["conditions"] as? [Object] ?? [] {
+                let fields = ["type", "status", "reason", "lastTransitionTime"]
+                add("Condition", fields.compactMap { condition[$0] as? String }.joined(separator: " · "))
             }
         case .services:
             add("Cluster IP", spec["clusterIP"])
@@ -715,6 +770,8 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
             add("Kernel version", info["kernelVersion"])
             add("Container runtime", info["containerRuntimeVersion"])
             add("Kubelet version", info["kubeletVersion"])
+            add("Roles", roles.joined(separator: ", "))
+            add("Taints", taints.joined(separator: "\n"))
             add("CPU usage", cpu)
             add("Memory usage", memory)
         case .ingresses:
@@ -1084,6 +1141,7 @@ extension KubernetesResource {
 enum KubernetesColumn: String, Sendable {
     case detail = "Details", address = "Address", ports = "Ports"
     case name = "Name", namespace = "Namespace", cpu = "CPU", memory = "Memory"
+    case disk = "Disk", taints = "Taints", roles = "Roles"
     case containers = "Containers", restarts = "Restarts", controller = "Controlled by"
     case node = "Node", qos = "QoS", status = "Status", age = "Age"
     case desired = "Desired", ready = "Ready", updated = "Updated", available = "Available"
@@ -1098,6 +1156,10 @@ enum KubernetesColumn: String, Sendable {
 
         return rows.sorted { a, b in
             switch self {
+            case .disk: return ordered(a.nodeUsage[.disk], b.nodeUsage[.disk])
+            case .taints: return ordered(a.taints.count, b.taints.count)
+            case .roles: return compare(a.roles.joined(), b.roles.joined(), ascending)
+            case .cpu where a.kind == .nodes, .memory where a.kind == .nodes: return ordered(a.nodeUsage[self], b.nodeUsage[self])
             case .cpu: return ordered(KubernetesResource.quantity(a.cpu), KubernetesResource.quantity(b.cpu))
             case .memory: return ordered(KubernetesResource.quantity(a.memory), KubernetesResource.quantity(b.memory))
             case .age: return ordered(a.ageSeconds, b.ageSeconds)

@@ -59,7 +59,7 @@ struct KubernetesPane: View {
             return [.name, .status, .namespace] + metrics + [.containers] + owner + [.age]
         }
         switch model.kind {
-        case .nodes: return [.name, .status, .cpu, .memory, .detail, .age]
+        case .nodes: return [.name, .cpu, .memory, .disk, .taints, .roles, .detail, .age, .status]
         case .services: return [.name, .status, .namespace, .address, .ports, .age]
         default: return model.kind.namespaced ? [.name, .status, .namespace, .detail, .age]
             : [.name, .status, .detail, .age]
@@ -67,11 +67,13 @@ struct KubernetesPane: View {
     }
 
     private func width(_ column: Column) -> CGFloat {
-        widths[column] ?? column.initialWidth
+        if let width = widths[column] { return width }
+        if model.kind == .nodes && column == .detail { return 124 }
+        return column.initialWidth
     }
 
     private var tableWidth: CGFloat {
-        let extra = model.kind == .pods ? 3 * (22 + 8) : 2 * (22 + 8)
+        let extra = model.kind == .pods || model.kind == .nodes ? 3 * (22 + 8) : 2 * (22 + 8)
         return columns.map(width).reduce(0, +) + CGFloat(16 + extra + (columns.count - 1) * 8)
     }
 
@@ -708,7 +710,7 @@ struct KubernetesPane: View {
                     .overlay(alignment: .trailing) {
                         if resource == nil { resizeHandle(column) }
                     }
-                if column == .name && model.kind == .pods {
+                if column == .name && (model.kind == .pods || model.kind == .nodes) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(resource?.warning == nil ? theme.textFaint.color : theme.textSecondary.color)
                         .opacity(resource == nil || resource?.warning != nil ? 1 : 0)
@@ -733,8 +735,26 @@ struct KubernetesPane: View {
                 }
                 .buttonStyle(.plain)
                 .help("Filter by " + resource.namespace)
-            case .cpu: text(resource.cpu)
-            case .memory: text(resource.memory)
+            case .cpu, .memory, .disk:
+                if resource.kind == .nodes {
+                    if let ratio = resource.nodeUsage[column] {
+                        let value = ratio.formatted(.percent.precision(.fractionLength(1)))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(value).font(SBFont.ui(12))
+                            GeometryReader { geometry in
+                                Capsule().fill(theme.borderStrong.color)
+                                    .overlay(alignment: .leading) {
+                                        Capsule().fill(theme.accent.color)
+                                            .frame(width: geometry.size.width * min(1, ratio))
+                                    }
+                            }.frame(height: 3)
+                        }
+                        .help([value, column == .cpu ? resource.cpu : column == .memory ? resource.memory : "Ephemeral storage"]
+                            .joined(separator: " · "))
+                    } else { text("—") }
+                } else { text(column == .cpu ? resource.cpu : resource.memory) }
+            case .taints: text(String(resource.taints.count)).help(resource.taints.joined(separator: "\n"))
+            case .roles: text(resource.roles.joined(separator: ", "))
             case .containers: containers(resource)
             case .restarts: text(resource.restarts)
             case .controller:
@@ -1270,7 +1290,8 @@ private extension KubernetesColumn {
     func heading(for kind: KubernetesKind) -> String {
         switch (self, kind) {
         case (.desired, .jobs): "Completions"
-        case (.detail, .nodes): "Kubelet version"
+        case (.detail, .nodes): "Version"
+        case (.status, .nodes): "Conditions"
         case (.detail, .ingresses): "Hosts"
         case (.detail, .events): "Event"
         case (.detail, .persistentVolumeClaims): "Capacity / Storage class"
@@ -1287,6 +1308,8 @@ private extension KubernetesColumn {
         switch self {
         case .name: 160
         case .namespace, .node: 125
+        case .disk, .taints: 68
+        case .roles: 100
         case .cpu: 64
         case .memory: 82
         case .containers: 82

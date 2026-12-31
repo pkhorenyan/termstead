@@ -640,6 +640,32 @@ struct KubernetesTests {
         #expect(KubernetesError.requestError("Error from server (NotFound): private") == .notFound)
     }
 
+    @Test func nodeUsageAndControllerProperties() throws {
+        let nodes = Data("""
+        {"items":[{"metadata":{"name":"a","labels":{"node-role.kubernetes.io/worker":""}},
+                   "spec":{"taints":[{"key":"dedicated","effect":"NoSchedule"}]},
+                   "status":{"allocatable":{"cpu":"4","memory":"8Gi"},"conditions":[{"type":"Ready","status":"True"}]}}]}
+        """.utf8)
+        let metrics = Data(#"{"items":[{"metadata":{"name":"a"},"usage":{"cpu":"500m","memory":"2Gi"}}]}"#.utf8)
+        let node = try #require(KubernetesResource.parseList(nodes, kind: .nodes, metrics: metrics).first)
+        #expect(node.nodeUsage[.cpu] == 0.125)
+        #expect(node.nodeUsage[.memory] == 0.25)
+        #expect(node.nodeUsage[.disk] == nil)
+        #expect(node.roles == ["worker"])
+        #expect(node.taints.count == 1)
+        let sets = Data("""
+        {"items":[{"metadata":{"name":"web","annotations":{"deployment.kubernetes.io/revision":"3"}},
+                   "spec":{"selector":{"matchLabels":{"app":"web"}},"template":{"spec":{
+                   "containers":[{"image":"web:3"}],"initContainers":[{"image":"init:1"}],
+                   "tolerations":[{"key":"dedicated"}]}}}}]}
+        """.utf8)
+        let set = try #require(KubernetesResource.parseList(sets, kind: .replicaSets).first)
+        #expect(set.revision == 3)
+        #expect(set.details.contains(.init(label: "Selector", value: "app=web")))
+        #expect(set.details.contains(.init(label: "Images", value: "web:3\ninit:1")))
+        #expect(set.schedulingRules["Tolerations"] == ["key=dedicated"])
+    }
+
     @Test func nodePropertiesKeepCapacityAndAllocatableSeparate() throws {
         let data = Data("""
         {"items":[{"metadata":{"name":"node-a","annotations":{"note":"private"}},
