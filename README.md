@@ -105,7 +105,7 @@
   capacity, allocatable resources, conditions and scheduled pods. Pod details show the last failed exit for each
   affected container. Use **Previous logs** to open that run in a separate tab.
   Use **View YAML** to search and copy a resource
-  in a separate window. Choose **Edit** to reveal the full YAML and **Apply**
+  in a separate window. Choose **Edit YAML** to open the full YAML in its own editor and **Apply**
   or ⌘S to update the resource. The server checks its resource version.
   Move the window by its title bar or press Escape to close it.
   Drag the divider to the right of a column heading to resize the column.

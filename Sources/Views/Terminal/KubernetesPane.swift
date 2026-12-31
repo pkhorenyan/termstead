@@ -359,7 +359,14 @@ struct KubernetesPane: View {
                     Button("Pods on this node") { model.showPods(on: resource.name) }
                 }
                 Spacer()
-                Button { model.showManifest(resource, theme: theme) } label: { Label("YAML", systemImage: "doc.text") }
+                Button { model.showManifest(resource, theme: theme, mode: .view) } label: {
+                    Label("View YAML", systemImage: "doc.text")
+                }
+                if resource.kind != .events {
+                    Button { model.showManifest(resource, theme: theme, mode: .edit) } label: {
+                        Label("Edit YAML", systemImage: "pencil")
+                    }
+                }
             }
             .buttonStyle(SecondaryButtonStyle(theme: theme, height: 27, horizontalPadding: 8))
             .padding(.horizontal, 14).padding(.bottom, 10)
@@ -609,7 +616,10 @@ struct KubernetesPane: View {
     @ViewBuilder
     private func resourceMenu(_ resource: KubernetesResource) -> some View {
         Button("Details") { model.selected = resource }
-        Button("View YAML") { model.showManifest(resource, theme: theme) }
+        Button("View YAML") { model.showManifest(resource, theme: theme, mode: .view) }
+        if resource.kind != .events {
+            Button("Edit YAML…") { model.showManifest(resource, theme: theme, mode: .edit) }
+        }
         if let target = resource.reference {
             Button("Open " + target.kind.singularTitle) { openReference(target, from: resource) }
         }
@@ -1371,34 +1381,63 @@ private struct LogTerminal: NSViewRepresentable {
     }
 }
 
+enum ManifestMode: String {
+    case view = "View YAML"
+    case edit = "Edit YAML"
+}
+
 extension KubernetesBrowser {
-    func showManifest(_ resource: KubernetesResource, theme: Theme) {
+    func showManifest(_ resource: KubernetesResource, theme: Theme, mode: ManifestMode) {
         guard let client, let context else { return }
-        if let manifestWindow, manifestWindow.resourceID == resource.id {
+        let manifestWindow = manifestWindows[mode]
+        if let manifestWindow, manifestWindow.resourceID == resource.id, manifestWindow.context == context.name {
             manifestWindow.showWindow(nil)
             return
         }
         let previous = manifestWindow?.window?.frame
         if let manifestWindow, !manifestWindow.canClose() { return }
+        if mode == .edit {
+            let alert = NSAlert()
+            alert.messageText = "Edit YAML for " + resource.name + "?"
+            alert.informativeText = "The editor shows full values, including configuration data and credentials."
+            alert.addButton(withTitle: "Edit")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
         manifestWindow?.close()
-        let controller = ManifestWindow(resource: resource, client: client, context: context.name, theme: theme)
-        controller.onClose = { [weak self] in self?.manifestWindow = nil }
-        controller.onApply = { [weak self] in
-            guard let self, self.context == context, self.kind == resource.kind else { return }
+        let controller = ManifestWindow(resource: resource, client: client, context: context.name, theme: theme, mode: mode)
+        controller.onClose = { [weak self] in self?.manifestWindows[mode] = nil }
+        controller.onApply = { [weak self] document in
+            guard let self else { return }
+            if let preview = self.manifestWindows[.view], preview.resourceID == resource.id,
+               preview.context == context.name {
+                preview.updatePreview(document)
+            }
+            guard self.context == context, self.kind == resource.kind else { return }
             self.reload()
         }
-        manifestWindow = controller
+        manifestWindows[mode] = controller
         if let previous { controller.window?.setFrame(previous, display: false) }
+        else if let other = manifestWindows[mode == .view ? .edit : .view]?.window {
+            controller.window?.setFrameOrigin(NSPoint(x: other.frame.minX + 28, y: other.frame.minY - 28))
+        }
         controller.showWindow(nil)
     }
 }
 
 final class ManifestWindow: NSWindowController, NSWindowDelegate {
     let resourceID: String
+    let context: String
     var onClose: (() -> Void)?
-    var onApply: (() -> Void)?
-    private let draft = ManifestDraft()
+    var onApply: ((KubernetesResource.Manifest) -> Void)?
+    private let draft: ManifestDraft
     var hasPendingChanges: Bool { draft.dirty || draft.saving }
+
+    func updatePreview(_ document: KubernetesResource.Manifest) {
+        guard draft.mode == .view else { return }
+        draft.document = document
+        draft.text = document.preview
+    }
 
     func canClose() -> Bool {
         guard !draft.saving else { return false }
@@ -1412,20 +1451,22 @@ final class ManifestWindow: NSWindowController, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { canClose() }
 
-    init(resource: KubernetesResource, client: KubernetesClient, context: String, theme: Theme) {
+    init(resource: KubernetesResource, client: KubernetesClient, context: String, theme: Theme, mode: ManifestMode) {
         resourceID = resource.id
+        self.context = context
+        draft = ManifestDraft(mode: mode)
         let window = FormWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 620),
                                 styleMask: [.titled, .closable, .resizable, .miniaturizable],
                                 backing: .buffered, defer: false)
         super.init(window: window)
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.title = "\(resource.name) — YAML"
+        window.title = "\(resource.name) — \(mode.rawValue)"
         window.appearance = theme.appearance
         window.backgroundColor = theme.chrome.nsColor
         window.onCancel = { [weak self] in self?.window?.performClose(nil) }
-        let view = ManifestView(client: client, context: context, resource: resource, draft: draft) { [weak self] in
-            self?.onApply?()
+        let view = ManifestView(client: client, context: context, resource: resource, draft: draft) { [weak self] document in
+            self?.onApply?(document)
         }
             .environment(\.theme, theme)
         let host = NSHostingController(rootView: view)
@@ -1449,9 +1490,11 @@ final class ManifestWindow: NSWindowController, NSWindowDelegate {
 private final class ManifestDraft {
     var document: KubernetesResource.Manifest?
     var text = ""
-    var editing = false
+    let mode: ManifestMode
+    init(mode: ManifestMode) { self.mode = mode }
+    var editing: Bool { mode == .edit }
     var saving = false
-    var dirty: Bool { editing && document?.editable != text }
+    var dirty: Bool { editing && document?.editable != nil && document?.editable != text }
 }
 
 private struct ManifestView: View {
@@ -1460,9 +1503,8 @@ private struct ManifestView: View {
     let context: String
     let resource: KubernetesResource
     @Bindable var draft: ManifestDraft
-    let onApply: () -> Void
+    let onApply: (KubernetesResource.Manifest) -> Void
     @State private var error: String?
-    @State private var confirmEdit = false
     @State private var applied = false
     private var yaml: String { draft.text }
     @State private var query = ""
@@ -1490,7 +1532,7 @@ private struct ManifestView: View {
                     .lineLimit(1)
                 Spacer()
                 if draft.editing {
-                    Button("Cancel") { showPreview() }.disabled(draft.saving)
+                    Button("Revert") { displayDocument() }.disabled(!draft.dirty || draft.saving)
                     Button(draft.saving ? "Applying…" : "Apply") { apply() }
                         .keyboardShortcut("s", modifiers: .command)
                         .disabled(!draft.dirty || draft.saving)
@@ -1499,7 +1541,6 @@ private struct ManifestView: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(yaml, forType: .string)
                     }.disabled(yaml.isEmpty)
-                    Button("Edit") { confirmEdit = true }.disabled(draft.document?.editable == nil)
                 }
             }
             if let error {
@@ -1531,7 +1572,7 @@ private struct ManifestView: View {
                             .disabled(hits.isEmpty).help("Next match")
                     }
                 }
-                ManifestText(yaml: $draft.text, editable: draft.editing && !draft.saving,
+                ManifestText(yaml: $draft.text, editable: draft.editing && draft.document?.editable != nil && !draft.saving,
                              selection: hits.indices.contains(match) ? hits[match] : nil, theme: theme)
             }
         }
@@ -1539,31 +1580,21 @@ private struct ManifestView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundStyle(theme.text.color)
         .background(theme.chrome.color)
-        .alert("Show full YAML?", isPresented: $confirmEdit) {
-            Button("Cancel", role: .cancel) {}
-            Button("Edit") {
-                guard let text = draft.document?.editable else { return }
-                draft.text = text
-                draft.editing = true
-                applied = false
-                error = nil
-            }
-        } message: {
-            Text("Editing reveals values hidden in the preview, including configuration data and credentials.")
-        }
         .task(id: resource.id) {
             do {
-                draft.document = try await client.manifest(resource, context: context)
-                showPreview()
+                let document = try await client.manifest(resource, context: context)
+                guard !Task.isCancelled, draft.document == nil else { return }
+                draft.document = document
+                displayDocument()
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
     }
-    private func showPreview() {
-        draft.editing = false
-        draft.text = draft.document?.preview ?? ""
-        error = nil
+    private func displayDocument() {
+        draft.text = (draft.editing ? draft.document?.editable : draft.document?.preview) ?? ""
+        error = draft.editing && draft.document?.editable == nil ? "This resource cannot be edited." : nil
+        applied = false
         match = 0
     }
 
@@ -1574,10 +1605,11 @@ private struct ManifestView: View {
         Task {
             defer { draft.saving = false }
             do {
-                draft.document = try await client.applyManifest(resource, context: context, yaml: yaml, version: version)
-                showPreview()
+                let document = try await client.applyManifest(resource, context: context, yaml: yaml, version: version)
+                draft.document = document
+                displayDocument()
                 applied = true
-                onApply()
+                onApply(document)
             } catch {
                 self.error = error.localizedDescription
             }
