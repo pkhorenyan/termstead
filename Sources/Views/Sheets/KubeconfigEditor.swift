@@ -3,30 +3,37 @@ import SwiftUI
 
 struct KubeconfigPreview: View {
     @Environment(\.theme) private var theme
-    @Binding var text: String
+    @Binding var source: KubeconfigSource
+    @Binding var file: String
+    @Binding var pasted: String
     @Binding var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            SegmentedPicker(options: KubeconfigSource.allCases, selection: $source,
+                            label: \.rawValue, title: "Kubeconfig source")
             HStack {
                 FormLabel("Kubeconfig")
                 Spacer()
-                Button("Choose File…", action: chooseFile)
-                    .buttonStyle(SecondaryButtonStyle(theme: theme))
+                if source == .file {
+                    Button("Choose File…", action: chooseFile)
+                        .buttonStyle(SecondaryButtonStyle(theme: theme))
+                }
             }
-            ConfigTextView(text: $text, enabled: loaded)
+            ConfigTextView(text: source == .file ? $file : $pasted, editable: source == .paste)
+                .id(source)
                 .disabled(!loaded)
                 .opacity(loaded ? 1 : 0.6)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.border.color))
-            Text("Use a self-contained kubeconfig with a token or embedded certificates.")
+            Text(source == .file ? "Use a self-contained kubeconfig with a token or embedded certificates."
+                 : "Paste a self-contained kubeconfig. Termstead saves it in Keychain.")
                 .font(SBFont.ui(12))
                 .foregroundStyle(theme.textSecondary.color)
         }
     }
 
-    @State private var fileLoaded = false
-    private var loaded: Bool { fileLoaded || !text.isEmpty }
+    private var loaded: Bool { source == .paste || !file.isEmpty }
 
     private func chooseFile() {
         let panel = NSOpenPanel()
@@ -39,8 +46,7 @@ struct KubeconfigPreview: View {
                 error = "Choose a UTF-8 kubeconfig file."
                 return
             }
-            fileLoaded = true
-            text = config
+            file = config
             error = nil
         } catch {
             self.error = "Could not read the selected file."
@@ -51,7 +57,7 @@ struct KubeconfigPreview: View {
 private struct ConfigTextView: NSViewRepresentable {
     @Environment(\.theme) private var theme
     @Binding var text: String
-    let enabled: Bool
+    let editable: Bool
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var text: Binding<String>
@@ -87,7 +93,7 @@ private struct ConfigTextView: NSViewRepresentable {
         editor.textContainer?.widthTracksTextView = true
         scroll.documentView = editor
         editor.delegate = context.coordinator
-        editor.allowsUndo = true
+        editor.allowsUndo = editable
         editor.isRichText = false
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
@@ -123,8 +129,8 @@ private struct ConfigTextView: NSViewRepresentable {
         )
         scroll.drawsBackground = true
         editor.needsDisplay = true
-        editor.isEditable = enabled
-        editor.isSelectable = enabled
+        editor.isEditable = editable
+        editor.isSelectable = editable || !text.isEmpty
         editor.insertionPointColor = color
     }
 }

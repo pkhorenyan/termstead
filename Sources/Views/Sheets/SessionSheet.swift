@@ -33,7 +33,10 @@ struct SessionSheet: View {
 
     @State private var kind: SessionKind = .ssh
     @State private var name = ""
-    @State private var kubeconfig = ""
+    @State private var kubeconfigSource: KubeconfigSource = .file
+    @State private var fileConfig = ""
+    @State private var pastedConfig = ""
+    private var kubeconfig: String { kubeconfigSource == .file ? fileConfig : pastedConfig }
     @State private var kubeError: String?
     @State private var validatingConfig = false
     @State private var configTask: Task<Void, Never>?
@@ -216,7 +219,8 @@ struct SessionSheet: View {
                 Group {
                     if kind == .kubernetes {
                         // The editor owns scrolling, including wheel and trackpad gestures.
-                        KubeconfigPreview(text: $kubeconfig, error: $kubeError)
+                        KubeconfigPreview(source: $kubeconfigSource, file: $fileConfig,
+                                          pasted: $pastedConfig, error: $kubeError)
                             .frame(width: Self.rightColumnWidth, height: Self.columnHeight)
                     } else {
                         // The jump chain is the only part that grows without bound, so
@@ -282,7 +286,7 @@ struct SessionSheet: View {
             }
 
             if kind == .kubernetes {
-                InsetNote(text: "Choose a kubeconfig file. Termstead stores the configuration in Keychain.")
+                InsetNote(text: "Choose a file or paste a kubeconfig. Termstead stores the configuration in Keychain.")
             } else if kind == .serial {
                 FormField(label: "Serial device") {
                     SBTextField(text: $host, placeholder: "/dev/cu.usbserial…", font: SBFont.mono(13))
@@ -1608,8 +1612,11 @@ struct SessionSheet: View {
             agentForwarding = session.agentForwarding
             kind = session.kind
             if session.kind == .kubernetes, let id = session.persistentID {
-                kubeconfig = SessionStore.kubeconfigForLab(session) ??
+                kubeconfigSource = session.kubeconfigSource ?? .file
+                let saved = SessionStore.kubeconfigForLab(session) ??
                     KeychainStore.shared.secret(for: SessionKind.kubeconfigAccount(id)) ?? ""
+                if kubeconfigSource == .file { fileConfig = saved }
+                else { pastedConfig = saved }
             }
             if session.kind == .s3 {
                 s3 = session.s3Options ?? S3Options()
@@ -1697,16 +1704,19 @@ struct SessionSheet: View {
             return
         }
         let config = kubeconfig
+        let source = kubeconfigSource
         validatingConfig = true
         configTask = Task {
             defer { validatingConfig = false }
             do {
                 _ = try await KubernetesClient.open(config: config)
-                guard !Task.isCancelled, config == kubeconfig, kind == .kubernetes else { return }
+                guard !Task.isCancelled, source == kubeconfigSource,
+                      config == kubeconfig, kind == .kubernetes else { return }
                 validatingConfig = false
                 saveValidated(thenConnect: thenConnect)
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, source == kubeconfigSource,
+                      config == kubeconfig, kind == .kubernetes else { return }
                 kubeError = error.localizedDescription
             }
         }
@@ -1751,6 +1761,7 @@ struct SessionSheet: View {
             session.forwards = forwards
             session.agentForwarding = agentForwarding
         case .kubernetes:
+            session.kubeconfigSource = kubeconfigSource == .paste ? .paste : nil
             session.user = ""
             session.host = ""
             session.port = kind.defaultPort

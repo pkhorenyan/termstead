@@ -299,6 +299,13 @@ enum SSHAgentForwarding: String, CaseIterable, Identifiable, Hashable, Codable, 
     }
 }
 
+enum KubeconfigSource: String, Codable, CaseIterable, Identifiable, Sendable {
+    case file = "File"
+    case paste = "Paste"
+
+    var id: Self { self }
+}
+
 /// A saved server. `id` doubles as the display name, matching the mockup where
 /// sessions are keyed by their name.
 struct Session: Identifiable, Hashable, Codable, Sendable {
@@ -332,6 +339,7 @@ struct Session: Identifiable, Hashable, Codable, Sendable {
     var sessionKind: SessionKind? = nil
     /// Read through `rdp`; `nil` until an RDP session is saved.
     var rdpOptions: RDPOptions? = nil
+    var kubeconfigSource: KubeconfigSource? = nil
     var s3Options: S3Options? = nil
     var vncOptions: VNCOptions? = nil
     var serialOptions: SerialOptions? = nil

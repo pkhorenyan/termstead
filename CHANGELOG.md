@@ -81,7 +81,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Collapse and expand Kubernetes resource groups from the sidebar.
 
 - Distinguish Kubernetes sidebar headings from resource rows and expand the Overview warning hover highlight.
-- Edit the loaded kubeconfig in the session form without line numbers.
+- Choose a read-only kubeconfig file or paste editable YAML into the session form.
 - Show cluster navigation in the K8S sidebar and open resource details in a
   sliding panel on the right, keeping the list in place.
 
