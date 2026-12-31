@@ -6,22 +6,38 @@ struct FormLabel: View {
     @Environment(\.theme) private var theme
     private let text: String
 
-    init(_ text: String) { self.text = text }
+    private let issue: String?
+
+    init(_ text: String, issue: String? = nil) {
+        self.text = text
+        self.issue = issue
+    }
 
     var body: some View {
         Text(text)
             .font(SBFont.ui(12.5))
             .foregroundStyle(theme.textSecondary.color)
+            .frame(maxWidth: issue == nil ? nil : .infinity, alignment: .leading)
+            .overlay(alignment: .trailing) {
+                if let issue {
+                    Text(issue)
+                        .font(SBFont.ui(12))
+                        .foregroundStyle(theme.ansiRed.color)
+                        .lineLimit(1)
+                        .help(issue)
+                }
+            }
     }
 }
 
 struct FormField<Content: View>: View {
     var label: String
+    var issue: String? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            FormLabel(label)
+            FormLabel(label, issue: issue)
             content
         }
     }

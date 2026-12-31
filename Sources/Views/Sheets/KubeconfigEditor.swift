@@ -8,6 +8,7 @@ struct KubeconfigPreview: View {
     @Binding var fileName: String?
     @Binding var pasted: String
     @Binding var error: String?
+    let requiresConfig: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -32,7 +33,7 @@ struct KubeconfigPreview: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.border.color))
             }
-            if let error {
+            if let error = error ?? missingConfig {
                 Text(error)
                     .font(SBFont.ui(12))
                     .foregroundStyle(theme.ansiRed.color)
@@ -45,6 +46,11 @@ struct KubeconfigPreview: View {
             }
             if source == .file { Spacer() }
         }
+    }
+
+    private var missingConfig: String? {
+        guard requiresConfig else { return nil }
+        return source == .file ? "Choose a kubeconfig file." : "Paste a kubeconfig."
     }
 
     private func chooseFile() {

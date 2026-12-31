@@ -225,7 +225,8 @@ struct SessionSheet: View {
                     if kind == .kubernetes {
                         // The editor owns scrolling, including wheel and trackpad gestures.
                         KubeconfigPreview(source: $kubeconfigSource, file: $fileConfig,
-                                          fileName: $kubeconfigFileName, pasted: $pastedConfig, error: $kubeError)
+                                          fileName: $kubeconfigFileName, pasted: $pastedConfig, error: $kubeError,
+                                          requiresConfig: attemptedSave && kubeconfig.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             .frame(width: Self.rightColumnWidth, height: Self.columnHeight)
                     } else {
                         // The jump chain is the only part that grows without bound, so
@@ -284,25 +285,18 @@ struct SessionSheet: View {
 
     private var connectionColumn: some View {
         VStack(alignment: .leading, spacing: 16) {
-            FormField(label: "Name") {
+            FormField(label: "Name", issue: attemptedSave || editedName ? nameIssue : nil) {
                 SBTextField(text: $name, placeholder: "prod-web-03",
                             font: SBFont.ui(14))
             }
 
-            if (attemptedSave || editedName), let nameIssue {
-                validationMessage(nameIssue)
-            }
             if kind == .kubernetes {
-                if attemptedSave && kubeconfig.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    validationMessage(kubeconfigSource == .file ? "Choose a kubeconfig file." : "Paste a kubeconfig.")
-                }
                 InsetNote(text: "Choose a file or paste a kubeconfig. Termstead stores the configuration in Keychain.")
             } else if kind == .serial {
-                FormField(label: "Serial device") {
+                FormField(label: "Serial device",
+                          issue: attemptedSave &&
+                              !SerialOptions.validPath(host.trimmingCharacters(in: .whitespaces)) ? "Choose a device." : nil) {
                     SBTextField(text: $host, placeholder: "/dev/cu.usbserial…", font: SBFont.mono(13))
-                }
-                if attemptedSave && !SerialOptions.validPath(host.trimmingCharacters(in: .whitespaces)) {
-                    validationMessage("Choose a serial device.")
                 }
                 HStack(spacing: 8) {
                     Button("Choose device") {
@@ -322,11 +316,10 @@ struct SessionSheet: View {
                     .foregroundStyle(theme.textMuted.color)
                 .onAppear { refreshDevices() }
             } else if kind == .s3 {
-                FormField(label: "Endpoint") {
+                FormField(label: "Endpoint",
+                          issue: attemptedSave &&
+                              S3Options.endpoint(endpoint.trimmingCharacters(in: .whitespaces)) == nil ? "Enter a valid endpoint." : nil) {
                     SBTextField(text: $endpoint, placeholder: "https://storage.example.com", font: SBFont.mono(13))
-                }
-                if attemptedSave && S3Options.endpoint(endpoint.trimmingCharacters(in: .whitespaces)) == nil {
-                    validationMessage("Enter a valid endpoint.")
                 }
                 FormField(label: "Bucket") {
                     SBTextField(text: $s3.bucket, placeholder: "Leave blank to list buckets", font: SBFont.mono(13))
@@ -348,17 +341,15 @@ struct SessionSheet: View {
     private var hostAndUser: some View {
         Group {
             HStack(alignment: .bottom, spacing: 12) {
-                FormField(label: "Host") {
+                FormField(label: "Host",
+                          issue: attemptedSave &&
+                              host.trimmingCharacters(in: .whitespaces).isEmpty ? "Enter a host." : nil) {
                     SBTextField(text: $host, placeholder: "10.0.1.14", font: SBFont.mono(13))
                 }
                 FormField(label: "Port") {
                     SBTextField(text: $port, placeholder: String(kind.defaultPort), font: SBFont.mono(13))
                 }
                 .frame(width: 84)
-            }
-
-            if attemptedSave && host.trimmingCharacters(in: .whitespaces).isEmpty {
-                validationMessage("Enter a host.")
             }
             // Telnet has no user of its own: the server asks on screen.
             if kind != .telnet {
@@ -870,17 +861,13 @@ struct SessionSheet: View {
                     .font(SBFont.ui(12))
                     .foregroundStyle(theme.textSecondary.color)
             } else {
-                FormField(label: "Access Key ID") {
+                FormField(label: "Access Key ID",
+                          issue: attemptedSave &&
+                              accessKey.trimmingCharacters(in: .whitespaces).isEmpty ? "Required" : nil) {
                     SBTextField(text: $accessKey, placeholder: "Access key", font: SBFont.mono(13))
                 }
-                if attemptedSave && accessKey.trimmingCharacters(in: .whitespaces).isEmpty {
-                    validationMessage("Enter an access key ID.")
-                }
                 secretField(label: "Secret Access Key", text: $s3Secret, placeholder: "Required",
-                            account: s3Identity.map(S3Options.secretAccount))
-                if attemptedSave && s3Secret.isEmpty && s3Identity.map(S3Options.secretAccount).map(storedAccounts.contains) != true {
-                    validationMessage("Enter a secret access key.")
-                }
+                            account: s3Identity.map(S3Options.secretAccount), required: attemptedSave)
                 VStack(alignment: .leading, spacing: 6) {
                     secretField(label: "Session Token", text: $sessionToken, placeholder: "Optional, for temporary credentials",
                                 account: s3Identity.map(S3Options.tokenAccount))
@@ -1198,11 +1185,11 @@ struct SessionSheet: View {
     /// A password-like field that knows whether the Keychain already has a value
     /// for it. An empty field then means "keep what is stored", not "none".
     private func secretField(label: String, text: Binding<String>, placeholder: String,
-                             account: String?) -> some View {
+                             account: String?, required: Bool = false) -> some View {
         let isStored = account.map(storedAccounts.contains) ?? false
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                FormLabel(label)
+                FormLabel(label, issue: required && !isStored && text.wrappedValue.isEmpty ? "Required" : nil)
                 Spacer(minLength: 0)
                 if isStored, let account {
                     Button("Forget") {
@@ -1536,7 +1523,7 @@ struct SessionSheet: View {
             Button("Cancel") { close() }
                 .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
                                                   horizontalPadding: 16, fontSize: 13.5))
-            if attemptedSave && !isValid && !validatingConfig && nameIssue == nil {
+            if attemptedSave && !isValid && !validatingConfig && nameIssue == nil && kind != .kubernetes {
                 validationMessage("Check the required connection settings.")
             }
             if kind == .kubernetes && validatingConfig {
