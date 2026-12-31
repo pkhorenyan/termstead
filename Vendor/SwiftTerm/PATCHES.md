@@ -193,6 +193,12 @@ like did the same. Private `CSI u` sequences now have a separate handler
 for keyboard modes. The other finals with a prefix or an intermediate
 go to the fallback, which logs them.
 
+## Selection: rectangular blocks
+
+Option-drag selects the same columns across physical rows. Shift-Option-drag
+uses the local selection override during mouse reporting. Drawing and copying
+share the column range, including wide glyphs at either edge.
+
 ## Selection: scroll while dragging past the viewport
 
 The selection computed an autoscroll speed but never started a timer; its

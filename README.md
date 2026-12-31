@@ -248,7 +248,9 @@
   terminals during broadcast input. In a file panel, filter the current folder
   as you type and press Return to search its subfolders.
 - **Select through the scrollback.** Drag a text selection above or below
-  the terminal to scroll automatically. Selections stay readable in light
+  the terminal to scroll automatically. Hold ⌥ while dragging to copy a
+  rectangular block of columns. In apps that capture the mouse, use ⇧⌥.
+  Selections stay readable in light
   themes and stop before the scrollbar. In apps that capture the mouse,
   hold Shift as you start dragging to select text locally. Release the
   mouse to copy, or press ⌘C if you turned off **Copy text when selected**.

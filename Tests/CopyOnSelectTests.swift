@@ -18,6 +18,38 @@ struct CopyOnSelectTests {
         for _ in 0..<10 { try await Task.sleep(for: .milliseconds(20)) }
     }
 
+    @Test(arguments: [false, true])
+    func optionDragCopiesVisibleColumns(tracking: Bool) throws {
+        let (view, pasteboard) = terminal(copyOnSelect: false)
+        defer { pasteboard.releaseGlobally() }
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        if tracking { view.feed(text: "\u{1b}[?1002h") }
+        let pixels = try #require(view.cellSizeInPixels(source: view.getTerminal()))
+        let scale = window.backingScaleFactor
+        func mouse(_ type: NSEvent.EventType, _ col: Int, _ row: Int) throws -> NSEvent {
+            let x = (CGFloat(col) + 0.2) * CGFloat(pixels.width) / scale
+            let y = (CGFloat(row) + 0.5) * CGFloat(pixels.height) / scale
+            let point = NSPoint(x: x, y: view.bounds.maxY - y)
+            let flags: NSEvent.ModifierFlags = tracking ? [.shift, .option] : .option
+            return try #require(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil),
+                modifierFlags: type == .leftMouseDown ? flags : [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        let prefix = String(repeating: "x", count: view.getTerminal().cols - 6)
+        view.feed(text: "\u{1b}[HxxABCD" + prefix + "x界Zxy\r\nxxQ")
+        view.mouseDown(with: try mouse(.leftMouseDown, 4, 2))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, 2, 0))
+        view.mouseUp(with: try mouse(.leftMouseUp, 2, 0))
+        view.copy(view)
+        #expect(pasteboard.string(forType: .string) == "AB\n界Z\nQ ")
+        view.selectAll(nil)
+        #expect(view.getSelection()?.contains("xxABCD") == true)
+    }
+
     @Test func selectingCopies() async throws {
         let (view, pasteboard) = terminal(copyOnSelect: true)
         defer { pasteboard.releaseGlobally() }

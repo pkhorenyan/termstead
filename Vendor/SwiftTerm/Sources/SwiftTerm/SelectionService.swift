@@ -107,6 +107,7 @@ class SelectionService: CustomDebugStringConvertible {
         let sclamped = clamp (buffer, start)
         let eclamped = clamp (buffer, end)
         
+        selectionMode = .character
         self.start = sclamped
         self.end = eclamped
         
@@ -116,11 +117,11 @@ class SelectionService: CustomDebugStringConvertible {
     /**
      * Starts selection, the range is determined by the last start position
      */
-    public func startSelection ()
+    public func startSelection (rectangular: Bool = false)
     {
         end = start
         selectingRows = false
-        selectionMode = .character
+        selectionMode = rectangular ? .rectangle : .character
         setActiveAndNotify()
     }
     
@@ -287,6 +288,7 @@ class SelectionService: CustomDebugStringConvertible {
      */
     public func selectAll ()
     {
+        selectionMode = .character
         start = Position(col: 0, row: 0)
         end = Position(col: terminal.cols-1, row: terminal.displayBuffer.lines.maxLength - 1)
         setActiveAndNotify()
@@ -297,6 +299,7 @@ class SelectionService: CustomDebugStringConvertible {
     /// Tracks the current selection mode to maintain consistency during extension
     public enum SelectionMode {
         case character
+        case rectangle
         case word
         case row
     }
@@ -539,7 +542,38 @@ class SelectionService: CustomDebugStringConvertible {
         }
     }
     
+    // A block spans physical screen rows, even where the terminal wrapped a line.
+    func rectangleColumns(row: Int, cols: Int) -> Range<Int>? {
+        guard min(start.row, end.row)...max(start.row, end.row) ~= row, cols > 0 else { return nil }
+        let left = max(0, min(start.col, end.col))
+        guard left < cols else { return nil }
+        let right = max(start.col, end.col)
+        let limit = right == cols - 1 ? cols : min(cols, max(left + 1, right))
+        return left..<limit
+    }
+
+    private func rectangleText() -> String {
+        let buffer = terminal.displayBuffer
+        let first = max(0, min(start.row, end.row))
+        let last = min(buffer.lines.count - 1, max(start.row, end.row))
+        guard first <= last else { return "" }
+        var rows: [String] = []
+        for row in first...last {
+            let line = buffer.lines[row]
+            guard let columns = rectangleColumns(row: row, cols: min(buffer.cols, line.count)) else { continue }
+            var left = columns.lowerBound
+            // The renderer highlights any glyph overlapping the selected cells.
+            if left > 0 && line[left].code == 0 && line[left - 1].width == 2 { left -= 1 }
+            rows.append(line.translateToString(startCol: left, endCol: columns.upperBound,
+                                               skipNullCellsFollowingWide: true) { cell in
+                cell.code == 0 ? " " : self.terminal.getCharacter(for: cell)
+            })
+        }
+        return rows.joined(separator: "\n")
+    }
+
     public func getSelectedText () -> String {
+        if selectionMode == .rectangle { return rectangleText() }
         let (min, max) = if Position.compare(start, end) == .before {
             (start, end)
         } else {

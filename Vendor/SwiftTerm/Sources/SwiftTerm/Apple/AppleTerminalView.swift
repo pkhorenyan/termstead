@@ -674,6 +674,9 @@ extension TerminalView {
             return nil
         }
 
+        if selection.selectionMode == .rectangle {
+            return selection.rectangleColumns(row: row, cols: cols)
+        }
         let startRow = selection.start.row
         let endRow = selection.end.row
         let startCol = selection.start.col

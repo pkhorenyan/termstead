@@ -1245,6 +1245,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     /// Shift was down when a local selection began in a mouse-tracking app.
     /// Keep the entire gesture local even if Shift comes up first.
     public private(set) var isShiftSelecting = false
+    private var rectangularDrag = false
 
     /// A live display can replace the selected cells between mouse-up and ⌘C.
     /// Keep their original text only for the lifetime of this selection.
@@ -1341,10 +1342,11 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         }
         
         let hit = calculateMouseHit(with: event).grid
+        rectangularDrag = event.clickCount == 1 && event.modifierFlags.contains(.option)
         
         switch event.clickCount {
         case 1:
-            if !isShiftSelecting && selection.active && event.modifierFlags.contains(.shift) {
+            if !rectangularDrag && !isShiftSelecting && selection.active && event.modifierFlags.contains(.shift) {
                 selection.shiftExtend(bufferPosition: hit)
             } else {
                 selection.active = false
@@ -1416,7 +1418,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
                 
         if !selection.active {
             selection.setSoftStart(bufferPosition: selectionDragOrigin ?? hit)
-            selection.startSelection()
+            selection.startSelection(rectangular: rectangularDrag)
         }
         let point = convert(event.locationInWindow, from: nil)
         selection.dragExtend(bufferPosition: selectionHit(at: point))

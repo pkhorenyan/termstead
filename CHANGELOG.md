@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Select terminal columns with Option-drag or Shift-Option-drag in apps that capture the mouse.
+
 - Show Kubernetes node properties, conditions, expandable metadata and capacity alongside allocatable resources.
 
 - Link Kubernetes autoscalers to workloads, claims to volumes and role bindings to roles.
