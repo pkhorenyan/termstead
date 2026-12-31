@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Browse Kubernetes Secrets by namespace, type, age and key count without displaying their contents.
+
 - Add Kubernetes node diagnostics, Cordon, Uncordon, Drain and Deployment revision comparison and rollback.
 
 - Open Kubernetes YAML in separate preview and editor windows, with masked previews and version-checked updates.
@@ -70,7 +72,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Align Kubernetes resource names with group titles and hide empty metadata groups.
+- Align Kubernetes resource names with group titles and display the annotation count even when zero.
 
 - Group Kubernetes node properties by address, system and scheduling and align expandable metadata counts.
 

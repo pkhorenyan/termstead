@@ -12,6 +12,7 @@ enum KubernetesKind: String, CaseIterable, Identifiable, Sendable {
     case jobs
     case cronJobs = "cronjobs"
     case services, ingresses
+    case secrets
     case configMaps = "configmaps"
     case persistentVolumeClaims = "persistentvolumeclaims"
     case nodes, events, namespaces, roles
@@ -35,7 +36,7 @@ enum KubernetesKind: String, CaseIterable, Identifiable, Sendable {
         ("Workloads", [.pods, .deployments, .replicaSets, .statefulSets, .daemonSets, .jobs, .cronJobs], "square.stack.3d.up"),
         ("Network", [.services, .ingresses, .ingressClasses, .endpointSlices, .networkPolicies], "network"),
         ("Storage", [.persistentVolumeClaims, .persistentVolumes, .storageClasses], "externaldrive"),
-        ("Configuration", [.configMaps, .resourceQuotas, .limitRanges, .horizontalPodAutoscalers,
+        ("Configuration", [.configMaps, .secrets, .resourceQuotas, .limitRanges, .horizontalPodAutoscalers,
                            .podDisruptionBudgets, .priorityClasses], "gearshape"),
         ("Access", [.serviceAccounts, .roles, .roleBindings, .clusterRoles, .clusterRoleBindings], "person.badge.key")
     ]
@@ -543,6 +544,10 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         case .ingresses:
             status = spec["ingressClassName"] as? String ?? "Ingress"
             detail = (spec["rules"] as? [Object] ?? []).compactMap { $0["host"] as? String }.joined(separator: ", ")
+        case .secrets:
+            status = item["type"] as? String ?? "Opaque"
+            let count = (item["data"] as? Object ?? [:]).count
+            detail = count == 1 ? "1 key" : "\(count) keys"
         case .configMaps:
             let count = (item["data"] as? Object ?? [:]).count + (item["binaryData"] as? Object ?? [:]).count
             status = "\(count) keys"
@@ -812,6 +817,10 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
                     addBackend(path["backend"] as? Object, path: host + (route.isEmpty ? "/" : route))
                 }
             }
+        case .secrets:
+            add("Type", status)
+            add("Keys", (item["data"] as? Object ?? [:]).count)
+            add("Immutable", item["immutable"] as? Bool == true ? "Yes" : "No")
         case .configMaps:
             add("Keys", (item["data"] as? Object)?.keys.sorted().joined(separator: ", "))
             add("Binary keys", (item["binaryData"] as? Object)?.keys.sorted().joined(separator: ", "))
@@ -1180,6 +1189,7 @@ extension KubernetesResource {
     }
 
     func manifest(_ data: Data) throws -> Manifest {
+        guard kind != .secrets else { throw KubernetesError.invalidTarget }
         guard data.count <= 4 * 1024 * 1024 else { throw KubernetesError.tooLarge }
         guard let item = try? JSONSerialization.jsonObject(with: data) as? Object,
               item["kind"] as? String == kind.singularTitle,
@@ -1201,7 +1211,7 @@ extension KubernetesResource {
     func manifestUpdate(_ data: Data, version: String) throws -> Data {
         guard data.count <= 4 * 1024 * 1024 else { throw KubernetesError.tooLarge }
         let apiVersion = kind.api == "/api/v1" ? "v1" : String(kind.api.dropFirst("/apis/".count))
-        guard kind != .events, let uid, !uid.isEmpty, !version.isEmpty,
+        guard kind != .events, kind != .secrets, let uid, !uid.isEmpty, !version.isEmpty,
               var item = try? JSONSerialization.jsonObject(with: data) as? Object,
               item["kind"] as? String == kind.singularTitle, item["apiVersion"] as? String == apiVersion,
               var metadata = item["metadata"] as? Object, metadata["name"] as? String == name,

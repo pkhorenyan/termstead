@@ -598,6 +598,7 @@ final class KubernetesClient: Sendable {
     }
 
     private func manifestPath(_ resource: KubernetesResource) throws -> String {
+        guard resource.kind != .secrets else { throw KubernetesError.invalidTarget }
         try validate(resource, container: nil)
         let scope = resource.kind.namespaced ? "/namespaces/\(resource.namespace)" : ""
         return "\(resource.kind.api)\(scope)/\(resource.kind.rawValue)/\(resource.name)"

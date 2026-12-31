@@ -3,6 +3,22 @@ import Testing
 @testable import Termstead
 
 struct KubernetesTests {
+    @Test func secretInventoryDoesNotExposePayloads() throws {
+        let data = Data("""
+        {"items":[{"kind":"Secret","apiVersion":"v1","metadata":{"name":"settings","namespace":"tools",
+          "uid":"a","resourceVersion":"1","annotations":{"note":"private"}},"type":"Opaque",
+          "data":{"hidden-key":"cHJpdmF0ZQ=="}}]}
+        """.utf8)
+        let secret = try #require(KubernetesResource.parseList(data, kind: .secrets).first)
+        #expect(secret.status == "Opaque")
+        #expect(secret.detail == "1 key")
+        #expect(secret.annotationKeys == ["note"])
+        #expect(!String(describing: secret).contains("hidden-key"))
+        #expect(!String(describing: secret).contains("cHJpdmF0ZQ=="))
+        #expect(throws: KubernetesError.invalidTarget) { try secret.manifest(data) }
+        #expect(throws: KubernetesError.manifestIdentity) { try secret.manifestUpdate(data, version: "1") }
+    }
+
     @Test func nodeMaintenanceAndDiagnostics() throws {
         let nodes = Data(#"{"items":[{"metadata":{"name":"n","uid":"node","resourceVersion":"4"},"spec":{}}]}"#.utf8)
         let node = try #require(KubernetesResource.parseList(nodes, kind: .nodes).first)

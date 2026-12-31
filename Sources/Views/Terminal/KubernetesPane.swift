@@ -368,10 +368,12 @@ struct KubernetesPane: View {
                     Button("Pods on this node") { model.showPods(on: resource.name) }
                 }
                 Spacer()
-                Button { model.showManifest(resource, theme: theme, mode: .view) } label: {
-                    Label("View YAML", systemImage: "doc.text")
+                if resource.kind != .secrets {
+                    Button { model.showManifest(resource, theme: theme, mode: .view) } label: {
+                        Label("View YAML", systemImage: "doc.text")
+                    }
                 }
-                if resource.kind != .events {
+                if resource.kind != .events && resource.kind != .secrets {
                     Button { model.showManifest(resource, theme: theme, mode: .edit) } label: {
                         Label("Edit YAML", systemImage: "pencil")
                     }
@@ -641,8 +643,10 @@ struct KubernetesPane: View {
     @ViewBuilder
     private func resourceMenu(_ resource: KubernetesResource) -> some View {
         Button("Details") { model.selected = resource }
-        Button("View YAML") { model.showManifest(resource, theme: theme, mode: .view) }
-        if resource.kind != .events {
+        if resource.kind != .secrets {
+            Button("View YAML") { model.showManifest(resource, theme: theme, mode: .view) }
+        }
+        if resource.kind != .events && resource.kind != .secrets {
             Button("Edit YAML…") { model.showManifest(resource, theme: theme, mode: .edit) }
         }
         if let target = resource.reference {
@@ -1453,7 +1457,8 @@ private extension KubernetesColumn {
         case (.detail, .events): "Event"
         case (.detail, .persistentVolumeClaims): "Capacity / Storage class"
         case (.detail, .configMaps): "Options"
-        case (.status, .services), (.status, .events): "Type"
+        case (.detail, .secrets): "Keys"
+        case (.status, .services), (.status, .events), (.status, .secrets): "Type"
         case (.status, .ingresses): "Class"
         case (.status, .configMaps): "Keys"
         default: rawValue

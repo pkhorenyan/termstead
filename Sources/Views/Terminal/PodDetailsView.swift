@@ -252,9 +252,7 @@ private struct ResourceMetadata: View {
         if !labels.isEmpty {
             MetadataGroup(title: "Labels", values: labels.keys.sorted().map { $0 + "=" + (labels[$0] ?? "") })
         }
-        if !annotations.isEmpty {
-            MetadataGroup(title: "Annotations", values: annotations)
-        }
+        MetadataGroup(title: "Annotations", values: annotations)
     }
 }
 

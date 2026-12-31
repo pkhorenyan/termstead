@@ -16,7 +16,7 @@ KINDS = {
     "poddisruptionbudgets": "PodDisruptionBudget", "priorityclasses": "PriorityClass",
     "serviceaccounts": "ServiceAccount", "roles": "Role", "rolebindings": "RoleBinding",
     "clusterroles": "ClusterRole", "clusterrolebindings": "ClusterRoleBinding",
-    "pods": "Pod", "services": "Service", "configmaps": "ConfigMap", "nodes": "Node", "events": "Event",
+    "pods": "Pod", "services": "Service", "configmaps": "ConfigMap", "secrets": "Secret", "nodes": "Node", "events": "Event",
     "persistentvolumeclaims": "PersistentVolumeClaim", "ingresses": "Ingress", "deployments": "Deployment",
     "replicasets": "ReplicaSet", "statefulsets": "StatefulSet", "daemonsets": "DaemonSet",
     "jobs": "Job", "cronjobs": "CronJob", "endpointslices": "EndpointSlice",
@@ -236,6 +236,10 @@ def resources(kind, namespace):
                               "backend": {"service": {"name": "collector", "port": {"name": "http"}}}})
                 spec["defaultBackend"] = {"service": {"name": "web", "port": {"number": 80}}}
             yield item(name, spec=spec)
+    elif kind == "secrets":
+        yield item("app-settings", type="Opaque", data={"username": "ZGVtbw==", "password": "ZGVtbw=="})
+        yield item("web-tls", type="kubernetes.io/tls", immutable=True, data={"tls.key": "", "tls.crt": ""})
+        yield item("empty", type="Opaque")
     elif kind == "configmaps":
         yield item("web-settings", data={"LOG_LEVEL": "info", "PORT": "8080"})
         yield item("region", immutable=True, data={"REGION": "lab-west"})
@@ -630,7 +634,7 @@ class API(BaseHTTPRequestHandler):
         elif kind in ("persistentvolumes", "storageclasses", "ingressclasses", "priorityclasses",
                       "clusterroles", "clusterrolebindings"):
             items = list(cluster_resources(kind))
-        elif kind in ("services", "ingresses", "configmaps", "persistentvolumeclaims", "resourcequotas",
+        elif kind in ("services", "ingresses", "configmaps", "secrets", "persistentvolumeclaims", "resourcequotas",
                       "limitranges", "networkpolicies", "horizontalpodautoscalers", "poddisruptionbudgets",
                       "serviceaccounts", "roles", "rolebindings"):
             items = [item for ns in selected for item in resources(kind, ns)]
