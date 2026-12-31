@@ -695,7 +695,7 @@ final class Connection: Identifiable {
         state = .running
         let environment = command.environment.map { "\($0.key)=\($0.value)" }
         terminalView.startProcess(executable: command.executable, args: command.arguments,
-                                  environment: environment, execName: "kubectl")
+                                  environment: environment, execName: URL(fileURLWithPath: command.executable).lastPathComponent)
         watchForExit(of: terminalView.process.shellPid)
     }
 

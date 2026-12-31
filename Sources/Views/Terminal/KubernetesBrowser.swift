@@ -253,7 +253,7 @@ final class KubernetesBrowser {
                     loading = false
                     return
                 }
-                let loaded = try await KubernetesClient.open(config: text)
+                let loaded = try await KubernetesClient.open(config: text, isLab: lab != nil)
                 guard !Task.isCancelled else { return }
                 client = loaded
                 if let initial = loaded.contexts.first(where: { $0.name == loaded.currentContext }) {

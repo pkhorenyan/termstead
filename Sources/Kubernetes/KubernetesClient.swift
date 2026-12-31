@@ -85,8 +85,31 @@ struct KubernetesLogDecoder {
 struct KubernetesCommand: Sendable {
     fileprivate let workspace: KubernetesWorkspace
     fileprivate let options: [String]
-    var executable: String { workspace.executable }
-    var arguments: [String] { ["--kubeconfig=\(workspace.config.path)"] + options }
+    fileprivate var simulatedShell = false
+    var executable: String { simulatedShell ? "/bin/sh" : workspace.executable }
+    var arguments: [String] {
+        simulatedShell ? options : ["--kubeconfig=\(workspace.config.path)"] + options
+    }
+
+    // Sample input is matched as text only. Never pass it to a local command interpreter.
+    fileprivate static let labShell = #"""
+    printf 'Simulated container shell · %s/%s · %s\nType help for available commands.\n' "$1" "$2" "$3"
+    while printf '%s:/app$ ' "$2" && IFS= read -r line; do
+        case "$line" in
+            help) printf 'hostname  pwd  whoami  ls  env  echo  clear  exit\n' ;;
+            hostname) printf '%s\n' "$2" ;;
+            pwd) printf '/app\n' ;;
+            whoami) printf 'app\n' ;;
+            ls) printf 'config.yaml  logs  server\n' ;;
+            env) printf 'NAMESPACE=%s\nHOSTNAME=%s\nCONTAINER=%s\n' "$1" "$2" "$3" ;;
+            echo\ *) printf '%s\n' "${line#echo }" ;;
+            clear) printf '\033[2J\033[H' ;;
+            exit) break ;;
+            '') ;;
+            *) printf 'Unsupported in the simulator. Type help.\n' ;;
+        esac
+    done
+    """#
     var environment: [String: String] {
         ["HOME": workspace.directory.path, "TMPDIR": workspace.directory.path,
          "KUBECTL_KUBERC": "false", "KUBERC": "off", "PATH": "/usr/bin:/bin",
@@ -240,10 +263,12 @@ private final class KubernetesWorkspace: Sendable {
 
 final class KubernetesClient: Sendable {
     private let workspace: KubernetesWorkspace
+    private let isLab: Bool
     let contexts: [KubernetesContext]
     let currentContext: String
 
-    private init(workspace: KubernetesWorkspace, contexts: [KubernetesContext], currentContext: String) {
+    private init(workspace: KubernetesWorkspace, contexts: [KubernetesContext], currentContext: String, isLab: Bool) {
+        self.isLab = isLab
         self.workspace = workspace
         self.contexts = contexts
         self.currentContext = currentContext
@@ -253,7 +278,7 @@ final class KubernetesClient: Sendable {
         try? FileManager.default.removeItem(at: KubernetesWorkspace.root)
     }
 
-    static func open(config: String) async throws -> KubernetesClient {
+    static func open(config: String, isLab: Bool = false) async throws -> KubernetesClient {
         let workspace = try await BlockingWork.run { try KubernetesWorkspace(text: config) }
         // Never flatten before validation. That would dereference local files from untrusted input.
         let command = KubernetesCommand(workspace: workspace, options: ["config", "view", "--raw", "-o=json"])
@@ -266,7 +291,8 @@ final class KubernetesClient: Sendable {
             try handle.truncate(atOffset: 0)
             try handle.write(contentsOf: data)
         }
-        return KubernetesClient(workspace: workspace, contexts: parsed.contexts, currentContext: parsed.currentContext)
+        return KubernetesClient(workspace: workspace, contexts: parsed.contexts,
+                                currentContext: parsed.currentContext, isLab: isLab)
     }
 
     static func parseConfiguration(_ data: Data) throws -> (contexts: [KubernetesContext], currentContext: String) {
@@ -675,6 +701,13 @@ final class KubernetesClient: Sendable {
                command: String = "/bin/sh") throws -> KubernetesCommand {
         guard pod.kind == .pods, !command.isEmpty, !command.utf8.contains(0) else { throw KubernetesError.invalidTarget }
         try validate(pod, container: container)
+        if isLab {
+            guard contexts.contains(where: { $0.name == context }) else { throw KubernetesError.invalidTarget }
+            return KubernetesCommand(workspace: workspace,
+                                     options: ["-c", KubernetesCommand.labShell, "lab-shell",
+                                               pod.namespace, pod.name, container ?? "default"],
+                                     simulatedShell: true)
+        }
         var options = ["exec", "--namespace=\(pod.namespace)", "-it", pod.name]
         if let container { options.append("--container=\(container)") }
         return try self.command(options + ["--", command], context: context)

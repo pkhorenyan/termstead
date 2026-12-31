@@ -9,6 +9,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Open a simulated container shell in the Kubernetes sample session.
 - Browse Kubernetes Secrets by namespace, type, age and key count without displaying their contents.
 
 - Add Kubernetes node diagnostics, Cordon, Uncordon, Drain and Deployment revision comparison and rollback.

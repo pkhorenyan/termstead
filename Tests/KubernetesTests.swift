@@ -186,6 +186,28 @@ struct KubernetesTests {
     ]}
     """.utf8)
 
+    @Test func labShellTreatsInputAsLiteralText() async throws {
+        let client = try await KubernetesClient.open(config: config, isLab: true)
+        let pod = try #require(KubernetesResource.parseList(pods, kind: .pods).last)
+        let shell = try client.shell(pod: pod, context: "--south", container: "metrics")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: shell.executable)
+        process.arguments = shell.arguments
+        process.environment = shell.environment
+        let input = Pipe()
+        let output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        try process.run()
+        try input.fileHandleForWriting.write(contentsOf: Data("hostname\necho $HOME\nls /\nexit\n".utf8))
+        try input.fileHandleForWriting.close()
+        let result = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        #expect(result.contains("tools/api · metrics"))
+        #expect(result.contains("api:/app$ api\n"))
+        #expect(result.contains("$HOME\n"))
+        #expect(result.contains("Unsupported in the simulator"))
+    }
+
     @Test func localValidationPreservesContextSelectionAndProtectsCredentials() async throws {
         let client = try await KubernetesClient.open(config: config)
         #expect(client.currentContext == "--south")

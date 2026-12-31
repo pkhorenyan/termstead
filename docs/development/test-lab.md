@@ -102,7 +102,8 @@ Run `python3 TestLab/kubernetes.py` and open the sample session
 `lab-kubernetes`. The loopback fixture serves namespaces, pods, services and
 logs, pod details, events and metrics. Switch between the two sample contexts
 in the K8S sidebar and choose All namespaces to
-check the namespace column. Use a real test cluster for exec and port forwarding.
+check the namespace column. Shell opens a simulator in this session. Type
+`help` for available commands. Use a real test cluster for exec and port forwarding.
 In `tools`, open `api-00/app`, `api-03/proxy` or `collector-00/app` for long
 log samples. Filter the API requests by `WARN` or `status=503`.
 Open the `api` Ingress and follow `/collect` to the `collector` Service.
