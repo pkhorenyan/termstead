@@ -64,6 +64,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Show a waiting status for quiet Kubernetes log streams after checking the pod.
+
 - Retry transient Kubernetes namespace lookups and distinguish network, DNS and certificate failures.
 
 - Keep the active pod highlighted when opening its logs from Kubernetes details.

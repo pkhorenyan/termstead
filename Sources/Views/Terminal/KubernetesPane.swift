@@ -1445,6 +1445,8 @@ private struct KubernetesLogs: View {
                 if tab.live {
                     while !Task.isCancelled {
                         let stream = try await client.followLogs(pod: tab.pod, context: context, container: tab.container)
+                        guard !Task.isCancelled else { return }
+                        tab.message = "Waiting for log output…"
                         var firstChunk = true
                         for try await chunk in stream {
                             guard !Task.isCancelled else { return }
