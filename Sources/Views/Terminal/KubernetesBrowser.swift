@@ -227,6 +227,12 @@ final class KubernetesBrowser {
     var portPod: KubernetesResource?
     var selected: KubernetesResource?
 
+    // The active log tab keeps its pod highlighted while the inspector is closed.
+    var highlightedResourceID: String? {
+        if let selected { return selected.id }
+        return kind == .pods ? activeLog?.pod.id : nil
+    }
+
     func dismissTopPanel() -> Bool {
         if maintenance != nil { dismissMaintenance() }
         else if pendingPodDeletion != nil { pendingPodDeletion = nil }

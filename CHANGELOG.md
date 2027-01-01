@@ -64,6 +64,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Keep the active pod highlighted when opening its logs from Kubernetes details.
+
 - Refresh Kubernetes namespaces from the toolbar or namespace menu and show lookup errors.
 
 - Open logs for failed Kubernetes init and ephemeral containers.

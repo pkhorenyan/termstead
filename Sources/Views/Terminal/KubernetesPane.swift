@@ -599,7 +599,7 @@ struct KubernetesPane: View {
     }
 
     private func tableRow(_ resource: KubernetesResource?, visible: [KubernetesResource]) -> some View {
-        let selected = resource != nil && model.selected == resource
+        let selected = resource != nil && model.highlightedResourceID == resource?.id
         return HStack(spacing: 8) {
             checkbox(resource, visible: visible)
             if let resource {
