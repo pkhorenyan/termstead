@@ -681,12 +681,12 @@ final class Connection: Identifiable {
     @ObservationIgnored private(set) var kubernetesShell: KubernetesCommand?
     @ObservationIgnored var kubernetesParentID: UUID?
 
-    func startKubernetes(lab: String?) {
+    func startKubernetes(lab: String?, config: String? = nil) {
         let browser = KubernetesBrowser()
         kubernetes = browser
         guard let sessionIdentity else { return }
         let account = SessionKind.kubeconfigAccount(sessionIdentity)
-        browser.open(account: account, keychain: keychain, lab: lab)
+        browser.open(account: account, keychain: keychain, lab: lab, config: config)
     }
 
     func startKubernetesShell(_ command: KubernetesCommand) {

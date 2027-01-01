@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import Security
 import Testing
 @testable import Termstead
 
@@ -10,6 +11,23 @@ struct KubernetesTests {
             .first(where: FileManager.default.isExecutableFile(atPath:)),
             "Install the Kubernetes test dependency with brew install kubectl.")
         return URL(fileURLWithPath: path)
+    }
+
+    @Test func firstConnectionUsesValidatedConfigEvenWhenKeychainReadFails() throws {
+        struct Unavailable: SessionSecretStore {
+            func readSecret(_ account: String) throws -> String? {
+                throw KeychainStore.AccessError(status: errSecInteractionNotAllowed)
+            }
+            func insertSecret(_ secret: String, account: String) throws {}
+            func removeSecret(_ account: String) throws {}
+        }
+        let account = SessionKind.kubeconfigAccount(UUID())
+        let loaded = try KubernetesBrowser.loadConfig(account: account, keychain: Unavailable(),
+                                                      lab: nil, config: config)
+        #expect(loaded == config)
+        #expect(throws: KeychainStore.AccessError.self) {
+            try KubernetesBrowser.loadConfig(account: account, keychain: Unavailable(), lab: nil, config: nil)
+        }
     }
 
     @Test func missingKubectlDoesNotMasqueradeAsInvalidConfig() async {

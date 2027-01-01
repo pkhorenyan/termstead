@@ -269,21 +269,31 @@ final class KubernetesBrowser {
     }
 
     private(set) var needsKubectl = false
-    @ObservationIgnored private var pendingOpen: (account: String, keychain: KeychainStore, lab: String?)?
+    @ObservationIgnored private var pendingOpen: (account: String, keychain: KeychainStore, lab: String?, config: String?)?
+
+    nonisolated static func loadConfig(account: String, keychain: any SessionSecretStore,
+                                       lab: String?, config: String?) throws -> String? {
+        try lab ?? config ?? keychain.readSecret(account)
+    }
 
     func resumeAfterSetup() {
         guard needsKubectl, let pendingOpen else { return }
-        open(account: pendingOpen.account, keychain: pendingOpen.keychain, lab: pendingOpen.lab)
+        open(account: pendingOpen.account, keychain: pendingOpen.keychain, lab: pendingOpen.lab,
+             config: pendingOpen.config)
     }
 
-    func open(account: String, keychain: KeychainStore, lab: String?) {
+    func open(account: String, keychain: KeychainStore, lab: String?, config: String? = nil) {
         pendingOpen = nil
         needsKubectl = false
         error = nil
         loading = true
         request = Task {
             do {
-                guard let text = try await BlockingWork.run({ lab ?? keychain.secret(for: account) }) else {
+                let text = try await BlockingWork.run {
+                    try Self.loadConfig(account: account, keychain: keychain, lab: lab, config: config)
+                }
+                guard !Task.isCancelled else { return }
+                guard let text else {
                     error = "No kubeconfig found. Open Session Settings and choose a file."
                     loading = false
                     return
@@ -298,7 +308,9 @@ final class KubernetesBrowser {
                 guard !Task.isCancelled else { return }
                 if error as? KubernetesError == .unavailable {
                     needsKubectl = true
-                    pendingOpen = (account, keychain, lab)
+                    pendingOpen = (account, keychain, lab, config)
+                } else if error is KeychainStore.AccessError {
+                    self.error = "Could not read the kubeconfig from Keychain. " + error.localizedDescription
                 } else {
                     self.error = error.localizedDescription
                 }

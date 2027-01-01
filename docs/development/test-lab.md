@@ -114,7 +114,9 @@ Open the `api` Ingress and follow `/collect` to the `collector` Service.
 Its EndpointSlice includes the unready `collector-11` pod.
 
 The session form validates a self-contained kubeconfig locally before saving
-it in Keychain under the session UUID. The browser uses a private temporary
+it in Keychain under the session UUID. Save & connect uses the validated
+text for the first connection. Later connections read the saved configuration
+from Keychain. The browser uses a private temporary
 copy with the selected kubectl and calls Kubernetes API paths via `get --raw`.
 Each workspace holds a directory lock. Closing a cluster stops its requests
 and forwards. An open shell keeps the workspace available until its tab closes.

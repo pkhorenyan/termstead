@@ -1505,8 +1505,14 @@ struct SessionSheet: View {
             kind = session.kind
             if session.kind == .kubernetes, let id = session.persistentID {
                 kubeconfigSource = session.kubeconfigSource ?? .file
-                let saved = SessionStore.kubeconfigForLab(session) ??
-                    KeychainStore.shared.secret(for: SessionKind.kubeconfigAccount(id)) ?? ""
+                let saved: String
+                do {
+                    saved = try SessionStore.kubeconfigForLab(session) ??
+                        KeychainStore.shared.readSecret(SessionKind.kubeconfigAccount(id)) ?? ""
+                } catch {
+                    saved = ""
+                    kubeError = "Could not read the kubeconfig from Keychain. " + error.localizedDescription
+                }
                 if kubeconfigSource == .file {
                     fileConfig = saved
                     kubeconfigFileName = saved.isEmpty ? nil : session.kubeconfigFileName
@@ -1770,10 +1776,13 @@ struct SessionSheet: View {
         // Use the form value for this login even if Keychain just saved it.
         let oneTimePassword = kind.usesSSHAuthentication && !vaultEnabled && authMode == .password &&
             !password.isEmpty ? password : nil
+        let oneTimeKubeconfig = kind == .kubernetes ? kubeconfig : nil
         if isEditing {
-            connectionStore.reconnect(sessionID: savedID, in: sessionStore, oneTimePassword: oneTimePassword)
+            connectionStore.reconnect(sessionID: savedID, in: sessionStore, oneTimePassword: oneTimePassword,
+                                      oneTimeKubeconfig: oneTimeKubeconfig)
         } else {
-            connectionStore.connect(sessionID: savedID, in: sessionStore, newTab: true, oneTimePassword: oneTimePassword)
+            connectionStore.connect(sessionID: savedID, in: sessionStore, newTab: true,
+                                    oneTimePassword: oneTimePassword, oneTimeKubeconfig: oneTimeKubeconfig)
         }
     }
 

@@ -78,6 +78,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Use the validated kubeconfig for Save & connect and report Keychain access errors separately from missing configurations.
+
 - Stop Kubernetes Overview requests early when the API server is unreachable and show the connection error.
 
 - Keep the last selected Kubernetes pod highlighted when dismissing details with Escape.
