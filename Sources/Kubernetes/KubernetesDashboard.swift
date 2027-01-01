@@ -29,13 +29,16 @@ struct KubernetesDashboard: Sendable {
     let memory: Usage
     let workloads: [KubernetesKind: Int]
     let warnings: [KubernetesResource]?
+    let connectionError: KubernetesError?
     var hasData: Bool {
         nodes != nil || pods != nil || warnings != nil || !workloads.isEmpty || cpu.used != nil || memory.used != nil
     }
 
     private typealias Object = [String: Any]
 
-    init(nodes: Data?, metrics: Data?, pods: Data?, events: Data?, workloads: [KubernetesKind: Int]) {
+    init(nodes: Data?, metrics: Data?, pods: Data?, events: Data?, workloads: [KubernetesKind: Int],
+         connectionError: KubernetesError? = nil) {
+        self.connectionError = connectionError
         self.workloads = workloads
         warnings = events.flatMap { try? KubernetesResource.warnings($0) }
         self.pods = pods.flatMap { try? KubernetesResource.items($0) }.map { Self.health($0, pods: true) }

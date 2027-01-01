@@ -575,29 +575,51 @@ final class KubernetesClient: Sendable {
         var lists: [KubernetesKind: Data] = [:]
         var workloads: [KubernetesKind: Int] = [:]
         // Each request starts a kubectl process. Bound the fan-out while keeping RBAC failures independent.
-        await withTaskGroup(of: (KubernetesKind, Data?).self) { group in
+        let connectionError = await withTaskGroup(of: (KubernetesKind, Result<Data, KubernetesError>).self) { group -> KubernetesError? in
             var requests = ([.nodes, .pods, .events] + KubernetesDashboard.workloadKinds).makeIterator()
             func enqueue() {
                 guard !Task.isCancelled, let kind = requests.next() else { return }
                 group.addTask {
                     let filter = kind == .events ? "?fieldSelector=type%3DWarning" : ""
-                    let data = try? await self.list("\(kind.api)/\(kind.rawValue)\(filter)", context: context, timeout: 5)
-                    return (kind, data)
+                    do {
+                        let data = try await self.list("\(kind.api)/\(kind.rawValue)\(filter)", context: context, timeout: 5)
+                        return (kind, .success(data))
+                    } catch {
+                        return (kind, .failure(error as? KubernetesError ?? .requestFailed))
+                    }
                 }
             }
+            // Check the first wave before scheduling more requests to an unreachable server.
             for _ in 0..<3 { enqueue() }
+            var initialErrors: [KubernetesError] = []
+            var completed = 0
             while let (kind, result) = await group.next() {
-                enqueue()
-                guard let result else { continue }
+                completed += 1
+                if completed <= 3 {
+                    if case .failure(let error) = result { initialErrors.append(error) }
+                    if completed == 3 {
+                        if let error = initialErrors.first, initialErrors.count == 3,
+                           initialErrors.allSatisfy({ $0 == error }),
+                           [.connectionTimeout, .connectionRefused, .networkUnavailable, .dnsError,
+                            .certificateError, .unauthorized].contains(error) {
+                            return error
+                        }
+                        for _ in 0..<3 { enqueue() }
+                    }
+                } else {
+                    enqueue()
+                }
+                guard case .success(let result) = result else { continue }
                 if KubernetesDashboard.workloadKinds.contains(kind) {
                     workloads[kind] = try? KubernetesResource.items(result).count
                 } else {
                     lists[kind] = result
                 }
             }
+            return nil
         }
         return await KubernetesDashboard(nodes: lists[.nodes], metrics: metrics, pods: lists[.pods],
-                                         events: lists[.events], workloads: workloads)
+                                         events: lists[.events], workloads: workloads, connectionError: connectionError)
     }
 
     func watchPods(context: String, namespace: String?) throws -> AsyncThrowingStream<String, any Error> {

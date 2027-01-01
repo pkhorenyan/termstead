@@ -64,6 +64,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Stop Kubernetes Overview requests early when the API server is unreachable and show the connection error.
+
 - Keep the last selected Kubernetes pod highlighted when dismissing details with Escape.
 - Explain missing container logs when a pod is unscheduled, a container is waiting or a node cannot supply logs.
 
