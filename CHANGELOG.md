@@ -9,8 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Choose a trusted local kubectl or download a verified copy on first use
-  in Kubernetes sessions. The source picker groups symlinks to the same
+- Kubernetes sessions require a local kubectl installation. Choose it on
+  first use. The source picker groups symlinks to the same
   executable and shows the selected path. Manage it in Settings → Kubernetes.
 
 - Open a simulated container shell in the Kubernetes sample session.

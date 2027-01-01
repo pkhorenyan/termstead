@@ -13,7 +13,7 @@ enum KubernetesError: String, LocalizedError {
     case invalidYAML = "Invalid YAML. Check indentation and use a single resource."
     case manifestIdentity = "Keep the original kind, API version, name, namespace, UID and resource version."
     case logOverflow = "Live logs stopped because the stream exceeded the buffer. Refresh to see the latest lines."
-    case unavailable = "Install or choose a working kubectl in Kubernetes settings."
+    case unavailable = "Kubernetes requires kubectl on this Mac. Choose a local executable in Settings → Kubernetes."
     case invalidConfig = "Invalid kubeconfig. Check the clusters, users and contexts."
     case insecureServer = "Use an HTTPS API server. Plain HTTP is allowed only on localhost."
     case externalFiles = "Use a self-contained kubeconfig with embedded certificates, keys and tokens."
@@ -314,10 +314,12 @@ private final class KubernetesWorkspace: Sendable {
 
     private static let registry = OSAllocatedUnfairLock(initialState: Registry())
 
-    init(text: String, tool: KubectlManager.Selection) throws {
-        let destination = tool.managed ? directory.appendingPathComponent("kubectl") : tool.file
-        executable = destination.path
+    init(text: String, tool: URL) throws {
+        executable = tool.path
         guard text.utf8.count <= 8 * 1024 * 1024 else { throw KubernetesError.tooLarge }
+        // Validate the selected local tool before creating any credential files.
+        do { _ = try KubectlManager.probe(tool) }
+        catch { throw KubernetesError.unavailable }
         let data = Data(text.utf8)
         try Self.registry.withLock { registry in
             guard !registry.quitting else { throw CancellationError() }
@@ -333,13 +335,6 @@ private final class KubernetesWorkspace: Sendable {
                 throw CocoaError(.fileWriteUnknown)
             }
             registry.entries[directory] = Entry(lock: descriptor)
-        }
-        // Keep disk I/O, hashing and the version probe outside the registry lock.
-        do {
-            try tool.prepare(at: destination)
-        } catch {
-            Self.registry.withLock { $0.close(directory, force: true) }
-            throw error
         }
     }
 
@@ -440,9 +435,10 @@ final class KubernetesClient: Sendable {
     static func shutdown() { KubernetesWorkspace.shutdown() }
 
     static func open(config: String, isLab: Bool = false, executable: URL? = nil) async throws -> KubernetesClient {
-        let tool: KubectlManager.Selection
-        if let executable { tool = .init(file: executable, managed: false) }
-        else { tool = await KubectlManager.shared.selection }
+        let tool: URL
+        if let executable { tool = executable }
+        else if let path = await KubectlManager.shared.path { tool = URL(fileURLWithPath: path) }
+        else { throw KubernetesError.unavailable }
         try Task.checkCancellation()
         let workspace = try await BlockingWork.run { try KubernetesWorkspace(text: config, tool: tool) }
         // Never flatten before validation. That would dereference local files from untrusted input.

@@ -19,17 +19,7 @@ struct KubernetesTests {
         }
     }
 
-    @Test func kubectlDigestVerificationRejectsChangedContent() throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: file) }
-        let hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        try Data("abc".utf8).write(to: file)
-        try KubectlManager.verify(file, sha256: hash)
-        try Data("abcd".utf8).write(to: file)
-        #expect(throws: (any Error).self) { try KubectlManager.verify(file, sha256: hash) }
-    }
-
-    @Test @MainActor func kubectlSelectionAndRemovalAreIsolated() async throws {
+    @Test @MainActor func kubectlRequiresExplicitSelectionAndHandlesMissingFiles() async throws {
         let name = "KubectlTests." + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
@@ -42,7 +32,7 @@ struct KubernetesTests {
         }
         defer { try? FileManager.default.removeItem(at: external) }
         let system = external.path
-        let manager = KubectlManager(defaults: defaults, managedFile: file, candidates: [system])
+        let manager = KubectlManager(defaults: defaults, candidates: [system])
         func settle(_ tool: KubectlManager) async throws {
             for _ in 0..<500 where tool.busy { try await Task.sleep(for: .milliseconds(20)) }
             try #require(!tool.busy)
@@ -51,6 +41,7 @@ struct KubernetesTests {
         try await settle(manager)
         #expect(manager.installations.contains { $0.path == system })
         #expect(!manager.ready)
+        #expect(manager.path == nil)
         manager.useSystem(system)
         try await settle(manager)
         try #require(manager.ready)
@@ -60,17 +51,11 @@ struct KubernetesTests {
         try await settle(manager)
         #expect(manager.source == .system)
         #expect(manager.error != nil)
-        try Data("unverified".utf8).write(to: file)
-        let restored = KubectlManager(defaults: defaults, managedFile: file, candidates: [system])
+        let restored = KubectlManager(defaults: defaults, candidates: [system])
         restored.refresh()
         try await settle(restored)
         #expect(restored.ready)
         #expect(restored.source == .system)
-        restored.remove()
-        try await settle(restored)
-        #expect(!FileManager.default.fileExists(atPath: file.path))
-        #expect(restored.ready)
-        #expect(FileManager.default.isExecutableFile(atPath: system))
         restored.useCustom(system)
         try await settle(restored)
         #expect(restored.source == .custom)
@@ -101,11 +86,19 @@ struct KubernetesTests {
         #expect(KubectlManager.discover(paths, preferred: alias.path).map(\.path) == [alias.path, other.path])
     }
 
-    @Test func managedSessionRejectsAnUnverifiedExecutable() throws {
-        let target = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: target) }
-        let tool = KubectlManager.Selection(file: URL(fileURLWithPath: "/usr/bin/true"), managed: true)
-        #expect(throws: KubernetesError.unavailable) { try tool.prepare(at: target) }
+    @Test @MainActor func obsoleteManagedChoiceRequiresLocalConfirmation() async throws {
+        let name = "KubectlTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(["source": "managed", "path": "/usr/bin/true"], forKey: "kubectl.selection")
+        let manager = KubectlManager(defaults: defaults, candidates: [])
+        manager.refresh()
+        for _ in 0..<100 where manager.busy { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!manager.busy)
+        #expect(manager.path == nil)
+        #expect(manager.installations.isEmpty)
+        #expect(!manager.ready)
+        #expect(manager.error == nil)
     }
 
     @Test func workspaceCleanupSkipsActiveAndUnrelatedDirectories() throws {
