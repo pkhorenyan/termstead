@@ -21,6 +21,8 @@ enum KubernetesError: String, LocalizedError {
     case invalidTarget = "Invalid Kubernetes context, namespace, resource or container."
     case invalidPort = "Choose a pod or service and ports between 1 and 65535."
     case requestFailed = "Kubernetes request failed. Check the connection, certificates and access permissions."
+    case containerWaiting = "The container has not started yet. Check pod events for the reason."
+    case noPreviousLogs = "There is no previous container run to show."
     case networkUnavailable = "API server unreachable. Check VPN and Local Network access for Termstead."
     case connectionRefused = "API server refused the connection. Check the server address and port."
     case connectionTimeout = "API server timed out. Check the network connection and VPN."
@@ -49,6 +51,8 @@ enum KubernetesError: String, LocalizedError {
         if message.localizedCaseInsensitiveContains("disruption budget") ||
             message.localizedCaseInsensitiveContains("PodDisruptionBudget") { return .disruptionBudget }
         if message.contains("(TooManyRequests)") { return .throttled }
+        if message.contains("(BadRequest)") && message.contains("waiting to start") { return .containerWaiting }
+        if message.contains("(BadRequest)") && message.contains("previous terminated container") { return .noPreviousLogs }
         if message.contains("(Conflict)") || message.contains("(Invalid)") || message.contains("The request is invalid")
             || message.contains("(AlreadyExists)") || message.contains("(BadRequest)") {
             return .updateRejected

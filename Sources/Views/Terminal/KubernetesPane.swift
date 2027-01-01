@@ -599,7 +599,11 @@ struct KubernetesPane: View {
                             LazyVStack(spacing: 0) {
                                 tableRow(nil, visible: rows)
                                 ForEach(rows) { resource in
-                                    tableRow(resource, visible: rows)
+                                    ResourceRow(resource: resource, selected: model.highlightedResourceID == resource.id,
+                                                checked: model.checkedResources.contains(resource.id), widths: widths) {
+                                        tableRow(resource, visible: rows)
+                                    }
+                                    .equatable()
                                         .id(resource.id)
                                 }
                                 if model.selected != nil {
@@ -650,13 +654,8 @@ struct KubernetesPane: View {
                 fields(nil)
             }
             if let resource {
-                Menu {
-                    resourceMenu(resource)
-                } label: {
-                    Image(systemName: "ellipsis").frame(width: 22, height: 24)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
+                ResourceMenuButton { resourceMenu(resource) }
+                    .frame(width: 22, height: 24)
                 .modifier(TitlebarHover(theme: theme, width: nil, height: nil))
                 .fixedSize()
                 .help(model.kind.singularTitle + " actions")
@@ -667,95 +666,89 @@ struct KubernetesPane: View {
         }
         .padding(.horizontal, 8)
         .contentShape(Rectangle())
-        .contextMenu {
-            if let resource { resourceMenu(resource) }
+        .overlay {
+            if let resource {
+                ResourceContextMenu { resourceMenu(resource) }
+            }
         }
         .frame(height: resource == nil ? 40 : 35)
         .modifier(ResourceRowHighlight(selected: selected, kind: resource?.kind))
         .overlay(alignment: .bottom) { Divider1(theme.border) }
     }
 
-    @ViewBuilder
-    private func resourceMenu(_ resource: KubernetesResource) -> some View {
-        Button("Details") { model.selected = resource }
+    private func resourceMenu(_ resource: KubernetesResource) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addAction("Details") { model.selected = resource }
         if resource.kind != .secrets {
-            Button(resource.kind == .events ? "View YAML" : "Edit YAML") {
+            menu.addAction(resource.kind == .events ? "View YAML" : "Edit YAML") {
                 model.showManifest(resource, theme: theme)
             }
         }
         if let target = resource.reference {
-            Button("Open " + target.kind.singularTitle) { openReference(target, from: resource) }
+            menu.addAction("Open " + target.kind.singularTitle) { openReference(target, from: resource) }
         }
         if resource.kind.isController {
-            Divider()
-            controllerChildren(resource)
+            menu.addItem(.separator())
+            let kind: KubernetesKind = resource.kind == .cronJobs ? .jobs : .pods
+            menu.addAction(kind.title) { model.showChildren(of: resource, kind: kind) }
             if let owner = resource.owner {
-                Button("Open " + owner.kind.singularTitle) {
+                menu.addAction("Open " + owner.kind.singularTitle) {
                     model.openRelated(owner.kind, name: owner.name, namespace: resource.namespace, uid: owner.uid)
                 }
             }
-        }
-        if resource.kind == .deployments {
-            Button("ReplicaSets") { model.showChildren(of: resource, kind: .replicaSets) }
-        }
-        if resource.kind.isController {
-            workloadActions(resource)
+            if resource.kind == .deployments {
+                menu.addAction("ReplicaSets") { model.showChildren(of: resource, kind: .replicaSets) }
+            }
+            for action in resource.workloadActions {
+                menu.addAction(action.title + "…", enabled: !model.updatingWorkload) {
+                    model.workloadChange = .init(resource: resource, action: action)
+                }
+            }
         }
         if resource.kind == .services {
-            Divider()
-            Button("Forward Port…") { model.portPod = resource }
+            menu.addItem(.separator())
+            menu.addAction("Forward Port…") { model.portPod = resource }
         }
         if resource.kind == .nodes {
-            Button("Pods on this node") { model.showPods(on: resource.name) }
-            nodeActions(resource)
+            menu.addAction("Pods on this node") { model.showPods(on: resource.name) }
+            let enabled = resource.canManageNode && !model.maintenanceRunning
+            menu.addAction(resource.unschedulable ? "Uncordon…" : "Cordon…", enabled: enabled) {
+                model.maintenance = .cordon(resource)
+            }
+            menu.addAction("Drain…", enabled: enabled) { model.maintenance = .drain(resource) }
         }
         if let target = resource.podTarget {
-            Button("Open Pod") { model.openPod(target) }
+            menu.addAction("Open Pod") { model.openPod(target) }
         }
         if resource.kind == .pods {
-            Divider()
-            if resource.containers.count > 1 {
-                Menu("Logs") {
-                    ForEach(resource.containers, id: \.self) { name in
-                        Button(name) { openLogs(resource, name) }
-                    }
-                }
-                Menu("Shell") {
-                    ForEach(resource.containers, id: \.self) { name in
-                        Button(name) { openPodShell(model, resource, container: name, openShell: openShell) }
-                    }
-                }
-            } else {
-                Button("Logs") { openLogs(resource, resource.containers.first) }
-                Button("Shell") { openPodShell(model, resource, container: resource.containers.first, openShell: openShell) }
+            menu.addItem(.separator())
+            menu.addContainers("Logs", names: resource.containers) { openLogs(resource, $0) }
+            menu.addContainers("Shell", names: resource.containers) {
+                openPodShell(model, resource, container: $0, openShell: openShell)
             }
-            Button("Forward Port…") { model.portPod = resource }
+            menu.addAction("Forward Port…") { model.portPod = resource }
             if let owner = resource.owner {
-                Button("Open " + owner.kind.singularTitle) {
+                menu.addAction("Open " + owner.kind.singularTitle) {
                     model.openRelated(owner.kind, name: owner.name, namespace: resource.namespace, uid: owner.uid)
                 }
             }
             if !resource.node.isEmpty {
-                Button("Open Node") { model.openRelated(.nodes, name: resource.node, namespace: nil) }
+                menu.addAction("Open Node") { model.openRelated(.nodes, name: resource.node, namespace: nil) }
             }
-            podActions(resource)
-        }
-    }
-
-    @ViewBuilder
-    private func podActions(_ pod: KubernetesResource) -> some View {
-        if pod.previousContainers.count == 1, let name = pod.previousContainers.first {
-            Button("Previous Logs · " + name) { openLogs(pod, name, previous: true) }
-        } else if !pod.previousContainers.isEmpty {
-            Menu("Previous Logs") {
-                ForEach(pod.previousContainers, id: \.self) { name in
-                    Button(name) { openLogs(pod, name, previous: true) }
+            if let name = resource.previousContainers.first, resource.previousContainers.count == 1 {
+                menu.addAction("Previous Logs · " + name) { openLogs(resource, name, previous: true) }
+            } else if !resource.previousContainers.isEmpty {
+                menu.addContainers("Previous Logs", names: resource.previousContainers) {
+                    openLogs(resource, $0, previous: true)
                 }
             }
+            menu.addItem(.separator())
+            menu.addAction("Delete Pod…", enabled: resource.canDeletePod && !model.deletingPod) {
+                model.pendingPodDeletion = resource
+            }
         }
-        Divider()
-        Button("Delete Pod…", role: .destructive) { model.pendingPodDeletion = pod }
-            .disabled(!pod.canDeletePod || model.deletingPod)
+        return menu
     }
 
     private func checkbox(_ resource: KubernetesResource?, visible: [KubernetesResource]) -> some View {
@@ -924,6 +917,92 @@ struct KubernetesPane: View {
         return Text(text).help(text)
     }
 
+}
+
+private struct ResourceRow<Content: View>: View, Equatable {
+    let resource: KubernetesResource
+    let selected: Bool
+    let checked: Bool
+    let widths: [KubernetesColumn: CGFloat]
+    let content: () -> Content
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.resource == rhs.resource && lhs.selected == rhs.selected &&
+            lhs.checked == rhs.checked && lhs.widths == rhs.widths
+    }
+
+    var body: some View { content() }
+}
+
+private final class ResourceMenuItem: NSMenuItem {
+    var handler: (() -> Void)?
+    @objc func performAction() { handler?() }
+}
+
+private extension NSMenu {
+    func addAction(_ title: String, enabled: Bool = true, action: @escaping () -> Void) {
+        let item = ResourceMenuItem(title: title, action: #selector(ResourceMenuItem.performAction), keyEquivalent: "")
+        item.target = item
+        item.handler = action
+        item.isEnabled = enabled
+        addItem(item)
+    }
+
+    func addContainers(_ title: String, names: [String], action: @escaping (String?) -> Void) {
+        if names.count < 2 {
+            addAction(title) { action(names.first) }
+            return
+        }
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        for name in names { submenu.addAction(name) { action(name) } }
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = submenu
+        addItem(item)
+    }
+}
+
+private struct ResourceMenuButton: NSViewRepresentable {
+    let menu: () -> NSMenu
+
+    func makeNSView(context: Context) -> Button {
+        let button = Button()
+        button.isBordered = false
+        button.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)
+        button.target = button
+        button.action = #selector(Button.openMenu)
+        return button
+    }
+
+    func updateNSView(_ button: Button, context: Context) {
+        button.makeMenu = menu
+    }
+
+    final class Button: NSButton {
+        var makeMenu: (() -> NSMenu)?
+        @objc func openMenu() {
+            makeMenu?().popUp(positioning: nil, at: NSPoint(x: 0, y: isFlipped ? bounds.maxY : 0), in: self)
+        }
+    }
+}
+
+private struct ResourceContextMenu: NSViewRepresentable {
+    let menu: () -> NSMenu
+
+    func makeNSView(context: Context) -> Target { Target() }
+    func updateNSView(_ target: Target, context: Context) { target.makeMenu = menu }
+
+    final class Target: NSView {
+        var makeMenu: (() -> NSMenu)?
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let event = NSApp.currentEvent,
+                  event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+            else { return nil }
+            return super.hitTest(point)
+        }
+
+        override func menu(for event: NSEvent) -> NSMenu? { makeMenu?() }
+    }
 }
 
 private struct ResourceRowHighlight: ViewModifier {
@@ -1560,7 +1639,11 @@ private struct KubernetesLogs: View {
                 guard !Task.isCancelled else { return }
                 if error as? KubernetesError == .replacedPod { tab.text = "" }
                 tab.failed = true
-                tab.message = error.localizedDescription
+                if error as? KubernetesError == .containerWaiting, tab.pod.status == "ImagePullBackOff" {
+                    tab.message = "ImagePullBackOff · Kubernetes could not pull the image. See pod events."
+                } else {
+                    tab.message = error.localizedDescription
+                }
             }
         }
     }

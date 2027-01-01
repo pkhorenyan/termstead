@@ -29,6 +29,9 @@ struct KubernetesDashboard: Sendable {
     let memory: Usage
     let workloads: [KubernetesKind: Int]
     let warnings: [KubernetesResource]?
+    var hasData: Bool {
+        nodes != nil || pods != nil || warnings != nil || !workloads.isEmpty || cpu.used != nil || memory.used != nil
+    }
 
     private typealias Object = [String: Any]
 

@@ -1135,6 +1135,20 @@ struct KubernetesTests {
         }
     }
 
+    @Test func waitingContainersAndMissingPreviousLogsHaveSpecificErrors() {
+        let waiting = "Error from server (BadRequest): container is waiting to start: image pull failed"
+        #expect(KubernetesError.requestError(waiting) == .containerWaiting)
+        #expect(KubernetesError.requestError("Error from server (BadRequest): previous terminated container not found") == .noPreviousLogs)
+        #expect(KubernetesError.requestError("Error from server (BadRequest): invalid patch") == .updateRejected)
+    }
+
+    @Test func emptyDashboardDiffersFromAnEmptyCluster() {
+        let unavailable = KubernetesDashboard(nodes: nil, metrics: nil, pods: nil, events: nil, workloads: [:])
+        #expect(!unavailable.hasData)
+        let empty = KubernetesDashboard(nodes: nil, metrics: nil, pods: Data(#"{"items":[]}"#.utf8), events: nil, workloads: [:])
+        #expect(empty.hasData)
+    }
+
     @Test func failuresNeverExposeServerText() {
         let error = KubernetesError.requestError("Error from server (Forbidden): sensitive text")
         #expect(error == .forbidden)

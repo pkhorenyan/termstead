@@ -18,6 +18,9 @@ struct KubernetesDashboardView: View {
         if let data = model.dashboard {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    if let error = model.error {
+                        Text(error).foregroundStyle(theme.ansiYellow.color)
+                    }
                     LazyVGrid(columns: summaryColumns, spacing: 12) {
                         health("Nodes", data.nodes, kind: .nodes)
                         health("Pods", data.pods, kind: .pods)
@@ -94,6 +97,12 @@ struct KubernetesDashboardView: View {
                 .padding(18)
                 .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
             }
+        } else if let error = model.error, !model.loading {
+            VStack(spacing: 12) {
+                Text(error).multilineTextAlignment(.center)
+                Button("Retry") { model.reload() }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ProgressView("Loading cluster…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

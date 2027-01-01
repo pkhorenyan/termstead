@@ -64,6 +64,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Retry an unavailable Kubernetes Overview and show an error when the cluster does not respond.
+- Explain missing logs for waiting containers and missing previous runs.
+- Build Kubernetes resource menus on demand and skip unchanged table rows.
+
 - Preserve Kubernetes table and inspector scroll positions when returning from a container shell.
 
 - Scroll Kubernetes log tabs with the mouse wheel and reveal the active tab automatically.

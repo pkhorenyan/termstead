@@ -416,8 +416,17 @@ final class KubernetesBrowser {
         if reset { error = nil }
         request = Task {
             if showsDashboard {
-                let result = await client.dashboard(context: context.name)
+                var result = await client.dashboard(context: context.name)
+                if !result.hasData && !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    result = await client.dashboard(context: context.name)
+                }
                 guard !Task.isCancelled else { return }
+                guard result.hasData else {
+                    error = KubernetesError.requestFailed.localizedDescription
+                    loading = false
+                    return
+                }
                 error = nil
                 dashboard = result
                 updatedAt = Date()
