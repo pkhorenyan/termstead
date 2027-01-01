@@ -64,6 +64,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Preserve user keys named managedFields when editing Kubernetes YAML.
+- Protect unsaved YAML when closing tabs, reconnecting or quitting.
+- Clean up abandoned Kubernetes workspaces at launch.
+
 - Show session validation errors after interaction or a save attempt.
 - Watch pod changes by default and follow current container logs on opening.
 - Keep the connection status steady during refreshes and offer one log action at a time.

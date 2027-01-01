@@ -155,6 +155,7 @@ final class ConnectionStore {
     }
 
     func deleteWorkspace(_ id: UUID) {
+        if let parked = parkedWorkspaces[id], !canCloseTabs(parked.tabs) { return }
         // The current workspace becomes unnamed; its tabs remain open.
         if workspaceID == id {
             resetBroadcast()
@@ -690,11 +691,16 @@ final class ConnectionStore {
         connection.startLocalShell()
     }
 
+    func canCloseTabs(_ tabs: [Connection]) -> Bool {
+        tabs.allSatisfy { $0.kubernetes?.manifestWindow?.canClose() != false }
+    }
+
     func close(_ id: UUID) {
         guard let index = connections.firstIndex(where: { $0.id == id }) else {
             for key in Array(parkedWorkspaces.keys) {
                 guard var parked = parkedWorkspaces[key],
                       let closing = parked.tabs.first(where: { $0.id == id }) else { continue }
+                guard canCloseTabs([closing]) else { return }
                 parked.tabs.removeAll { $0.id == id }
                 if parked.fronts[closing.pane] == id { parked.fronts[closing.pane] = nil }
                 parkedWorkspaces[key] = parked
@@ -705,6 +711,7 @@ final class ConnectionStore {
             return
         }
         let closing = connections[index]
+        guard canCloseTabs([closing]) else { return }
         closing.close()
         detach(closing)
         updateLoadWatches()
@@ -794,6 +801,7 @@ final class ConnectionStore {
     }
 
     func closeAll() {
+        guard canCloseTabs(allTabs) else { return }
         for connection in allTabs + tunnels { connection.close() }
         parkedWorkspaces.removeAll()
         connections.removeAll()

@@ -187,7 +187,7 @@ final class KubernetesBrowser {
                     updated = try await client.setCordoned(node, context: context.name, cordoned: !node.unschedulable)
                 case .drain(let node):
                     guard let plan, plan.node.id == node.id, plan.canDrain else { throw KubernetesError.invalidTarget }
-                    updated = try await client.drain(plan, context: context.name) { [weak self] message in
+                    updated = try await client.drain(plan, context: context.name) { [weak self = self] message in
                         await self?.recordProgress(message)
                     }
                 case .rollback(let deployment, let revision):

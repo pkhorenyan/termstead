@@ -468,6 +468,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var tabMemoryKey: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        KubernetesClient.cleanOrphanedWorkspaces()
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 {
                 let handled = MainActor.assumeIsolated {
@@ -521,7 +522,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if tab.kubernetes != nil || tab.kubernetesShell != nil { tab.close() }
             else { tab.stopFileBrowser() }
         }
-        KubernetesClient.cleanWorkspaces()
         guard let tabMemoryKey, let connectionStore, let themeStore else { return }
         if themeStore.reopenTabsAtLaunch {
             var memory = TabMemory(connectionStore)
@@ -543,6 +543,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if let connectionStore, !connectionStore.canCloseTabs(connectionStore.allTabs) { return .terminateCancel }
         guard let connectionStore, let themeStore, themeStore.confirmClosingConnection else {
             return .terminateNow
         }

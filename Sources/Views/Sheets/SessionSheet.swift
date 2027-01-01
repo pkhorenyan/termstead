@@ -1764,6 +1764,9 @@ struct SessionSheet: View {
 
     private func saveValidated(thenConnect: Bool) {
         guard isValid else { return }
+        if thenConnect, let editingSessionID, let original = sessionStore.session(editingSessionID) {
+            guard connectionStore.canCloseTabs(connectionStore.reconnectableTabs(for: original)) else { return }
+        }
         let trimmedName = name.trimmingCharacters(in: .whitespaces)
         var session = Session(
             id: trimmedName,

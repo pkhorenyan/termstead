@@ -1,8 +1,33 @@
 import Foundation
+import Darwin
 import Testing
 @testable import Termstead
 
 struct KubernetesTests {
+    @Test func workspaceCleanupSkipsActiveAndUnrelatedDirectories() throws {
+        let manager = FileManager.default
+        let parent = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at: parent, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: parent) }
+        func directory(_ name: String) throws -> URL {
+            let url = parent.appendingPathComponent(name)
+            try manager.createDirectory(at: url, withIntermediateDirectories: false,
+                                        attributes: [.posixPermissions: 0o700])
+            return url
+        }
+        let active = try directory("termstead-kube-" + UUID().uuidString)
+        let abandoned = try directory("termstead-kube-" + UUID().uuidString)
+        let unrelated = try directory("termstead-kube-other")
+        let fd = Darwin.open(active.path, O_RDONLY | O_DIRECTORY)
+        try #require(fd >= 0)
+        defer { Darwin.close(fd) }
+        try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
+        KubernetesClient.cleanOrphanedWorkspaces(in: parent)
+        #expect(manager.fileExists(atPath: active.path))
+        #expect(!manager.fileExists(atPath: abandoned.path))
+        #expect(manager.fileExists(atPath: unrelated.path))
+    }
+
     @Test func secretInventoryDoesNotExposePayloads() throws {
         let data = Data("""
         {"items":[{"kind":"Secret","apiVersion":"v1","metadata":{"name":"settings","namespace":"tools",
@@ -91,17 +116,18 @@ struct KubernetesTests {
     @Test func manifestEditingPreservesValuesAndPinsIdentity() throws {
         let data = Data("""
         {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"settings","namespace":"tools",
-          "uid":"a","resourceVersion":"123","managedFields":[]},"data":{"key":"hidden"},"status":{}}
+          "uid":"a","resourceVersion":"123","managedFields":[]},"data":{"key":"hidden","managedFields":"custom"},"status":{}}
         """.utf8)
         let list = Data(("{\"items\":[" + String(decoding: data, as: UTF8.self) + "]}").utf8)
         let resource = try #require(KubernetesResource.parseList(list, kind: .configMaps).first)
         let document = try resource.manifest(data)
         #expect(!document.preview.contains("hidden"))
         #expect(document.editable?.contains("hidden") == true)
-        #expect(document.editable?.contains("managedFields") == false)
+        #expect(document.editable?.contains("managedFields: custom") == true)
+        #expect(document.editable?.contains("managedFields: []") == false)
         let body = try resource.manifestUpdate(data, version: "123")
         let object = try JSONSerialization.jsonObject(with: body) as? [String: Any]
-        #expect(object?["data"] as? [String: String] == ["key": "hidden"])
+        #expect(object?["data"] as? [String: String] == ["key": "hidden", "managedFields": "custom"])
         #expect(object?["status"] == nil)
         #expect(throws: KubernetesError.manifestIdentity) { try resource.manifestUpdate(data, version: "124") }
         let changed = Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: "tools", with: "other").utf8)

@@ -112,6 +112,6 @@ Its EndpointSlice includes the unready `collector-11` pod.
 The session form validates a self-contained kubeconfig locally before saving
 it in Keychain under the session UUID. The browser uses a private temporary
 copy with the bundled kubectl and calls Kubernetes API paths via `get --raw`.
-The working directory is removed on normal termination. A crash may leave it
-until system cleanup. Use only a trusted config. External files and credential
+Each workspace holds a directory lock. Termstead removes it when released and
+cleans abandoned workspaces on the next launch. Use only a trusted config. External files and credential
 plugins are rejected. Port forwards bind to loopback and stop on tab closure.

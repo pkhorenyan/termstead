@@ -240,25 +240,59 @@ struct KubernetesCommand: Sendable {
 
 private final class KubernetesWorkspace: Sendable {
     let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/kubectl").path
-    static let root = FileManager.default.temporaryDirectory.appendingPathComponent("kube-\(UUID())", isDirectory: true)
-    let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    private static let prefix = "termstead-kube-"
+    private let lock: Int32
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent(prefix + UUID().uuidString, isDirectory: true)
     var config: URL { directory.appendingPathComponent("config") }
 
     init(text: String) throws {
         guard FileManager.default.isExecutableFile(atPath: executable) else { throw KubernetesError.unavailable }
         guard text.utf8.count <= 8 * 1024 * 1024 else { throw KubernetesError.tooLarge }
-        try FileManager.default.createDirectory(at: Self.root, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
+        guard let descriptor = Self.lockDirectory(directory) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        lock = descriptor
         guard FileManager.default.createFile(atPath: config.path, contents: Data(text.utf8),
                                              attributes: [.posixPermissions: 0o600]) else {
             try? FileManager.default.removeItem(at: directory)
+            Darwin.close(lock)
             throw CocoaError(.fileWriteUnknown)
         }
     }
 
-    deinit { try? FileManager.default.removeItem(at: directory) }
+    deinit {
+        try? FileManager.default.removeItem(at: directory)
+        Darwin.close(lock)
+    }
+
+    // The kernel releases this lock after a crash. Never follow a symlink or remove
+    // a directory belonging to another running copy of Termstead.
+    private static func lockDirectory(_ url: URL) -> Int32? {
+        let fd = Darwin.open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_uid == getuid(), info.st_mode & 0o777 == 0o700,
+              flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            Darwin.close(fd)
+            return nil
+        }
+        return fd
+    }
+
+    static func cleanOrphans(in parent: URL) {
+        let manager = FileManager.default
+        guard let entries = try? manager.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil) else { return }
+        for entry in entries {
+            let name = entry.lastPathComponent
+            guard name.hasPrefix(prefix), UUID(uuidString: String(name.dropFirst(prefix.count))) != nil,
+                  let fd = lockDirectory(entry) else { continue }
+            defer { Darwin.close(fd) }
+            try? manager.removeItem(at: entry)
+        }
+    }
 }
 
 final class KubernetesClient: Sendable {
@@ -274,8 +308,8 @@ final class KubernetesClient: Sendable {
         self.currentContext = currentContext
     }
 
-    static func cleanWorkspaces() {
-        try? FileManager.default.removeItem(at: KubernetesWorkspace.root)
+    static func cleanOrphanedWorkspaces(in parent: URL = FileManager.default.temporaryDirectory) {
+        KubernetesWorkspace.cleanOrphans(in: parent)
     }
 
     static func open(config: String, isLab: Bool = false) async throws -> KubernetesClient {

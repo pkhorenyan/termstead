@@ -1216,8 +1216,12 @@ extension KubernetesResource {
         guard let version, !version.isEmpty, kind != .events else {
             return Manifest(preview: preview, editable: nil, version: nil)
         }
+        var editableItem = item
+        var editableMetadata = metadata
+        editableMetadata.removeValue(forKey: "managedFields")
+        editableItem["metadata"] = editableMetadata
         var editable = ""
-        try Self.writeYAML(item, depth: 0, masked: false, to: &editable)
+        try Self.writeYAML(editableItem, depth: 0, masked: false, to: &editable)
         return Manifest(preview: preview, editable: editable, version: version)
     }
 
@@ -1251,7 +1255,7 @@ extension KubernetesResource {
             if depth > 0 { output += "\n" }
             let first = depth == 0 ? ["apiVersion", "kind", "metadata"].filter { object[$0] != nil } : []
             for key in first + object.keys.filter({ !first.contains($0) }).sorted() {
-                guard let entry = object[key], masked || key != "managedFields" else { continue }
+                guard let entry = object[key] else { continue }
                 let previous = (original as? Object)?[key]
                 output += indent + (try yamlScalar(key)) + ":"
                 if masked && (maskedFields.contains(key) || key == "managedFields") {
