@@ -49,7 +49,7 @@ struct KubernetesTests {
         }
         manager.refresh()
         try await settle(manager)
-        #expect(manager.systemPaths.contains(system))
+        #expect(manager.installations.contains { $0.path == system })
         #expect(!manager.ready)
         manager.useSystem(system)
         try await settle(manager)
@@ -80,6 +80,25 @@ struct KubernetesTests {
         try await settle(restored)
         #expect(!restored.ready)
         #expect(restored.error != nil)
+    }
+
+    @Test func kubectlDiscoveryGroupsAliasesAndPreservesSavedPath() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let binary = directory.appendingPathComponent("kubectl")
+        let alias = directory.appendingPathComponent("alias")
+        let other = directory.appendingPathComponent("other")
+        let missing = directory.appendingPathComponent("missing")
+        for file in [binary, other] {
+            try Data().write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        }
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: binary)
+        let paths = [alias.path, missing.path, other.path, binary.path]
+        let detected = KubectlManager.discover(paths, preferred: "")
+        #expect(detected.map(\.path) == [binary.path, other.path])
+        #expect(KubectlManager.discover(paths, preferred: alias.path).map(\.path) == [alias.path, other.path])
     }
 
     @Test func managedSessionRejectsAnUnverifiedExecutable() throws {

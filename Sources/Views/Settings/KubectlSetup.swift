@@ -19,15 +19,28 @@ struct KubectlSetup: View {
     var body: some View {
         VStack(spacing: 0) {
             if settings || !manager.ready || onReady != nil {
-                VStack(alignment: .leading, spacing: 10) {
-                    if settings {
-                        source
-                        Text("Changes apply immediately to all new Kubernetes connections.")
-                            .foregroundStyle(theme.textSecondary.color)
-                    } else {
-                        Label("kubectl is required", systemImage: "cube")
-                            .font(SBFont.ui(13, .semibold))
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        FormLabel(settings ? "Source" : "kubectl")
+                        Spacer()
+                        if manager.busy {
+                            ProgressView().controlSize(.small)
+                            Text(manager.downloading ? "Downloading…" : "Checking…")
+                        } else {
+                            if let version = manager.installedVersion {
+                                status(version)
+                            } else if suggested != nil {
+                                status("Found on this Mac")
+                            }
+                            Button { manager.refresh() } label: {
+                                Image(systemName: "arrow.clockwise").frame(width: 20, height: 14)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Refresh kubectl installations")
+                            .help("Refresh kubectl installations")
+                        }
                     }
+                    .frame(height: 14)
                     if manager.downloading {
                         HStack {
                             ProgressView(value: manager.progress)
@@ -35,25 +48,43 @@ struct KubectlSetup: View {
                                 Text(fraction, format: .percent.precision(.fractionLength(0)))
                             }
                             Button("Cancel") { manager.cancel() }
-                        }
-                    } else if manager.busy {
-                        HStack {
-                            ProgressView().controlSize(.small)
-                            Text("Checking kubectl…")
+                                .buttonStyle(SecondaryButtonStyle(theme: theme))
                         }
                     } else {
-                        actions
+                        HStack(spacing: 8) {
+                            sourceButton
+                            if !manager.ready && (!settings || manager.source == .managed) {
+                                primaryAction
+                            } else if let onReady {
+                                Button("Continue", action: onReady)
+                                    .buttonStyle(PrimaryButtonStyle(theme: theme, height: 36))
+                            }
+                        }
+                        .disabled(manager.busy)
+                        if let path = displayedPath {
+                            Text(path).font(SBFont.mono(11.5)).lineLimit(1)
+                                .truncationMode(.middle).help(path).textSelection(.enabled)
+                        } else {
+                            Text("Download kubectl \(KubectlManager.version) for this Mac (about 60 MB).")
+                        }
                     }
                     if let error = manager.error {
                         Text(error).foregroundStyle(theme.ansiRed.color)
                             .lineLimit(settings ? nil : 2).help(error)
                     }
+                    if settings {
+                        settingsActions
+                    }
                 }
                 .font(SBFont.ui(12))
-                .foregroundStyle(theme.text.color)
+                .foregroundStyle(theme.textSecondary.color)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .background(theme.elevated.color, in: RoundedRectangle(cornerRadius: 9))
+                .padding(settings || onReady != nil ? 14 : 0)
+                .background {
+                    if settings || onReady != nil {
+                        RoundedRectangle(cornerRadius: 10).fill(theme.elevated.color)
+                    }
+                }
             }
         }
         .onAppear { manager.refresh() }
@@ -76,91 +107,158 @@ struct KubectlSetup: View {
         }
     }
 
+    @State private var choosingSource = false
+    private enum Choice {
+        case automatic, managed, system(String)
+    }
+
+    @State private var choice = Choice.automatic
+
+    private var suggested: KubectlManager.Installation? {
+        guard !settings, !manager.ready else { return nil }
+        switch choice {
+        case .automatic: return manager.installations.first
+        case .managed: return nil
+        case .system(let path): return manager.installations.first { $0.path == path }
+        }
+    }
+
+    private var displayedPath: String? {
+        if let suggested { return suggested.path }
+        if showManagedOffer { return nil }
+        if !settings && !manager.ready { return KubectlManager.managedURL.path }
+        return manager.path
+    }
+
+    private var showManagedOffer: Bool {
+        !manager.ready && suggested == nil && (!settings || manager.source == .managed)
+            && (!manager.managedInstalled || manager.updateAvailable)
+    }
+
     private var sourceName: String {
+        if let suggested { return suggested.name }
+        if !settings && !manager.ready { return "Managed by Termstead" }
         switch manager.source {
-        case .managed: "Managed by Termstead"
-        case .system: "System"
-        case .custom: "Custom path"
+        case .managed: return "Managed by Termstead"
+        case .system: return manager.installations.first { $0.path == manager.path }?.name ?? "System"
+        case .custom: return "Custom path"
         }
     }
 
-    private var source: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Source").font(SBFont.ui(13, .semibold))
-                Spacer()
-                Menu(sourceName) {
-                    if manager.managedInstalled && !manager.updateAvailable {
-                        Button("Managed by Termstead") { manager.useManaged() }
-                    } else {
-                        Button("Managed by Termstead · Download…") { manager.install() }
-                    }
-                    if manager.systemPaths.isEmpty {
-                        Button("System · Not found") {}.disabled(true)
-                    }
-                    systemChoices
-                    Button("Custom path…", action: choose)
-                }
-                .frame(width: 230)
-                .disabled(manager.busy)
-            }
-            Text(manager.path).font(SBFont.mono(12)).textSelection(.enabled)
-            if let version = manager.installedVersion, manager.ready {
-                Label("Installed · \(version)", systemImage: "checkmark.circle")
-                    .foregroundStyle(theme.accent.color)
-            } else if !manager.busy {
-                Text("Unavailable")
-            }
+    private func status(_ text: String) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(theme.accent.color).frame(width: 6, height: 6)
+            Text(text)
         }
     }
 
-    @ViewBuilder private var actions: some View {
-        if manager.ready, onReady != nil {
-            Button("Continue") { onReady?() }
-        }
-        if !manager.ready && !settings {
-            if let path = manager.systemPaths.first {
-                Button("Use \(path)") { candidate = Candidate(id: path, system: true) }
-                    .lineLimit(1).truncationMode(.middle).help(path)
+    private var sourceButton: some View {
+        Button { choosingSource.toggle() } label: {
+            HStack(spacing: 9) {
+                Image(systemName: "terminal").foregroundStyle(theme.textMuted.color)
+                Text(sourceName).lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(theme.text.color)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
             }
+            .font(SBFont.ui(14))
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .background(FieldBackground(theme: theme))
+            .contentShape(Rectangle())
         }
-        HStack(spacing: 8) {
-            if !manager.ready || (manager.updateAvailable && manager.source == .managed) {
-                if manager.managedInstalled && !manager.updateAvailable && manager.source != .managed {
-                    Button("Use managed copy") { manager.useManaged() }
-                } else {
-                    Button(manager.updateAvailable ? "Update kubectl" : "Download kubectl · ~60 MB") { manager.install() }
-                        .buttonStyle(PrimaryButtonStyle(theme: theme, height: 28, horizontalPadding: 10, fontSize: 12))
-                        .help("Download \(KubectlManager.version) from dl.k8s.io for this Mac")
+        .buttonStyle(.plain)
+        .accessibilityLabel("kubectl source, \(sourceName)")
+        .popover(isPresented: $choosingSource, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                option("Managed by Termstead", icon: "cube", selected: settings ? manager.source == .managed : suggested == nil) {
+                    if !settings { choice = .managed }
+                    else if manager.managedInstalled && !manager.updateAvailable { manager.useManaged() }
+                    else { confirmDownload = true }
                 }
+                ForEach(manager.installations) { item in
+                    option(item.name, icon: "terminal", selected: item.path == displayedPath && (!settings || manager.source == .system)) {
+                        if settings { candidate = Candidate(id: item.path, system: true) }
+                        else { choice = .system(item.path) }
+                    }
+                    .help(item.path)
+                }
+                Divider().padding(.vertical, 4)
+                option("Custom path…", icon: "folder", selected: settings && manager.source == .custom, action: choose)
             }
-            if !settings {
-                Button("Choose…", action: choose)
-                Button { manager.refresh() } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Check again")
+            .padding(8)
+            .frame(width: 270)
+            .background(theme.elevated.color)
+        }
+        .alert("Download kubectl \(KubectlManager.version)?", isPresented: $confirmDownload) {
+            Button("Download") { manager.install() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Termstead will download about 60 MB and use this copy for new Kubernetes connections.")
+        }
+    }
+
+    @State private var confirmDownload = false
+    @State private var hovered: String?
+
+    private func option(_ title: String, icon: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            choosingSource = false
+            hovered = nil
+            action()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon).frame(width: 16)
+                Text(title).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                if selected { Image(systemName: "checkmark").foregroundStyle(theme.accent.color) }
+            }
+            .font(SBFont.ui(13)).foregroundStyle(theme.text.color)
+            .padding(.horizontal, 10).frame(height: 32)
+            .background(hovered == title ? theme.selected.color : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hovered = title }
+            else if hovered == title { hovered = nil }
+        }
+    }
+
+    @ViewBuilder private var primaryAction: some View {
+        Group {
+            if let suggested {
+                Button("Use kubectl") { candidate = Candidate(id: suggested.path, system: true) }
+            } else if manager.managedInstalled && !manager.updateAvailable && manager.source != .managed {
+                Button("Use managed copy") { manager.useManaged() }
             } else {
+                Button(manager.updateAvailable ? "Update" : "Download") { manager.install() }
+            }
+        }
+        .buttonStyle(PrimaryButtonStyle(theme: theme, height: 36))
+    }
+
+    private var settingsActions: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Changes apply immediately to all new Kubernetes connections.")
+            HStack {
                 if manager.source == .managed && manager.ready {
                     Button("Check for updates") {
                         checked = true
                         manager.checkForUpdates()
                     }
-                } else {
-                    Button("Refresh") { manager.refresh() }
                 }
                 if manager.managedInstalled {
                     Button("Remove managed copy…") { removing = true }
                 }
             }
+            .buttonStyle(SecondaryButtonStyle(theme: theme))
+            .disabled(manager.busy)
+            if checked && !manager.busy && manager.error == nil && manager.ready && manager.source == .managed {
+                Text("Up to date for this release of Termstead.")
+            }
         }
-        if settings && checked && manager.error == nil && manager.ready && manager.source == .managed && !manager.updateAvailable {
-            Text("Up to date for this release of Termstead.").foregroundStyle(theme.textSecondary.color)
-        }
-    }
-
-    @ViewBuilder private var systemChoices: some View {
-        ForEach(manager.systemPaths, id: \.self) { path in
-            Button("System · \(path)") { candidate = Candidate(id: path, system: true) }
-        }
+        .padding(.top, 6)
     }
 
     private func choose() {

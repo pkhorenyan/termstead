@@ -146,8 +146,10 @@
   Scroll along the log tabs with the mouse wheel or trackpad. Drag tabs to
   reorder them. Click an underlined namespace
   to filter the list. The first time you set up Kubernetes, choose a trusted
-  local `kubectl` or download the verified version for your Mac. Change the
-  executable for all new connections in **Settings → Kubernetes**. Removing
+  local `kubectl` and click **Use kubectl**. Termstead checks common paths
+  and lists each installation once. Select **Managed by Termstead** to
+  download a verified copy, or **Custom path…** to locate another executable.
+  Change the executable for all new connections in **Settings → Kubernetes**. Removing
   the managed copy leaves your system installation and saved sessions intact.
   Use embedded certificates or a token. External authentication plugins
   and file references are currently unsupported.

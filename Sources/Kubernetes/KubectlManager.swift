@@ -44,7 +44,13 @@ final class KubectlManager {
     private let candidates: [String]
     private(set) var source: Source
     private(set) var path: String
-    private(set) var systemPaths: [String] = []
+    struct Installation: Identifiable, Equatable, Sendable {
+        let path: String
+        let name: String
+        var id: String { path }
+    }
+
+    private(set) var installations: [Installation] = []
     private(set) var installedVersion: String?
     private(set) var managedInstalled = false
     private(set) var updateAvailable = false
@@ -96,12 +102,12 @@ final class KubectlManager {
         Task {
             defer { busy = false }
             let (detected, exists, matches) = await BlockingWork.wait { [candidates, managedFile] in
-                let paths = candidates.filter(Self.isExecutable)
+                let paths = Self.discover(candidates, preferred: path)
                 let exists = FileManager.default.fileExists(atPath: managedFile.path)
                 let matches = exists && Self.isExecutable(managedFile.path) && (try? Self.verify(managedFile, sha256: Self.release.digest)) != nil
                 return (paths, exists, matches)
             }
-            systemPaths = detected
+            installations = detected
             managedInstalled = exists
             updateAvailable = exists && !matches
             do {
@@ -217,6 +223,39 @@ final class KubectlManager {
             managedInstalled = false
             updateAvailable = false
             if source == .managed { installedVersion = nil }
+        }
+    }
+
+    // Keep the user's selected alias when present. Otherwise prefer the direct
+    // path over a symlink, without reordering distinct installations.
+    nonisolated static func discover(_ paths: [String], preferred: String) -> [Installation] {
+        var order: [String] = []
+        var choices: [String: String] = [:]
+        for path in paths where isExecutable(path) {
+            let target = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+            if choices[target] == nil { order.append(target) }
+            if choices[target] == nil || path == preferred || (path == target && choices[target] != preferred) {
+                choices[target] = path
+            }
+        }
+        let found = order.compactMap { target -> Installation? in
+            guard let path = choices[target] else { return nil }
+            let name: String
+            if target == "/Applications/Docker.app/Contents/Resources/bin/kubectl" {
+                name = "Docker Desktop"
+            } else if target.hasPrefix("/opt/homebrew/") || target.hasPrefix("/usr/local/Cellar/") {
+                name = "Homebrew"
+            } else if target.hasPrefix("/opt/local/") {
+                name = "MacPorts"
+            } else {
+                name = "System"
+            }
+            return Installation(path: path, name: name)
+        }
+        return found.map { item in
+            guard found.contains(where: { $0.name == item.name && $0.path != item.path }) else { return item }
+            let folder = URL(fileURLWithPath: item.path).deletingLastPathComponent().path
+            return Installation(path: item.path, name: item.name + " · " + folder)
         }
     }
 

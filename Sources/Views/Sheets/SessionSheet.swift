@@ -1523,7 +1523,8 @@ struct SessionSheet: View {
     // MARK: - Footer
 
     private var footer: some View {
-        HStack(spacing: 10) {
+        let saveDisabled = validatingConfig || (kind == .kubernetes && !KubectlManager.shared.ready)
+        return HStack(spacing: 10) {
             Button("Cancel") { close() }
                 .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
                                                   horizontalPadding: 16, fontSize: 13.5))
@@ -1538,11 +1539,13 @@ struct SessionSheet: View {
             Button("Save") { save(thenConnect: false) }
                 .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
                                                   horizontalPadding: 16, fontSize: 13.5, filled: true))
-                .disabled(validatingConfig || (kind == .kubernetes && !KubectlManager.shared.ready))
+                .disabled(saveDisabled)
+                .opacity(saveDisabled ? 0.45 : 1)
             Button(isEditing ? "Save & reconnect" : "Save & connect", action: requestReconnect)
                 .buttonStyle(PrimaryButtonStyle(theme: theme, height: 36,
                                                 horizontalPadding: 18, fontSize: 13.5))
-                .disabled(validatingConfig || (kind == .kubernetes && !KubectlManager.shared.ready))
+                .disabled(saveDisabled)
+                .opacity(saveDisabled ? 0.45 : 1)
         }
         .padding(.horizontal, 28)
         .padding(.top, 16)
