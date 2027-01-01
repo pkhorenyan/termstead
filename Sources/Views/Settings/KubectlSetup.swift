@@ -16,7 +16,7 @@ struct KubectlSetup: View {
     }
 
     @State private var choosingSource = false
-    @State private var sourceWidth: CGFloat = 0
+    @State private var hoveredPath: String?
 
     private var selectedPath: String? {
         if let suggestedPath, manager.installations.contains(where: { $0.path == suggestedPath }) {
@@ -74,14 +74,20 @@ struct KubectlSetup: View {
                     }
                     if settings {
                         Text("The selected executable applies to all new Kubernetes connections.")
+                            .foregroundStyle(theme.textFaint.color)
                     }
                 }
                 .font(SBFont.ui(12))
                 .foregroundStyle(theme.textSecondary.color)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-                .background(theme.elevated.color, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.borderStronger.color, lineWidth: 1))
+                .padding(.horizontal, 14)
+                .padding(.vertical, settings ? 10 : 14)
+                .background {
+                    if !settings {
+                        RoundedRectangle(cornerRadius: 10).fill(theme.elevated.color)
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.borderStronger.color))
+                    }
+                }
                 .disabled(manager.busy)
             }
         }
@@ -123,54 +129,68 @@ struct KubectlSetup: View {
     }
 
     private var sourceButton: some View {
-        Button { choosingSource.toggle() } label: {
-            HStack {
-                Text(sourceName).lineLimit(1).truncationMode(.middle)
-                Spacer()
-                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+        GeometryReader { geometry in
+            Button { choosingSource.toggle() } label: {
+                HStack {
+                    Text(sourceName).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+                }
+                .font(SBFont.ui(14))
+                .foregroundStyle(theme.text.color)
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .background(FieldBackground(theme: theme))
+                .contentShape(Rectangle())
             }
-            .font(SBFont.ui(14))
-            .foregroundStyle(theme.text.color)
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-            .background(FieldBackground(theme: theme))
+            .buttonStyle(.plain)
+            .accessibilityLabel("kubectl source, \(sourceName)")
+            .popover(isPresented: $choosingSource, arrowEdge: .bottom) {
+                sourceList(width: geometry.size.width)
+            }
+        }
+        .frame(height: 36)
+    }
+
+    private func sourceList(width: CGFloat) -> some View {
+        VStack(spacing: 4) {
+            ForEach(manager.installations) { item in
+                sourceOption(item.name, path: item.path)
+            }
+            if manager.source == .custom, let path = manager.path {
+                sourceOption("Custom path", path: path)
+            }
+        }
+        .font(SBFont.ui(13))
+        .foregroundStyle(theme.text.color)
+        .padding(8)
+        // AppKit adds 13 points of popover chrome on each side.
+        .frame(width: max(240, width - 26))
+        .background(settings ? theme.inset.color : theme.elevated.color)
+        .onDisappear { hoveredPath = nil }
+    }
+
+    private func sourceOption(_ name: String, path: String) -> some View {
+        Button {
+            suggestedPath = path == manager.path ? nil : path
+            choosingSource = false
+        } label: {
+            HStack {
+                Text(name).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                if path == selectedPath { Image(systemName: "checkmark") }
+            }
+            .padding(8)
+            .background(hoveredPath == path ? theme.selected.color : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { sourceWidth = $0 }
-        .accessibilityLabel("kubectl source, \(sourceName)")
-        .popover(isPresented: $choosingSource, arrowEdge: .bottom) {
-            VStack(spacing: 4) {
-                ForEach(manager.installations) { item in
-                    Button {
-                        suggestedPath = item.path
-                        choosingSource = false
-                    } label: {
-                        HStack {
-                            Text(item.name)
-                            Spacer()
-                            if item.path == selectedPath { Image(systemName: "checkmark") }
-                        }
-                        .padding(8)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(item.path)
-                }
-                if manager.source == .custom, let path = manager.path {
-                    Button("Custom path") {
-                        suggestedPath = nil
-                        choosingSource = false
-                    }.help(path)
-                }
-            }
-            .font(SBFont.ui(13))
-            .foregroundStyle(theme.text.color)
-            .padding(8)
-            // AppKit adds 13 points of popover chrome on each side.
-            .frame(width: max(0, sourceWidth - 26))
-            .background(theme.elevated.color)
+        .onHover { inside in
+            if inside { hoveredPath = path }
+            else if hoveredPath == path { hoveredPath = nil }
         }
+        .help(path)
     }
 
     private func choose() {

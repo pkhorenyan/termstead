@@ -624,7 +624,10 @@ struct AppearanceView: View {
             case .terminal: terminalTab
             case .files: filesTab
             case .integrations: integrationsTab
-            case .kubernetes: section("kubectl") { KubectlSetup(settings: true) }
+            case .kubernetes:
+                section("kubectl") {
+                    settingsGroup { KubectlSetup(settings: true) }
+                }
             }
         }
         .padding(.horizontal, 24)
