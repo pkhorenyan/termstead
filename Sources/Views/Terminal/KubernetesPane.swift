@@ -1390,6 +1390,7 @@ final class KubernetesLogTab: Identifiable {
     var loadedPreviousRevision: Int?
     var message: String?
     var failed = false
+    var finished = false
 }
 
 private struct KubernetesLogs: View {
@@ -1423,7 +1424,7 @@ private struct KubernetesLogs: View {
                 }
                 if tab.failed {
                     Button("Retry") { tab.revision += 1 }
-                } else if tab.previous {
+                } else if tab.previous || tab.finished {
                     Button("Refresh") { tab.revision += 1 }
                 } else {
                     Button(tab.paused ? "Resume" : "Pause") { tab.paused.toggle() }
@@ -1438,6 +1439,7 @@ private struct KubernetesLogs: View {
         .foregroundStyle(theme.text.color)
         .task(id: "\(tab.revision)-\(tab.previous)-\(tab.live)") {
             tab.failed = false
+            tab.finished = false
             if tab.paused { tab.message = "Paused"; return }
             if tab.previous && tab.loadedPreviousRevision == tab.revision { return }
             tab.message = "Loading…"
@@ -1458,8 +1460,14 @@ private struct KubernetesLogs: View {
                             }
                         }
                         try Task.checkCancellation()
-                        try await client.verifyLogTarget(tab.pod, context: context)
+                        let finished = try await client.verifyLogTarget(tab.pod, context: context, container: tab.container)
                         guard !Task.isCancelled else { return }
+                        if finished {
+                            tab.finished = true
+                            if firstChunk { tab.text = "" }
+                            tab.message = tab.text.isEmpty ? "Container finished · No logs" : "Container finished"
+                            return
+                        }
                         tab.message = "Reconnecting…"
                         try await Task.sleep(for: .seconds(2))
                     }

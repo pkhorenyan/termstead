@@ -64,6 +64,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Stop reconnecting Kubernetes log streams after a pod or container finishes.
+
 - Show a waiting status for quiet Kubernetes log streams after checking the pod.
 
 - Retry transient Kubernetes namespace lookups and distinguish network, DNS and certificate failures.

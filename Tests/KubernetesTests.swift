@@ -375,6 +375,27 @@ struct KubernetesTests {
         #expect(throws: KubernetesError.replacedPod) { try pod.validateLogIdentity(replacement) }
     }
 
+    @Test func logStreamsStopOnlyForFinishedTargets() throws {
+        let pod = try #require(KubernetesResource.parseList(pods, kind: .pods).last)
+        func finished(_ phase: String, policy: String, exit: Int) throws -> Bool {
+            let data = Data("""
+            {"metadata":{"namespace":"tools","name":"api","uid":"p1"},
+             "spec":{"restartPolicy":"\(policy)"},
+             "status":{"phase":"\(phase)","containerStatuses":[
+                {"name":"metrics","state":{"running":{}}},
+                {"name":"web","state":{"terminated":{"exitCode":\(exit)}}}
+             ]}}
+            """.utf8)
+            return try pod.validateLogIdentity(data, container: "web")
+        }
+        #expect(try finished("Failed", policy: "Never", exit: 1))
+        #expect(try finished("Succeeded", policy: "OnFailure", exit: 0))
+        #expect(try finished("Running", policy: "Never", exit: 1))
+        #expect(try finished("Running", policy: "OnFailure", exit: 0))
+        #expect(try !finished("Running", policy: "OnFailure", exit: 1))
+        #expect(try !finished("Running", policy: "Always", exit: 0))
+    }
+
     @Test func liveLogsPreserveUTF8AcrossReadBoundaries() {
         let text = "Логи · 日本語 🐳\n"
         var decoder = KubernetesLogDecoder()

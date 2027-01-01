@@ -1166,13 +1166,31 @@ extension KubernetesResource {
         return try KubernetesResource(item, kind: .jobs, now: Date(), usage: [:])
     }
 
-    func validateLogIdentity(_ data: Data) throws {
+    @discardableResult
+    func validateLogIdentity(_ data: Data, container: String? = nil) throws -> Bool {
         guard kind == .pods, let uid, !uid.isEmpty,
               let item = try JSONSerialization.jsonObject(with: data) as? Object,
               let metadata = item["metadata"] as? Object,
               metadata["namespace"] as? String == namespace, metadata["name"] as? String == name,
               let actual = metadata["uid"] as? String, !actual.isEmpty else { throw KubernetesError.invalidResponse }
         guard actual == uid else { throw KubernetesError.replacedPod }
+        let state = item["status"] as? Object
+        let phase = state?["phase"] as? String
+        if phase == "Failed" || phase == "Succeeded" { return true }
+        guard let container else { return false }
+        for key in ["containerStatuses", "initContainerStatuses", "ephemeralContainerStatuses"] {
+            let entries = state?[key] as? [Object] ?? []
+            guard let entry = entries.first(where: { $0["name"] as? String == container }),
+                  let current = entry["state"] as? Object,
+                  let terminated = current["terminated"] as? Object else { continue }
+            if key == "ephemeralContainerStatuses" { return true }
+            let spec = item["spec"] as? Object
+            let specs = spec?[key == "initContainerStatuses" ? "initContainers" : "containers"] as? [Object]
+            let target = specs?.first { $0["name"] as? String == container }
+            let policy = target?["restartPolicy"] as? String ?? spec?["restartPolicy"] as? String
+            return policy == "Never" || (policy == "OnFailure" && terminated["exitCode"] as? Int == 0)
+        }
+        return false
     }
 
     var canDeletePod: Bool {

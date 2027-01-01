@@ -884,11 +884,12 @@ final class KubernetesClient: Sendable {
         return path
     }
 
-    func verifyLogTarget(_ pod: KubernetesResource, context: String) async throws {
+    @discardableResult
+    func verifyLogTarget(_ pod: KubernetesResource, context: String, container: String? = nil) async throws -> Bool {
         let path = "/api/v1/namespaces/\(pod.namespace)/pods/\(pod.name)"
         let data = try await get(path, context: context)
         try Task.checkCancellation()
-        try pod.validateLogIdentity(data)
+        return try pod.validateLogIdentity(data, container: container)
     }
 
     func followLogs(pod: KubernetesResource, context: String,
