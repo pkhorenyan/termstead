@@ -22,6 +22,10 @@ enum KubernetesError: String, LocalizedError {
     case invalidPort = "Choose a pod or service and ports between 1 and 65535."
     case requestFailed = "Kubernetes request failed. Check the connection, certificates and access permissions."
     case containerWaiting = "The container has not started yet. Check pod events for the reason."
+    case podUnscheduled = "The pod is waiting for a node. Check scheduling events before retrying."
+    case logsUnavailable = "The node cannot provide this container’s logs. Check pod events and log retention."
+    case containerUnavailable = "The container is no longer available. Refresh the pod and select a container."
+    case serverUnavailable = "The Kubernetes API or node is temporarily unavailable. Try again."
     case noPreviousLogs = "There is no previous container run to show."
     case networkUnavailable = "API server unreachable. Check VPN and Local Network access for Termstead."
     case connectionRefused = "API server refused the connection. Check the server address and port."
@@ -53,6 +57,12 @@ enum KubernetesError: String, LocalizedError {
         if message.contains("(TooManyRequests)") { return .throttled }
         if message.contains("(BadRequest)") && message.contains("waiting to start") { return .containerWaiting }
         if message.contains("(BadRequest)") && message.contains("previous terminated container") { return .noPreviousLogs }
+        if message.contains("unable to retrieve container logs") || message.contains("failed to open log file") {
+            return .logsUnavailable
+        }
+        if message.contains("(BadRequest)") && message.contains("is not valid for pod") { return .containerUnavailable }
+        if message.contains("(ServiceUnavailable)") || message.contains("(InternalError)") ||
+            message.contains("(BadGateway)") || message.contains("(GatewayTimeout)") { return .serverUnavailable }
         if message.contains("(Conflict)") || message.contains("(Invalid)") || message.contains("The request is invalid")
             || message.contains("(AlreadyExists)") || message.contains("(BadRequest)") {
             return .updateRejected
@@ -61,10 +71,13 @@ enum KubernetesError: String, LocalizedError {
         if detail.contains("x509:") || detail.contains("failed to verify certificate") { return .certificateError }
         if detail.contains("no such host") { return .dnsError }
         if detail.contains("connection refused") { return .connectionRefused }
-        if detail.contains("timeout") || detail.contains("deadline exceeded") { return .connectionTimeout }
+        if detail.contains("timeout") || detail.contains("deadline exceeded") || detail.contains("timed out") {
+            return .connectionTimeout
+        }
         if detail.contains("no route to host") || detail.contains("network is unreachable")
             || detail.contains("operation not permitted") || detail.contains("connection reset by peer")
-            || detail.contains("network is down") { return .networkUnavailable }
+            || detail.contains("network is down") || detail.contains("unexpected eof") ||
+            detail.contains("broken pipe") { return .networkUnavailable }
         return .requestFailed
     }
 }
@@ -899,14 +912,14 @@ final class KubernetesClient: Sendable {
     func followLogs(pod: KubernetesResource, context: String,
                     container: String?) async throws -> AsyncThrowingStream<String, any Error> {
         let path = try logPath(pod: pod, container: container, follow: true)
-        try await verifyLogTarget(pod, context: context)
+        try await verifyLogTarget(pod, context: context, container: container)
         return try command(["get", "--raw=\(path)"], context: context).streamLogs()
     }
 
     func logs(pod: KubernetesResource, context: String, container: String?, previous: Bool = false) async throws -> String {
         var path = try logPath(pod: pod, container: container, follow: false)
         if previous { path += "&previous=true" }
-        try await verifyLogTarget(pod, context: context)
+        try await verifyLogTarget(pod, context: context, container: previous ? nil : container)
         let data = try await get(path, context: context)
         try await verifyLogTarget(pod, context: context)
         return String(decoding: data, as: UTF8.self)

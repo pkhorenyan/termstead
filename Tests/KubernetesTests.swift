@@ -367,12 +367,38 @@ struct KubernetesTests {
         pair.continuation.finish()
     }
 
+    @Test @MainActor func escapeKeepsTheLastInspectedPodHighlighted() throws {
+        let rows = try KubernetesResource.parseList(pods, kind: .pods)
+        let browser = KubernetesBrowser()
+        let previous = KubernetesLogTab(pod: rows[0], container: nil, previousOnly: false)
+        browser.activeLog = previous
+        browser.selected = rows[1]
+        #expect(browser.dismissTopPanel())
+        #expect(browser.selected == nil)
+        #expect(browser.highlightedResourceID == rows[1].id)
+        browser.activeLog = previous
+        #expect(browser.highlightedResourceID == rows[0].id)
+    }
+
     @Test func logRefreshRejectsReplacedPodWithSameName() throws {
         let pod = try #require(KubernetesResource.parseList(pods, kind: .pods).last)
         let original = Data(#"{"metadata":{"namespace":"tools","name":"api","uid":"p1"}}"#.utf8)
         try pod.validateLogIdentity(original)
         let replacement = Data(#"{"metadata":{"namespace":"tools","name":"api","uid":"new"}}"#.utf8)
         #expect(throws: KubernetesError.replacedPod) { try pod.validateLogIdentity(replacement) }
+    }
+
+    @Test func logStreamsExplainUnscheduledAndWaitingPods() throws {
+        let pod = try #require(KubernetesResource.parseList(pods, kind: .pods).last)
+        let unscheduled = Data(#"{"metadata":{"namespace":"tools","name":"api","uid":"p1"},"status":{"phase":"Pending"}}"#.utf8)
+        #expect(throws: KubernetesError.podUnscheduled) { try pod.validateLogIdentity(unscheduled, container: "web") }
+        let waiting = Data("""
+        {"metadata":{"namespace":"tools","name":"api","uid":"p1"},"spec":{"nodeName":"node"},
+         "status":{"phase":"Pending","containerStatuses":[{"name":"web","state":{"waiting":{}}}]}}
+        """.utf8)
+        #expect(throws: KubernetesError.containerWaiting) { try pod.validateLogIdentity(waiting, container: "web") }
+        #expect(KubernetesError.requestError("Error from server (ServiceUnavailable)") == .serverUnavailable)
+        #expect(KubernetesError.requestError("unable to retrieve container logs") == .logsUnavailable)
     }
 
     @Test func logStreamsStopOnlyForFinishedTargets() throws {

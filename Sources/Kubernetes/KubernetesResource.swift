@@ -1177,14 +1177,20 @@ extension KubernetesResource {
         let state = item["status"] as? Object
         let phase = state?["phase"] as? String
         if phase == "Failed" || phase == "Succeeded" { return true }
+        let spec = item["spec"] as? Object
+        if phase == "Pending", (spec?["nodeName"] as? String ?? "").isEmpty {
+            throw KubernetesError.podUnscheduled
+        }
         guard let container else { return false }
         for key in ["containerStatuses", "initContainerStatuses", "ephemeralContainerStatuses"] {
             let entries = state?[key] as? [Object] ?? []
             guard let entry = entries.first(where: { $0["name"] as? String == container }),
-                  let current = entry["state"] as? Object,
-                  let terminated = current["terminated"] as? Object else { continue }
+                  let current = entry["state"] as? Object else { continue }
+            if current["waiting"] != nil, (entry["restartCount"] as? Int ?? 0) == 0 {
+                throw KubernetesError.containerWaiting
+            }
+            guard let terminated = current["terminated"] as? Object else { continue }
             if key == "ephemeralContainerStatuses" { return true }
-            let spec = item["spec"] as? Object
             let specs = spec?[key == "initContainerStatuses" ? "initContainers" : "containers"] as? [Object]
             let target = specs?.first { $0["name"] as? String == container }
             let policy = target?["restartPolicy"] as? String ?? spec?["restartPolicy"] as? String

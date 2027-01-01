@@ -21,7 +21,15 @@ final class KubernetesBrowser {
     private(set) var forwards: [KubernetesForward] = []
     var autoRefresh = true
     var logTabs: [KubernetesLogTab] = []
-    var activeLog: KubernetesLogTab?
+    var activeLog: KubernetesLogTab? {
+        didSet {
+            if let activeLog {
+                lastPodID = activeLog.pod.id
+            } else if lastPodID == oldValue?.pod.id {
+                lastPodID = nil
+            }
+        }
+    }
     var logHeight: CGFloat = 240
     var search = ""
     var unhealthyOnly = false
@@ -225,12 +233,17 @@ final class KubernetesBrowser {
 
     var showForwards = false
     var portPod: KubernetesResource?
-    var selected: KubernetesResource?
+    var selected: KubernetesResource? {
+        didSet {
+            if let selected, selected.kind == .pods { lastPodID = selected.id }
+        }
+    }
 
-    // The active log tab keeps its pod highlighted while the inspector is closed.
+    // Closing details must preserve the last explicit selection, even with other logs open.
+    private var lastPodID: String?
     var highlightedResourceID: String? {
         if let selected { return selected.id }
-        return kind == .pods ? activeLog?.pod.id : nil
+        return kind == .pods ? lastPodID : nil
     }
 
     func dismissTopPanel() -> Bool {
@@ -403,6 +416,7 @@ final class KubernetesBrowser {
             resources = []
             checkedResources.removeAll()
             selected = nil
+            lastPodID = nil
             if let manifestWindow, !manifestWindow.hasPendingChanges { manifestWindow.close() }
             portPod = nil
             workloadChange = nil
@@ -448,6 +462,9 @@ final class KubernetesBrowser {
                     self.rollout = refreshed
                 }
                 checkedResources.formIntersection(rows.map(\.id))
+                if let lastPodID, !rows.contains(where: { $0.id == lastPodID }) {
+                    self.lastPodID = nil
+                }
                 revision += 1
                 if let related {
                     selected = rows.first {
