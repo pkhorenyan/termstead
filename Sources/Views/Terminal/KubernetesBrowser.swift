@@ -7,6 +7,8 @@ final class KubernetesBrowser {
     private(set) var client: KubernetesClient?
     private(set) var context: KubernetesContext?
     private(set) var namespaces: [String] = []
+    private(set) var loadingNamespaces = false
+    private(set) var namespaceError: String?
     private(set) var namespace: String?
     private(set) var kind: KubernetesKind = .pods
     private(set) var showsDashboard = true
@@ -271,7 +273,7 @@ final class KubernetesBrowser {
     }
 
     func selectContext(_ value: KubernetesContext) {
-        guard let client, !maintenanceRunning else { return }
+        guard client != nil, !maintenanceRunning else { return }
         dismissRollout()
         if context != value {
             logTabs.removeAll()
@@ -282,13 +284,26 @@ final class KubernetesBrowser {
         namespace = value.namespace
         kind = .pods
         showsDashboard = true
-        namespaceRequest?.cancel()
-        namespaceRequest = Task {
-            let names = try? await client.namespaces(context: value.name)
-            guard !Task.isCancelled else { return }
-            namespaces = Set((names ?? []) + [value.namespace]).sorted()
-        }
+        refreshNamespaces()
         reload(reset: true)
+    }
+
+    func refreshNamespaces() {
+        guard let client, let context else { return }
+        namespaceRequest?.cancel()
+        loadingNamespaces = true
+        namespaceError = nil
+        namespaceRequest = Task {
+            do {
+                let names = try await client.namespaces(context: context.name)
+                guard !Task.isCancelled else { return }
+                namespaces = Set(names + [context.namespace]).sorted()
+            } catch {
+                guard !Task.isCancelled else { return }
+                namespaceError = error.localizedDescription
+            }
+            loadingNamespaces = false
+        }
     }
 
     func selectNamespace(_ value: String?) {

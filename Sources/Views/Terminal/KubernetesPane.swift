@@ -444,7 +444,10 @@ struct KubernetesPane: View {
     }
 
     private func toolbar(_ context: KubernetesContext) -> some View {
-        VStack(spacing: 10) {
+        let namespaces = model.namespaces
+        let loadingNamespaces = model.loadingNamespaces
+        let namespaceError = model.namespaceError
+        return VStack(spacing: 10) {
             HStack {
                 Text(context.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).help(context.server)
                 Text(model.showsDashboard ? "Overview" : model.kind.title)
@@ -457,10 +460,17 @@ struct KubernetesPane: View {
                 } else if model.kind.namespaced {
                     Menu {
                         Button("All namespaces") { model.selectNamespace(nil) }
-                        ForEach(model.namespaces, id: \.self) { name in
+                        ForEach(namespaces, id: \.self) { name in
                             Button(name) { model.selectNamespace(name) }
                         }
                         Divider()
+                        if let namespaceError {
+                            Text(namespaceError)
+                        }
+                        Button(loadingNamespaces ? "Loading namespaces…" : "Refresh namespaces") {
+                            model.refreshNamespaces()
+                        }
+                        .disabled(loadingNamespaces)
                         Button("Enter namespace…") {
                             customNamespace = model.namespace ?? ""
                             choosingNamespace = true
@@ -489,7 +499,10 @@ struct KubernetesPane: View {
                 .help(model.autoRefresh ? "Stop auto-refresh" : "Enable auto-refresh")
                 .accessibilityLabel("Auto-refresh every 30 seconds")
                 .accessibilityValue(model.autoRefresh ? "On" : "Off")
-                Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
+                Button {
+                    if model.kind.namespaced || model.showsDashboard { model.refreshNamespaces() }
+                    model.reload()
+                } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(IconButtonStyle(theme: theme, highlightsOnHover: true)).help("Refresh")
             }
             if !model.showsDashboard || !model.forwards.isEmpty {

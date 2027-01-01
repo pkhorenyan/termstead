@@ -64,6 +64,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Refresh Kubernetes namespaces from the toolbar or namespace menu and show lookup errors.
+
 - Open logs for failed Kubernetes init and ephemeral containers.
 - Keep Kubernetes log tabs and filters when switching to a shell and stream only the active tab.
 - Limit Kubernetes refresh frequency, retry interrupted watches with backoff and page large lists.
