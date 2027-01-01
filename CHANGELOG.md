@@ -7,6 +7,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Match the kubectl menu to its field width and place the actions beside it in Kubernetes settings.
+
 ### Added
 
 - Preview the kubectl path before confirming a source in session setup and Kubernetes settings.

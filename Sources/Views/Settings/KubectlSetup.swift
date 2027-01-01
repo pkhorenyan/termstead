@@ -16,6 +16,7 @@ struct KubectlSetup: View {
     }
 
     @State private var choosingSource = false
+    @State private var sourceWidth: CGFloat = 0
 
     private var selectedPath: String? {
         if let suggestedPath, manager.installations.contains(where: { $0.path == suggestedPath }) {
@@ -54,14 +55,19 @@ struct KubectlSetup: View {
                         }
                     }
                     if let path = selectedPath {
-                        sourceButton
+                        HStack(spacing: 10) {
+                            sourceButton
+                            if settings { controls }
+                        }
                         Text(path).font(SBFont.mono(11.5))
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     } else if !manager.busy {
                         Text("Install kubectl on this Mac, then refresh or choose its location.")
                     }
-                    controls
+                    if !settings || selectedPath == nil {
+                        controls.padding(.top, 4)
+                    }
                     if let error = manager.error {
                         Text(error).foregroundStyle(theme.ansiRed.color)
                             .fixedSize(horizontal: false, vertical: true)
@@ -75,7 +81,7 @@ struct KubectlSetup: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14)
                 .background(theme.elevated.color, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.border.color))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.borderStronger.color, lineWidth: 1))
                 .disabled(manager.busy)
             }
         }
@@ -96,7 +102,7 @@ struct KubectlSetup: View {
 
     private var controls: some View {
         HStack(spacing: 8) {
-            Spacer()
+            if !settings || selectedPath == nil { Spacer() }
             if let selectedPath {
                 let active = manager.ready && selectedPath == manager.path
                 Button {
@@ -113,7 +119,7 @@ struct KubectlSetup: View {
                 .buttonStyle(SecondaryButtonStyle(theme: theme, height: 30, fontSize: 12))
                 .help("Choose a local kubectl executable")
         }
-        .padding(.top, 4)
+        .fixedSize(horizontal: settings && selectedPath != nil, vertical: false)
     }
 
     private var sourceButton: some View {
@@ -131,6 +137,7 @@ struct KubectlSetup: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { sourceWidth = $0 }
         .accessibilityLabel("kubectl source, \(sourceName)")
         .popover(isPresented: $choosingSource, arrowEdge: .bottom) {
             VStack(spacing: 4) {
@@ -160,7 +167,8 @@ struct KubectlSetup: View {
             .font(SBFont.ui(13))
             .foregroundStyle(theme.text.color)
             .padding(8)
-            .frame(width: 300)
+            // AppKit adds 13 points of popover chrome on each side.
+            .frame(width: max(0, sourceWidth - 26))
             .background(theme.elevated.color)
         }
     }
