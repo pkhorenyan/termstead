@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Preview the kubectl path before confirming a source in session setup and Kubernetes settings.
+
 - Kubernetes sessions require a local kubectl installation. Choose it on
   first use. The source picker groups symlinks to the same
   executable and shows the selected path. Manage it in Settings → Kubernetes.

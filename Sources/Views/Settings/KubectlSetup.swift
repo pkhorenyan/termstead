@@ -15,39 +15,53 @@ struct KubectlSetup: View {
         let system: Bool
     }
 
-    private var suggested: KubectlManager.Installation? {
-        guard !manager.ready else { return nil }
-        return manager.installations.first { $0.path == suggestedPath } ?? manager.installations.first
+    @State private var choosingSource = false
+
+    private var selectedPath: String? {
+        if let suggestedPath, manager.installations.contains(where: { $0.path == suggestedPath }) {
+            return suggestedPath
+        }
+        if manager.ready { return manager.path }
+        return manager.installations.first?.path
     }
 
     private var sourceName: String {
-        if let suggested { return suggested.name }
-        if manager.source == .custom { return "Custom path" }
-        return manager.installations.first { $0.path == manager.path }?.name ?? "System"
-    }
-
-    private var compactButton: SecondaryButtonStyle {
-        SecondaryButtonStyle(theme: theme, height: 26, horizontalPadding: 10, fontSize: 12)
+        if manager.ready && manager.source == .custom && selectedPath == manager.path { return "Custom path" }
+        return manager.installations.first { $0.path == selectedPath }?.name ?? "System"
     }
 
     var body: some View {
         VStack(spacing: 0) {
             if settings || !manager.ready || onReady != nil {
                 VStack(alignment: .leading, spacing: 8) {
-                    if !manager.ready {
-                        Text("kubectl is required")
-                            .font(SBFont.ui(13))
+                    HStack {
+                        Text(manager.ready ? "kubectl" : "kubectl is required")
+                            .font(SBFont.ui(13, .regular))
                             .foregroundStyle(theme.text.color)
-                        if !manager.busy && manager.installations.isEmpty {
-                            Text("Install kubectl, then refresh or choose its location.")
-                                .fixedSize(horizontal: false, vertical: true)
+                        if let version = manager.installedVersion {
+                            Text(version).foregroundStyle(theme.accent.color)
+                        }
+                        Spacer()
+                        if manager.busy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Button { manager.refresh() } label: {
+                                Image(systemName: "arrow.clockwise").frame(width: 24, height: 20)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Refresh kubectl installations")
+                            .help("Refresh kubectl installations")
                         }
                     }
-                    controls
-                    if settings, let path = suggested?.path ?? manager.path {
-                        Text(path).font(SBFont.mono(11.5)).lineLimit(1)
-                            .truncationMode(.middle).help(path).textSelection(.enabled)
+                    if let path = selectedPath {
+                        sourceButton
+                        Text(path).font(SBFont.mono(11.5))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    } else if !manager.busy {
+                        Text("Install kubectl on this Mac, then refresh or choose its location.")
                     }
+                    controls
                     if let error = manager.error {
                         Text(error).foregroundStyle(theme.ansiRed.color)
                             .fixedSize(horizontal: false, vertical: true)
@@ -59,10 +73,14 @@ struct KubectlSetup: View {
                 .font(SBFont.ui(12))
                 .foregroundStyle(theme.textSecondary.color)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, 4)
+                .padding(14)
+                .background(theme.elevated.color, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.border.color))
+                .disabled(manager.busy)
             }
         }
         .onAppear { manager.refresh() }
+        .onChange(of: manager.path) { suggestedPath = nil }
         .onChange(of: manager.ready) { _, ready in
             if ready { onReady?() }
         }
@@ -78,63 +96,73 @@ struct KubectlSetup: View {
 
     private var controls: some View {
         HStack(spacing: 8) {
-            if manager.ready || suggested != nil {
-                sourceButton
-                Spacer(minLength: 0)
-            }
-            if let suggested {
-                Button { candidate = Candidate(id: suggested.path, system: true) } label: {
-                    Text("Use").frame(width: 60)
+            Spacer()
+            if let selectedPath {
+                let active = manager.ready && selectedPath == manager.path
+                Button {
+                    if active { onReady?() }
+                    else { candidate = Candidate(id: selectedPath, system: true) }
+                } label: {
+                    Text(active && onReady != nil ? "Continue" : "Use").frame(width: 62)
                 }
-                    .buttonStyle(compactButton)
-                    .accessibilityLabel("Use kubectl from \(suggested.name)")
-            } else if let version = manager.installedVersion {
-                Text(version).foregroundStyle(theme.accent.color)
-                if let onReady {
-                    Button("Continue", action: onReady).buttonStyle(compactButton)
-                }
+                .buttonStyle(PrimaryButtonStyle(theme: theme, height: 30, horizontalPadding: 12, fontSize: 12))
+                .disabled(active && onReady == nil)
+                .opacity(active && onReady == nil ? 0.45 : 1)
             }
-            if !manager.ready {
-                Button(action: choose) { Text("Choose…").frame(width: 60) }
-                    .buttonStyle(compactButton)
-                    .help("Choose a local kubectl executable")
-            }
-            if manager.busy {
-                ProgressView().controlSize(.small)
-            } else {
-                Button { manager.refresh() } label: {
-                    Image(systemName: "arrow.clockwise").frame(width: 14)
-                }
-                .buttonStyle(.plain)
-                .frame(width: 24, height: 26)
-                .accessibilityLabel("Refresh kubectl installations")
-                .help("Refresh kubectl installations")
-            }
+            Button(action: choose) { Text("Choose…").frame(width: 62) }
+                .buttonStyle(SecondaryButtonStyle(theme: theme, height: 30, fontSize: 12))
+                .help("Choose a local kubectl executable")
         }
-        .disabled(manager.busy)
+        .padding(.top, 4)
     }
 
     private var sourceButton: some View {
-        Menu {
-            ForEach(manager.installations) { item in
-                Button(item.name) {
-                    if manager.ready { candidate = Candidate(id: item.path, system: true) }
-                    else { suggestedPath = item.path }
+        Button { choosingSource.toggle() } label: {
+            HStack {
+                Text(sourceName).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+            }
+            .font(SBFont.ui(14))
+            .foregroundStyle(theme.text.color)
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background(FieldBackground(theme: theme))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("kubectl source, \(sourceName)")
+        .popover(isPresented: $choosingSource, arrowEdge: .bottom) {
+            VStack(spacing: 4) {
+                ForEach(manager.installations) { item in
+                    Button {
+                        suggestedPath = item.path
+                        choosingSource = false
+                    } label: {
+                        HStack {
+                            Text(item.name)
+                            Spacer()
+                            if item.path == selectedPath { Image(systemName: "checkmark") }
+                        }
+                        .padding(8)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(item.path)
+                }
+                if manager.source == .custom, let path = manager.path {
+                    Button("Custom path") {
+                        suggestedPath = nil
+                        choosingSource = false
+                    }.help(path)
                 }
             }
-            if manager.ready {
-                Divider()
-                Button("Custom path…", action: choose)
-            }
-        } label: {
-            Text(sourceName).lineLimit(1).truncationMode(.middle)
+            .font(SBFont.ui(13))
+            .foregroundStyle(theme.text.color)
+            .padding(8)
+            .frame(width: 300)
+            .background(theme.elevated.color)
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize(horizontal: true, vertical: false)
-        .frame(maxWidth: 150)
-        .foregroundStyle(theme.text.color)
-        .help(suggested?.path ?? manager.path ?? "")
-        .accessibilityLabel("kubectl source, \(sourceName)")
     }
 
     private func choose() {
