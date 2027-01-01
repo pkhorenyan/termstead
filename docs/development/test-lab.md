@@ -102,7 +102,9 @@ Run `python3 TestLab/kubernetes.py` and open the sample session
 `lab-kubernetes`. The loopback fixture serves namespaces, pods, services and
 logs, pod details, events and metrics. Switch between the two sample contexts
 in the K8S sidebar and choose All namespaces to
-check the namespace column. Shell opens a simulator in this session. Type
+check the namespace column. Open two log tabs, filter one, then open Shell
+and return to the cluster. Check that the tabs and filter are restored and
+only the active tab streams logs. Shell opens a simulator in this session. Type
 `help` for available commands. Use a real test cluster for exec and port forwarding.
 In `tools`, open `api-00/app`, `api-03/proxy` or `collector-00/app` for long
 log samples. Filter the API requests by `WARN` or `status=503`.
@@ -112,6 +114,14 @@ Its EndpointSlice includes the unready `collector-11` pod.
 The session form validates a self-contained kubeconfig locally before saving
 it in Keychain under the session UUID. The browser uses a private temporary
 copy with the bundled kubectl and calls Kubernetes API paths via `get --raw`.
-Each workspace holds a directory lock. Termstead removes it when released and
+Each workspace holds a directory lock. Closing a cluster stops its requests
+and forwards. An open shell keeps the workspace available until its tab closes.
+Quitting stops active processes and removes temporary configurations. Termstead
 cleans abandoned workspaces on the next launch. Use only a trusted config. External files and credential
 plugins are rejected. Port forwards bind to loopback and stop on tab closure.
+
+On a disposable cluster, check that a failed init container opens its logs
+from the failure card. Use a role with list access but no watch access to
+verify that pod lists refresh every 30 seconds. With watch access, sustained
+changes trigger a full refresh at most once every 10 seconds. Check a list
+with more than 250 pods for missing or duplicate rows across pages.

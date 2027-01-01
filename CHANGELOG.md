@@ -64,6 +64,11 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Open logs for failed Kubernetes init and ephemeral containers.
+- Keep Kubernetes log tabs and filters when switching to a shell and stream only the active tab.
+- Limit Kubernetes refresh frequency, retry interrupted watches with backoff and page large lists.
+- Stop Kubernetes requests and clean up temporary kubeconfigs when closing sessions or quitting.
+
 - Preserve user keys named managedFields when editing Kubernetes YAML.
 - Protect unsaved YAML when closing tabs, reconnecting or quitting.
 - Clean up abandoned Kubernetes workspaces at launch.

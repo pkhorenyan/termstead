@@ -140,7 +140,9 @@
   The rollout bar tracks updated and ready replicas.
   Drag the top edge of the logs
   panel to resize it. Each pod and container opens in its own read-only
-  terminal tab. Drag log tabs to reorder them. Click an underlined namespace
+  terminal tab. Only the visible log tab streams updates. Switching to a shell
+  keeps the log tabs and filters. Returning to a live tab loads the latest lines.
+  Drag log tabs to reorder them. Click an underlined namespace
   to filter the list. Termstead includes kubectl.
   Use embedded certificates or a token. External authentication plugins
   and file references are currently unsupported.

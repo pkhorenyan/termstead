@@ -516,11 +516,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// straight after `applicationShouldTerminate`, and this never ran.
     func applicationWillTerminate(_ notification: Notification) {
         FileBrowser.cleanClipboardFiles()
-        // Quitting bypasses tab closure, including in windows without tab memory.
-        // Leave the tabs in place for the snapshot below.
+        // Keep the shell markers until TabMemory has excluded container shells.
+        var kubernetesTabs = [Connection]()
         for tab in connectionStore?.allTabs ?? [] {
-            if tab.kubernetes != nil || tab.kubernetesShell != nil { tab.close() }
+            if tab.kubernetes != nil || tab.kubernetesShell != nil { kubernetesTabs.append(tab) }
             else { tab.stopFileBrowser() }
+        }
+        defer {
+            for tab in kubernetesTabs { tab.close() }
+            // Only an application-wide quit should also close in-flight imports
+            // and validations that have no tab yet.
+            if notification.object is NSApplication { KubernetesClient.shutdown() }
         }
         guard let tabMemoryKey, let connectionStore, let themeStore else { return }
         if themeStore.reopenTabsAtLaunch {

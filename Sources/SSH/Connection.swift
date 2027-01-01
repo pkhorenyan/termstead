@@ -690,7 +690,10 @@ final class Connection: Identifiable {
 
     func startKubernetesShell(_ command: KubernetesCommand) {
         guard !didClose else { return }
-        kubernetesShell = command
+        if kubernetesShell == nil {
+            guard command.openShellTab() else { return fail("The Kubernetes session has closed.") }
+            kubernetesShell = command
+        }
         reconnectsAutomatically = false
         state = .running
         let environment = command.environment.map { "\($0.key)=\($0.value)" }
@@ -877,12 +880,22 @@ final class Connection: Identifiable {
         // SwiftTerm stops watching the process the moment `terminate` signals
         // it, and the tab's own watch goes here: without this nobody called
         // `waitpid`, and each closed tab left a zombie until Termstead quit.
-        if exitWatch != nil { ProcessReaper.shared.collect(terminalView.process.shellPid) }
+        let watchedPID = exitWatch == nil ? nil : terminalView.process.shellPid
         exitWatch?.cancel()
         exitWatch = nil
         desktop?.stop()
         vnc?.stop()
         if state.isRunning, terminalView.process.running { terminalView.terminate() }
+        if let watchedPID {
+            // kubectl exec handles SIGTERM itself. If still our live child,
+            // stop it before handing reaping to the background queue.
+            if kubernetesShell != nil, watchedPID > 0, waitpid(watchedPID, nil, WNOHANG) == 0 {
+                Darwin.kill(watchedPID, SIGKILL)
+            }
+            ProcessReaper.shared.collect(watchedPID)
+        }
+        kubernetesShell?.closeShellTab()
+        kubernetesShell = nil
         removeWorkDirectory()
     }
 

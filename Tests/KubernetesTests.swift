@@ -286,6 +286,65 @@ struct KubernetesTests {
         await #expect(throws: KubernetesError.insecureServer) { try await KubernetesClient.open(config: insecure) }
     }
 
+    @Test func closingClientStopsQuietProcessesAndRejectsLateStarts() async throws {
+        let client = try await KubernetesClient.open(config: config, isLab: true)
+        let pod = try #require(KubernetesResource.parseList(pods, kind: .pods).last)
+        let command = try client.shell(pod: pod, context: client.currentContext, container: "web")
+        let process = Process()
+        let input = Pipe()
+        process.standardInput = input
+        process.standardOutput = FileHandle.nullDevice
+        try command.start(process)
+        defer { try? input.fileHandleForWriting.close() }
+        client.close()
+        for _ in 0..<100 where process.isRunning {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!process.isRunning)
+        #expect(throws: CancellationError.self) { try command.start(Process()) }
+        let directory = try #require(command.environment["HOME"])
+        #expect(!FileManager.default.fileExists(atPath: directory))
+    }
+
+    @Test @MainActor func closingBrowserPreservesOpenShellUntilItsTabCloses() async throws {
+        let client = try await KubernetesClient.open(config: config, isLab: true)
+        let pod = try #require(KubernetesResource.parseList(pods, kind: .pods).last)
+        let command = try client.shell(pod: pod, context: client.currentContext, container: "web")
+        let directory = try #require(command.environment["HOME"])
+        let tab = Connection(sessionID: nil, title: "Shell", address: "", keyDescription: "", kind: .ssh)
+        tab.startKubernetesShell(command)
+        client.close()
+        #expect(FileManager.default.fileExists(atPath: directory + "/config"))
+        tab.close()
+        #expect(!FileManager.default.fileExists(atPath: directory))
+        await #expect(throws: CancellationError.self) {
+            try await client.namespaces(context: client.currentContext)
+        }
+    }
+
+    @Test func logsIncludeInitAndEphemeralContainersWithoutChangingShellTargets() async throws {
+        let data = Data("""
+        {"items":[{"metadata":{"name":"api","namespace":"tools","uid":"p1"},
+        "spec":{"containers":[{"name":"web"}],"initContainers":[{"name":"setup"}],
+                "ephemeralContainers":[{"name":"debug"}]}}]}
+        """.utf8)
+        let pod = try #require(KubernetesResource.parseList(data, kind: .pods).first)
+        let client = try await KubernetesClient.open(config: config)
+        #expect(pod.containers == ["web"])
+        for name in ["setup", "debug"] {
+            for follow in [true, false] {
+                let path = try client.logPath(pod: pod, container: name, follow: follow)
+                #expect(path.hasSuffix("&container=" + name))
+            }
+            #expect(throws: KubernetesError.invalidTarget) {
+                try client.shell(pod: pod, context: client.currentContext, container: name)
+            }
+        }
+        #expect(throws: KubernetesError.invalidTarget) {
+            try client.logPath(pod: pod, container: "other", follow: false)
+        }
+    }
+
     @Test func podIdentityAndDetailsAreNamespaceAware() throws {
         let list = try KubernetesResource.parseList(pods, kind: .pods)
         #expect(list.map(\.id) == ["p2", "p1"])
@@ -971,6 +1030,67 @@ struct KubernetesTests {
         let list = try KubernetesResource.parseList(pods, kind: .pods)
         #expect(targets.flatMap { list.filter($0.matches) }.map(\.id) == ["p1"])
         #expect(try service.endpoints(from: Data(#"{"items":[]}"#.utf8)).isEmpty)
+    }
+
+    @Test func listsFollowOpaqueTokensAcrossEmptyPagesAndKeepSelectors() async throws {
+        let path = "/api/v1/pods?fieldSelector=spec.nodeName%3Dnode-a"
+        let base = path + "&limit=250"
+        var requests: [String] = []
+        let data = try await KubernetesClient.listData(path) { request in
+            requests.append(request)
+            switch requests.count {
+            case 1:
+                return Data(#"{"metadata":{"continue":"a+/=&%#?"},"items":[{"metadata":{"name":"first"}}]}"#.utf8)
+            case 2:
+                return Data(#"{"metadata":{"continue":"last"},"items":[]}"#.utf8)
+            default:
+                return Data(#"{"metadata":{"continue":""},"items":[{"metadata":{"name":"second"}}]}"#.utf8)
+            }
+        }
+        #expect(requests == [base, base + "&continue=a%2B%2F%3D%26%25%23%3F", base + "&continue=last"])
+        #expect(try KubernetesResource.parseList(data, kind: .pods).map(\.name) == ["first", "second"])
+        let dashboard = KubernetesDashboard(nodes: nil, metrics: nil, pods: data, events: nil, workloads: [:])
+        #expect(dashboard.pods?.total == 2)
+    }
+
+    @Test func metricsDoNotRequireLimitSupport() async throws {
+        let path = "/apis/metrics.k8s.io/v1beta1/nodes"
+        let sample = Data(#"{"items":[{"metadata":{"name":"node-a"},"usage":{"cpu":"1"}}]}"#.utf8)
+        let data = try await KubernetesClient.listData(path) { request in
+            #expect(request == path)
+            return sample
+        }
+        #expect(data == sample)
+    }
+
+    @Test func listsRejectMalformedOrEndlessPaginationAndDoNotReturnPartialData() async {
+        let path = "/api/v1/pods"
+        let first = Data(#"{"metadata":{"continue":"next"},"items":[{"metadata":{"name":"first"}}]}"#.utf8)
+        await #expect(throws: KubernetesError.invalidResponse) {
+            try await KubernetesClient.listData(path) { _ in first }
+        }
+        await #expect(throws: KubernetesError.invalidResponse) {
+            try await KubernetesClient.listData(path) { _ in
+                Data(#"{"metadata":{"continue":42},"items":[]}"#.utf8)
+            }
+        }
+        await #expect(throws: KubernetesError.tooLarge) {
+            try await KubernetesClient.listData(path, byteLimit: first.count) { _ in first }
+        }
+        await #expect(throws: KubernetesError.tooLarge) {
+            var count = 0
+            return try await KubernetesClient.listData(path) { _ in
+                count += 1
+                guard count <= 256 else { throw KubernetesError.invalidResponse }
+                return Data(#"{"metadata":{"continue":"\#(count)"},"items":[]}"#.utf8)
+            }
+        }
+        await #expect(throws: KubernetesError.forbidden) {
+            try await KubernetesClient.listData(path) { request in
+                guard request == path + "?limit=250" else { throw KubernetesError.forbidden }
+                return first
+            }
+        }
     }
 
     @Test func failuresNeverExposeServerText() {

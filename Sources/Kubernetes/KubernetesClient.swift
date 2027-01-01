@@ -116,6 +116,16 @@ struct KubernetesCommand: Sendable {
          "LANG": "en_US.UTF-8", "TERM": "xterm-256color"]
     }
 
+    func openShellTab() -> Bool { workspace.openShellTab() }
+    func closeShellTab() { workspace.closeShellTab() }
+
+    func start(_ process: Process) throws {
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        process.environment = environment
+        try workspace.start(process)
+    }
+
     fileprivate func run(failure: KubernetesError, input: Data? = nil) async throws -> Data {
         try await run(failure: failure, timeout: 30, input: input) { output in
             var data = Data()
@@ -174,9 +184,6 @@ struct KubernetesCommand: Sendable {
             try Task.checkCancellation()
             return try await BlockingWork.run {
                 let output = Pipe(), errors = Pipe()
-                process.executableURL = URL(fileURLWithPath: executable)
-                process.arguments = arguments
-                process.environment = environment
                 let stdin = input.map { _ in Pipe() }
                 if let stdin {
                     guard fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
@@ -188,7 +195,7 @@ struct KubernetesCommand: Sendable {
                 }
                 process.standardOutput = output
                 process.standardError = failure == .requestFailed ? errors : FileHandle.nullDevice
-                try process.run()
+                try start(process)
                 let stop = DispatchWorkItem {
                     if process.isRunning { process.terminate() }
                 }
@@ -241,31 +248,109 @@ struct KubernetesCommand: Sendable {
 private final class KubernetesWorkspace: Sendable {
     let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/kubectl").path
     private static let prefix = "termstead-kube-"
-    private let lock: Int32
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(prefix + UUID().uuidString, isDirectory: true)
     var config: URL { directory.appendingPathComponent("config") }
 
+    // A shell tab can reconnect after its browser closes. Only those tabs keep
+    // the config alive once the browser's requests and forwards have stopped.
+    private struct Entry: Sendable {
+        let lock: Int32
+        var closed = false
+        var shellTabs = 0
+        var processes = Set<Process>()
+    }
+
+    private struct Registry: Sendable {
+        var entries = [URL: Entry]()
+        var quitting = false
+
+        mutating func close(_ directory: URL, force: Bool = false) {
+            guard var entry = entries[directory] else { return }
+            for process in entry.processes where process.isRunning {
+                Darwin.kill(process.processIdentifier, SIGKILL)
+            }
+            if force || entry.shellTabs == 0 {
+                entries.removeValue(forKey: directory)
+                try? FileManager.default.removeItem(at: directory)
+                Darwin.close(entry.lock)
+            } else {
+                entry.closed = true
+                entry.processes.removeAll()
+                entries[directory] = entry
+            }
+        }
+    }
+
+    private static let registry = OSAllocatedUnfairLock(initialState: Registry())
+
     init(text: String) throws {
         guard FileManager.default.isExecutableFile(atPath: executable) else { throw KubernetesError.unavailable }
         guard text.utf8.count <= 8 * 1024 * 1024 else { throw KubernetesError.tooLarge }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        guard let descriptor = Self.lockDirectory(directory) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        lock = descriptor
-        guard FileManager.default.createFile(atPath: config.path, contents: Data(text.utf8),
-                                             attributes: [.posixPermissions: 0o600]) else {
-            try? FileManager.default.removeItem(at: directory)
-            Darwin.close(lock)
-            throw CocoaError(.fileWriteUnknown)
+        let data = Data(text.utf8)
+        try Self.registry.withLock { registry in
+            guard !registry.quitting else { throw CancellationError() }
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            guard let descriptor = Self.lockDirectory(directory) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            guard FileManager.default.createFile(atPath: config.path, contents: data,
+                                                 attributes: [.posixPermissions: 0o600]) else {
+                try? FileManager.default.removeItem(at: directory)
+                Darwin.close(descriptor)
+                throw CocoaError(.fileWriteUnknown)
+            }
+            registry.entries[directory] = Entry(lock: descriptor)
         }
     }
 
     deinit {
-        try? FileManager.default.removeItem(at: directory)
-        Darwin.close(lock)
+        Self.registry.withLock { $0.close(directory, force: true) }
+    }
+
+    func start(_ process: Process) throws {
+        let onExit = process.terminationHandler
+        process.terminationHandler = { [weak self] child in
+            self?.finished(child)
+            onExit?(child)
+        }
+        // Serialize spawn with close so no child can appear after the exit sweep.
+        try Self.registry.withLock { registry in
+            guard registry.entries[directory]?.closed == false else { throw CancellationError() }
+            try process.run()
+            registry.entries[directory]?.processes.insert(process)
+        }
+    }
+
+    private func finished(_ process: Process) {
+        Self.registry.withLock { registry in
+            _ = registry.entries[directory]?.processes.remove(process)
+        }
+    }
+
+    func openShellTab() -> Bool {
+        Self.registry.withLock { registry in
+            guard registry.entries[directory]?.closed == false else { return false }
+            registry.entries[directory]?.shellTabs += 1
+            return true
+        }
+    }
+
+    func closeShellTab() {
+        Self.registry.withLock { registry in
+            registry.entries[directory]?.shellTabs -= 1
+            if registry.entries[directory]?.closed == true { registry.close(directory) }
+        }
+    }
+
+    func close() { Self.registry.withLock { $0.close(directory) } }
+
+    static func shutdown() {
+        registry.withLock { registry in
+            registry.quitting = true
+            for directory in registry.entries.keys { registry.close(directory, force: true) }
+        }
     }
 
     // The kernel releases this lock after a crash. Never follow a symlink or remove
@@ -311,6 +396,10 @@ final class KubernetesClient: Sendable {
     static func cleanOrphanedWorkspaces(in parent: URL = FileManager.default.temporaryDirectory) {
         KubernetesWorkspace.cleanOrphans(in: parent)
     }
+
+    func close() { workspace.close() }
+
+    static func shutdown() { KubernetesWorkspace.shutdown() }
 
     static func open(config: String, isLab: Bool = false) async throws -> KubernetesClient {
         let workspace = try await BlockingWork.run { try KubernetesWorkspace(text: config) }
@@ -388,8 +477,56 @@ final class KubernetesClient: Sendable {
         return try await request.run(failure: .requestFailed)
     }
 
+    private func list(_ path: String, context: String, timeout: Int = 20) async throws -> Data {
+        try await Self.listData(path) { try await get($0, context: context, timeout: timeout) }
+    }
+
+    static func listData(_ path: String, byteLimit: Int = 128 * 1024 * 1024,
+                         fetch: (String) async throws -> Data) async throws -> Data {
+        typealias Object = [String: Any]
+        // Some Metrics API implementations don't support a limit. Still follow a token if provided.
+        let base = path.hasPrefix("/apis/metrics.k8s.io/") ? path : path + (path.contains("?") ? "&" : "?") + "limit=250"
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        var request = base
+        var seen = Set<String>()
+        var remaining = byteLimit
+        var result = Data(#"{"items":["#.utf8)
+        var hasItems = false
+        for page in 0..<256 {
+            try Task.checkCancellation()
+            let data = try await fetch(request)
+            try Task.checkCancellation()
+            guard data.count <= remaining else { throw KubernetesError.tooLarge }
+            remaining -= data.count
+            guard let list = try? JSONSerialization.jsonObject(with: data) as? Object,
+                  let items = list["items"] as? [Object],
+                  let metadata = (list["metadata"] ?? Object()) as? Object,
+                  let token = (metadata["continue"] ?? "") as? String else { throw KubernetesError.invalidResponse }
+            if page == 0, token.isEmpty { return data }
+
+            // Keep only one decoded page in memory while joining the item arrays.
+            if !items.isEmpty {
+                let array = try JSONSerialization.data(withJSONObject: items, options: .withoutEscapingSlashes)
+                if hasItems { result.append(0x2C) }
+                guard result.count + array.count <= byteLimit else { throw KubernetesError.tooLarge }
+                result.append(array.dropFirst().dropLast())
+                hasItems = true
+            }
+            if token.isEmpty {
+                result.append(contentsOf: "]}".utf8)
+                return result
+            }
+            guard token.utf8.count <= 8192, seen.insert(token).inserted,
+                  let encoded = token.addingPercentEncoding(withAllowedCharacters: unreserved) else {
+                throw KubernetesError.invalidResponse
+            }
+            request = base + (base.contains("?") ? "&" : "?") + "continue=" + encoded
+        }
+        throw KubernetesError.tooLarge
+    }
+
     func namespaces(context: String) async throws -> [String] {
-        let data = try await get("/api/v1/namespaces", context: context)
+        let data = try await list("/api/v1/namespaces", context: context)
         let namespaces = try KubernetesResource.items(data).compactMap { item in
             (item["metadata"] as? [String: Any])?["name"] as? String
         }
@@ -397,7 +534,7 @@ final class KubernetesClient: Sendable {
     }
 
     func dashboard(context: String) async -> KubernetesDashboard {
-        async let metrics = try? get("/apis/metrics.k8s.io/v1beta1/nodes", context: context, timeout: 5)
+        async let metrics = try? list("/apis/metrics.k8s.io/v1beta1/nodes", context: context, timeout: 5)
         var lists: [KubernetesKind: Data] = [:]
         var workloads: [KubernetesKind: Int] = [:]
         // Each request starts a kubectl process. Bound the fan-out while keeping RBAC failures independent.
@@ -407,7 +544,7 @@ final class KubernetesClient: Sendable {
                 guard !Task.isCancelled, let kind = requests.next() else { return }
                 group.addTask {
                     let filter = kind == .events ? "?fieldSelector=type%3DWarning" : ""
-                    let data = try? await self.get("\(kind.api)/\(kind.rawValue)\(filter)", context: context, timeout: 5)
+                    let data = try? await self.list("\(kind.api)/\(kind.rawValue)\(filter)", context: context, timeout: 5)
                     return (kind, data)
                 }
             }
@@ -441,16 +578,16 @@ final class KubernetesClient: Sendable {
         }
         let endpoint = "\(path)/\(kind.rawValue)"
         if kind == .pods || kind == .nodes {
-            async let metrics = try? get("/apis/metrics.k8s.io/v1beta1\(endpoint)", context: context, timeout: 5)
+            async let metrics = try? list("/apis/metrics.k8s.io/v1beta1\(endpoint)", context: context, timeout: 5)
             if kind == .nodes {
-                let data = try await get(kind.api + endpoint, context: context)
+                let data = try await list(kind.api + endpoint, context: context)
                 return try await KubernetesResource.parseList(data, kind: kind, metrics: metrics)
             }
-            async let events = try? get("/api/v1\(path)/events?fieldSelector=type%3DWarning", context: context, timeout: 5)
-            let data = try await get(kind.api + endpoint, context: context)
+            async let events = try? list("/api/v1\(path)/events?fieldSelector=type%3DWarning", context: context, timeout: 5)
+            let data = try await list(kind.api + endpoint, context: context)
             return try await KubernetesResource.parseList(data, kind: kind, metrics: metrics, events: events)
         }
-        let data = try await get(kind.api + endpoint, context: context)
+        let data = try await list(kind.api + endpoint, context: context)
         return try KubernetesResource.parseList(data, kind: kind)
     }
 
@@ -467,7 +604,7 @@ final class KubernetesClient: Sendable {
         try validate(service, container: nil)
         let path = "/apis/discovery.k8s.io/v1/namespaces/\(service.namespace)/endpointslices"
         let selector = "?labelSelector=kubernetes.io%2Fservice-name%3D\(service.name)"
-        let data = try await get(path + selector, context: context)
+        let data = try await list(path + selector, context: context)
         try Task.checkCancellation()
         return try service.endpoints(from: data)
     }
@@ -482,14 +619,14 @@ final class KubernetesClient: Sendable {
     private func nodePods(_ node: KubernetesResource, context: String) async throws -> Data {
         guard node.kind == .nodes else { throw KubernetesError.invalidTarget }
         try validate(node, container: nil)
-        return try await get("/api/v1/pods?fieldSelector=spec.nodeName%3D\(node.name)", context: context)
+        return try await list("/api/v1/pods?fieldSelector=spec.nodeName%3D\(node.name)", context: context)
     }
 
     func nodeDiagnosticsData(_ node: KubernetesResource, context: String) async -> (pods: Data?, events: Data?) {
         guard node.kind == .nodes, Self.validName(node.name), Self.validName(node.id) else { return (nil, nil) }
         async let pods = try? nodePods(node, context: context)
-        async let events = try? get("/api/v1/events?fieldSelector=involvedObject.uid%3D\(node.id)",
-                                    context: context, timeout: 5)
+        async let events = try? list("/api/v1/events?fieldSelector=involvedObject.uid%3D\(node.id)",
+                                     context: context, timeout: 5)
         return await (pods, events)
     }
 
@@ -654,12 +791,13 @@ final class KubernetesClient: Sendable {
         return data
     }
 
-    private func validate(_ resource: KubernetesResource, container: String?) throws {
+    private func validate(_ resource: KubernetesResource, container: String?, forLogs: Bool = false) throws {
         guard Self.validName(resource.name),
               resource.kind.namespaced ? Self.validName(resource.namespace) : resource.namespace.isEmpty else {
             throw KubernetesError.invalidTarget
         }
-        if let container, !Self.validName(container) || !resource.containers.contains(container) {
+        let allowed = forLogs ? resource.logContainers : resource.containers
+        if let container, !Self.validName(container) || !allowed.contains(container) {
             throw KubernetesError.invalidTarget
         }
     }
@@ -708,8 +846,8 @@ final class KubernetesClient: Sendable {
         let namespace = "/namespaces/\(pod.namespace)"
         let path = "\(namespace)/pods/\(pod.name)"
         // Events and Metrics API access are independent of permission to read the pod.
-        async let events = try? get("/api/v1\(namespace)/events?fieldSelector=involvedObject.uid%3D\(pod.id)",
-                                    context: context, timeout: 5)
+        async let events = try? list("/api/v1\(namespace)/events?fieldSelector=involvedObject.uid%3D\(pod.id)",
+                                     context: context, timeout: 5)
         async let metrics = try? get("/apis/metrics.k8s.io/v1beta1\(path)", context: context, timeout: 5)
         let data = try await get("/api/v1\(path)", context: context)
         let details = try await KubernetesPodDetails(pod: pod, data: data, events: events, metrics: metrics)
@@ -717,9 +855,9 @@ final class KubernetesClient: Sendable {
         return details
     }
 
-    private func logPath(pod: KubernetesResource, container: String?, follow: Bool) throws -> String {
+    func logPath(pod: KubernetesResource, container: String?, follow: Bool) throws -> String {
         guard pod.kind == .pods else { throw KubernetesError.invalidTarget }
-        try validate(pod, container: container)
+        try validate(pod, container: container, forLogs: true)
         var path = "/api/v1/namespaces/\(pod.namespace)/pods/\(pod.name)/log?"
         path += follow ? "follow=true&tailLines=500" : "tailLines=500&limitBytes=1048576"
         if let container { path += "&container=\(container)" }

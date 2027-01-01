@@ -18,6 +18,9 @@ final class KubernetesBrowser {
     private(set) var error: String?
     private(set) var forwards: [KubernetesForward] = []
     var autoRefresh = true
+    var logTabs: [KubernetesLogTab] = []
+    var activeLog: KubernetesLogTab?
+    var logHeight: CGFloat = 240
     var search = ""
     var unhealthyOnly = false
     var nodeFilter: String?
@@ -270,6 +273,10 @@ final class KubernetesBrowser {
     func selectContext(_ value: KubernetesContext) {
         guard let client, !maintenanceRunning else { return }
         dismissRollout()
+        if context != value {
+            logTabs.removeAll()
+            activeLog = nil
+        }
         context = value
         namespaces = [value.namespace]
         namespace = value.namespace
@@ -314,28 +321,37 @@ final class KubernetesBrowser {
             await pollResources(every: 30)
             return
         }
+        let scope = namespace
         let changes = Task {
-            do {
-                let stream = try client.watchPods(context: context.name, namespace: namespace)
-                for try await chunk in stream {
-                    guard !Task.isCancelled else { return }
-                    guard !chunk.allSatisfy(\.isWhitespace) else { continue }
-                    podsChanged = true
+            var delay = 5
+            while !Task.isCancelled {
+                let started = ContinuousClock.now
+                do {
+                    let stream = try client.watchPods(context: context.name, namespace: scope)
+                    for try await chunk in stream {
+                        guard !Task.isCancelled else { return }
+                        if !chunk.allSatisfy(\.isWhitespace) { podsChanged = true }
+                    }
+                } catch KubernetesError.forbidden {
+                    return
+                } catch KubernetesError.unauthorized {
+                    return
+                } catch {
+                    // A broken stream falls back to periodic refresh while reconnecting.
                 }
-            } catch {
-                // Some identities can list pods but cannot watch them.
+                if ContinuousClock.now - started >= .seconds(30) { delay = 5 }
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                delay = min(delay * 2, 60)
             }
-            if !Task.isCancelled { watchEnded = true }
         }
         defer { changes.cancel() }
-        watchEnded = false
         podsChanged = false
         var ticks = 0
         while !Task.isCancelled {
             do { try await Task.sleep(for: .seconds(1)) } catch { return }
             guard !Task.isCancelled, autoRefresh else { return }
             ticks += 1
-            if !loading && (podsChanged || ticks >= (watchEnded ? 3 : 30)) {
+            if !loading && (ticks >= 30 || (podsChanged && ticks >= 10)) {
                 podsChanged = false
                 ticks = 0
                 reload()
@@ -344,7 +360,6 @@ final class KubernetesBrowser {
     }
 
     @ObservationIgnored private var podsChanged = false
-    @ObservationIgnored private var watchEnded = false
 
     private func pollResources(every seconds: Int) async {
         while autoRefresh && !Task.isCancelled {
@@ -455,6 +470,8 @@ final class KubernetesBrowser {
         namespaceRequest?.cancel()
         for forward in forwards { forward.stop() }
         forwards.removeAll()
+        client?.close()
+        client = nil
     }
 }
 
@@ -485,9 +502,6 @@ final class KubernetesForward: Identifiable {
 
     func start() throws {
         let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: command.executable)
-        process.arguments = command.arguments
-        process.environment = command.environment
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = output
@@ -500,16 +514,21 @@ final class KubernetesForward: Identifiable {
             let chunk = String(decoding: data, as: UTF8.self)
             Task { @MainActor in self?.receive(chunk) }
         }
-        process.terminationHandler = { [weak self, command] process in
+        process.terminationHandler = { [weak self] process in
             let success = process.terminationStatus == 0
             Task { @MainActor in
                 guard let self else { return }
                 self.ready = false
                 self.status = success ? "Stopped" : self.failure ?? "Failed · Check access and pod availability"
             }
-            withExtendedLifetime(command) {}
         }
-        try process.run()
+        do {
+            try command.start(process)
+        } catch {
+            output.fileHandleForReading.readabilityHandler = nil
+            process.terminationHandler = nil
+            throw error
+        }
     }
 
     private func receive(_ chunk: String) {

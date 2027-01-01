@@ -13,11 +13,8 @@ struct KubernetesPane: View {
     private typealias Column = KubernetesColumn
     @State private var sortColumn: Column?
     @State private var ascending = true
-    @State private var logTabs: [LogTarget] = []
-    @State private var activeLog: LogTarget?
-    @State private var logWidths: [LogTarget: CGFloat] = [:]
-    @State private var logDrag: (target: LogTarget, shift: CGFloat, offset: CGFloat)?
-    @State private var logHeight: CGFloat = 240
+    @State private var logWidths: [UUID: CGFloat] = [:]
+    @State private var logDrag: (target: KubernetesLogTab, shift: CGFloat, offset: CGFloat)?
     @State private var resizeStart: CGFloat?
 
     private struct RefreshScope: Equatable {
@@ -26,26 +23,6 @@ struct KubernetesPane: View {
         let namespace: String?
         let kind: KubernetesKind
         let overview: Bool
-    }
-
-    private struct LogTarget: Hashable {
-        let pod: KubernetesResource
-        let container: String?
-        let previous: Bool
-
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.pod.id == rhs.pod.id && lhs.container == rhs.container && lhs.previous == rhs.previous
-        }
-
-        func hash(into hasher: inout Hasher) {
-            hasher.combine(pod.id)
-            hasher.combine(container)
-            hasher.combine(previous)
-        }
-
-        var title: String {
-            [pod.name, container, previous ? "Previous" : nil].compactMap { $0 }.joined(separator: " / ")
-        }
     }
 
     @State private var widths: [Column: CGFloat] = [:]
@@ -100,7 +77,7 @@ struct KubernetesPane: View {
                         listing
                     }
                 }
-                if !logTabs.isEmpty {
+                if !model.logTabs.isEmpty {
                     logPanel(client: client, context: context)
                 }
             } else if let error = model.error {
@@ -220,10 +197,8 @@ struct KubernetesPane: View {
         .onChange(of: model.forwards.count) { if model.forwards.isEmpty { model.showForwards = false } }
         .onExitCommand { _ = model.dismissTopPanel() }
         .onChange(of: model.context) {
-            logTabs.removeAll()
             logWidths.removeAll()
             logDrag = nil
-            activeLog = nil
         }
         .onChange(of: model.kind) { sortColumn = nil }
         .task(id: RefreshScope(enabled: model.autoRefresh, context: model.context,
@@ -242,32 +217,38 @@ struct KubernetesPane: View {
 
     private func openLogs(_ pod: KubernetesResource, _ container: String?, previous: Bool) {
         model.selected = nil
-        let target = LogTarget(pod: pod, container: container, previous: previous)
-        if !logTabs.contains(target) { logTabs.append(target) }
-        activeLog = target
+        if let existing = model.logTabs.first(where: {
+            $0.pod.id == pod.id && $0.container == container && $0.previousOnly == previous
+        }) {
+            model.activeLog = existing
+            return
+        }
+        let target = KubernetesLogTab(pod: pod, container: container, previousOnly: previous)
+        model.logTabs.append(target)
+        model.activeLog = target
     }
 
-    private func closeLog(_ target: LogTarget) {
-        guard let index = logTabs.firstIndex(of: target) else { return }
-        logTabs.remove(at: index)
-        logWidths[target] = nil
-        if logDrag?.target == target { logDrag = nil }
-        if activeLog == target {
-            activeLog = logTabs.isEmpty ? nil : logTabs[min(index, logTabs.count - 1)]
+    private func closeLog(_ target: KubernetesLogTab) {
+        guard let index = model.logTabs.firstIndex(where: { $0 === target }) else { return }
+        model.logTabs.remove(at: index)
+        logWidths[target.id] = nil
+        if logDrag?.target === target { logDrag = nil }
+        if model.activeLog === target {
+            model.activeLog = model.logTabs.isEmpty ? nil : model.logTabs[min(index, model.logTabs.count - 1)]
         }
     }
 
-    private func dragLog(_ target: LogTarget, travel: CGFloat) {
-        guard let index = logTabs.firstIndex(of: target) else { return }
-        let widths = logTabs.map { (logWidths[$0] ?? 0) + 4 }
-        let shift = logDrag?.target == target ? logDrag?.shift ?? 0 : 0
+    private func dragLog(_ target: KubernetesLogTab, travel: CGFloat) {
+        guard let index = model.logTabs.firstIndex(where: { $0 === target }) else { return }
+        let widths = model.logTabs.map { (logWidths[$0.id] ?? 0) + 4 }
+        let shift = logDrag?.target === target ? logDrag?.shift ?? 0 : 0
         let slot = TabReorder.slot(from: index, offset: travel - shift, widths: widths)
         let offset = TabReorder.clamped(travel - shift, at: index, widths: widths)
         logDrag = (target, shift + slot.shift, offset - slot.shift)
         if slot.index != index {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
-                logTabs.remove(at: index)
-                logTabs.insert(target, at: slot.index)
+                model.logTabs.remove(at: index)
+                model.logTabs.insert(target, at: slot.index)
             }
         }
     }
@@ -283,16 +264,16 @@ struct KubernetesPane: View {
                 }
                 .gesture(DragGesture(coordinateSpace: .global)
                     .onChanged { gesture in
-                        let start = resizeStart ?? logHeight
+                        let start = resizeStart ?? model.logHeight
                         resizeStart = start
-                        logHeight = min(520, max(160, start - gesture.translation.height))
+                        model.logHeight = min(520, max(160, start - gesture.translation.height))
                     }
                     .onEnded { _ in resizeStart = nil })
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
-                    ForEach(logTabs, id: \.self) { target in
+                    ForEach(model.logTabs) { target in
                         HStack(spacing: 6) {
-                            Button { activeLog = target } label: {
+                            Button { model.activeLog = target } label: {
                                 Label(target.title, systemImage: "doc.text")
                                     .lineLimit(1).truncationMode(.middle).frame(maxWidth: 220)
                             }
@@ -300,7 +281,7 @@ struct KubernetesPane: View {
                             .padding(.leading, 10)
                             .frame(maxHeight: .infinity)
                             .overlay {
-                                TabInteraction(onSelect: { activeLog = target },
+                                TabInteraction(onSelect: { model.activeLog = target },
                                                onMiddleClick: { closeLog(target) },
                                                onDrag: { dragLog(target, travel: $0) },
                                                onDragEnd: { logDrag = nil })
@@ -313,29 +294,24 @@ struct KubernetesPane: View {
                             .accessibilityLabel("Close logs for " + target.title)
                         }
                         .padding(.trailing, 10).frame(height: 27)
-                        .background(activeLog == target ? theme.selectedStrong.color : theme.elevated.color,
+                        .background(model.activeLog === target ? theme.selectedStrong.color : theme.elevated.color,
                                     in: RoundedRectangle(cornerRadius: 6))
-                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { logWidths[target] = $0 }
-                        .offset(x: logDrag?.target == target ? logDrag?.offset ?? 0 : 0)
-                        .zIndex(logDrag?.target == target ? 1 : 0)
-                        .transaction { if logDrag?.target == target { $0.animation = nil } }
-                        .id(target)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { logWidths[target.id] = $0 }
+                        .offset(x: logDrag?.target === target ? logDrag?.offset ?? 0 : 0)
+                        .zIndex(logDrag?.target === target ? 1 : 0)
+                        .transaction { if logDrag?.target === target { $0.animation = nil } }
+                        .id(target.id)
                     }
                 }
                 .padding(.horizontal, 10)
             }
             .frame(height: 30)
-            ZStack {
-                ForEach(logTabs, id: \.self) { target in
-                    KubernetesLogs(client: client, context: context.name, pod: target.pod,
-                                   container: target.container, previousOnly: target.previous)
-                        .opacity(activeLog == target ? 1 : 0)
-                        .allowsHitTesting(activeLog == target)
-                        .accessibilityHidden(activeLog != target)
-                }
+            if let activeLog = model.activeLog {
+                KubernetesLogs(client: client, context: context.name, tab: activeLog)
+                    .id(activeLog.id)
             }
         }
-        .frame(height: logHeight)
+        .frame(height: model.logHeight)
         .background(theme.chrome.color)
     }
 
@@ -1373,92 +1349,117 @@ private struct PortForm: View {
     }
 }
 
+@MainActor
+@Observable
+final class KubernetesLogTab: Identifiable {
+    let id = UUID()
+    let pod: KubernetesResource
+    let container: String?
+    let previousOnly: Bool
+
+    init(pod: KubernetesResource, container: String?, previousOnly: Bool) {
+        self.pod = pod
+        self.container = container
+        self.previousOnly = previousOnly
+    }
+
+    var title: String {
+        [pod.name, container, previousOnly ? "Previous" : nil].compactMap { $0 }.joined(separator: " / ")
+    }
+
+    var text = ""
+    var showPrevious = false
+    var previous: Bool { previousOnly || showPrevious }
+    var paused = false
+    var live: Bool { !previous && !paused }
+    var search = ""
+    var revision = 0
+    var loadedPreviousRevision: Int?
+    var message: String?
+    var failed = false
+}
+
 private struct KubernetesLogs: View {
     @Environment(\.theme) private var theme
     let client: KubernetesClient
     let context: String
-    let pod: KubernetesResource
-    let container: String?
-    @State private var text = ""
-    let previousOnly: Bool
-    @State private var showPrevious = false
-    private var previous: Bool { previousOnly || showPrevious }
-    @State private var paused = false
-    private var live: Bool { !previous && !paused }
-    @State private var search = ""
-    @State private var revision = 0
-    @State private var message: String?
-    @State private var failed = false
+    @Bindable var tab: KubernetesLogTab
 
     private var filteredText: String {
-        guard !search.isEmpty else { return text }
-        return text.components(separatedBy: "\n").filter {
-            $0.localizedCaseInsensitiveContains(search)
+        guard !tab.search.isEmpty else { return tab.text }
+        return tab.text.components(separatedBy: "\n").filter {
+            $0.localizedCaseInsensitiveContains(tab.search)
         }.joined(separator: "\n")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                SBTextField(text: $search, placeholder: "Filter log lines", font: .system(size: 13))
+                SBTextField(text: $tab.search, placeholder: "Filter log lines", font: .system(size: 13))
                 Spacer()
-                if previousOnly {
+                if tab.previousOnly {
                     Text("Previous run").foregroundStyle(theme.textSecondary.color)
                 } else {
-                    Toggle("Previous container", isOn: $showPrevious)
+                    Toggle("Previous container", isOn: $tab.showPrevious)
                         .help("Show logs from the previous run of this container in the same pod.")
-                        .onChange(of: previous) { paused = false }
+                        .onChange(of: tab.previous) {
+                            tab.paused = false
+                            tab.loadedPreviousRevision = nil
+                            tab.text = ""
+                        }
                 }
-                if failed {
-                    Button("Retry") { revision += 1 }
-                } else if previous {
-                    Button("Refresh") { revision += 1 }
+                if tab.failed {
+                    Button("Retry") { tab.revision += 1 }
+                } else if tab.previous {
+                    Button("Refresh") { tab.revision += 1 }
                 } else {
-                    Button(paused ? "Resume" : "Pause") { paused.toggle() }
+                    Button(tab.paused ? "Resume" : "Pause") { tab.paused.toggle() }
                 }
             }
-            if let message {
+            if let message = tab.message {
                 Text(message).foregroundStyle(theme.textSecondary.color)
             }
             LogTerminal(text: filteredText, theme: theme)
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .foregroundStyle(theme.text.color)
-        .task(id: "\(revision)-\(previous)-\(live)") {
-            failed = false
-            if paused { message = "Paused"; return }
-            if previous { text = "" }
-            message = "Loading…"
+        .task(id: "\(tab.revision)-\(tab.previous)-\(tab.live)") {
+            tab.failed = false
+            if tab.paused { tab.message = "Paused"; return }
+            if tab.previous && tab.loadedPreviousRevision == tab.revision { return }
+            tab.message = "Loading…"
             do {
-                if live {
+                if tab.live {
                     while !Task.isCancelled {
-                        let stream = try await client.followLogs(pod: pod, context: context, container: container)
+                        let stream = try await client.followLogs(pod: tab.pod, context: context, container: tab.container)
                         var firstChunk = true
                         for try await chunk in stream {
                             guard !Task.isCancelled else { return }
-                            message = nil
-                            if firstChunk { text = ""; firstChunk = false }
-                            text += chunk
-                            if text.utf8.count > 1_048_576 {
-                                text = String(decoding: text.utf8.suffix(786_432), as: UTF8.self)
+                            tab.message = nil
+                            if firstChunk { tab.text = ""; firstChunk = false }
+                            tab.text += chunk
+                            if tab.text.utf8.count > 1_048_576 {
+                                tab.text = String(decoding: tab.text.utf8.suffix(786_432), as: UTF8.self)
                             }
                         }
-                        try await client.verifyLogTarget(pod, context: context)
+                        try Task.checkCancellation()
+                        try await client.verifyLogTarget(tab.pod, context: context)
                         guard !Task.isCancelled else { return }
-                        message = "Reconnecting…"
+                        tab.message = "Reconnecting…"
                         try await Task.sleep(for: .seconds(2))
                     }
                 } else {
-                    let logs = try await client.logs(pod: pod, context: context, container: container, previous: previous)
+                    let logs = try await client.logs(pod: tab.pod, context: context, container: tab.container, previous: tab.previous)
                     guard !Task.isCancelled else { return }
-                    text = logs
-                    message = logs.isEmpty ? "No logs" : nil
+                    tab.text = logs
+                    tab.loadedPreviousRevision = tab.revision
+                    tab.message = logs.isEmpty ? "No logs" : nil
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                if error as? KubernetesError == .replacedPod { text = "" }
-                failed = true
-                message = error.localizedDescription
+                if error as? KubernetesError == .replacedPod { tab.text = "" }
+                tab.failed = true
+                tab.message = error.localizedDescription
             }
         }
     }

@@ -118,6 +118,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     let labels: [String: String]
     private(set) var details: [KubernetesPodDetails.Row] = []
     let containers: [String]
+    private(set) var logContainers: [String] = []
     let ports: [Int]
     private(set) var ready = ""
     private(set) var containerReadiness: [String: Bool] = [:]
@@ -426,6 +427,9 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
 
         switch kind {
         case .pods:
+            logContainers = containers + ["initContainers", "ephemeralContainers"].flatMap { key in
+                (spec[key] as? [Object] ?? []).compactMap { $0["name"] as? String }
+            }
             isUnhealthy = Self.health(item, isPod: true) == .unhealthy
             let statuses = state["containerStatuses"] as? [Object] ?? []
             for container in statuses {
