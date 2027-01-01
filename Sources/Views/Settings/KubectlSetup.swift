@@ -36,8 +36,8 @@ struct KubectlSetup: View {
             if settings || !manager.ready || onReady != nil {
                 VStack(alignment: .leading, spacing: 8) {
                     if !manager.ready {
-                        Label("Kubernetes requires kubectl on this Mac.", systemImage: "cube")
-                            .font(SBFont.ui(13, .semibold))
+                        Label("kubectl is required", systemImage: "cube")
+                            .font(SBFont.ui(13, .regular))
                             .foregroundStyle(theme.text.color)
                         if !manager.busy && manager.installations.isEmpty {
                             Text("Install kubectl, then refresh or choose its location.")
