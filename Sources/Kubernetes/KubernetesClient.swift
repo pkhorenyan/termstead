@@ -13,7 +13,7 @@ enum KubernetesError: String, LocalizedError {
     case invalidYAML = "Invalid YAML. Check indentation and use a single resource."
     case manifestIdentity = "Keep the original kind, API version, name, namespace, UID and resource version."
     case logOverflow = "Live logs stopped because the stream exceeded the buffer. Refresh to see the latest lines."
-    case unavailable = "The bundled kubectl executable is missing."
+    case unavailable = "Install or choose a working kubectl in Kubernetes settings."
     case invalidConfig = "Invalid kubeconfig. Check the clusters, users and contexts."
     case insecureServer = "Use an HTTPS API server. Plain HTTP is allowed only on localhost."
     case externalFiles = "Use a self-contained kubeconfig with embedded certificates, keys and tokens."
@@ -276,7 +276,7 @@ struct KubernetesCommand: Sendable {
 }
 
 private final class KubernetesWorkspace: Sendable {
-    let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/kubectl").path
+    let executable: String
     private static let prefix = "termstead-kube-"
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(prefix + UUID().uuidString, isDirectory: true)
@@ -314,8 +314,9 @@ private final class KubernetesWorkspace: Sendable {
 
     private static let registry = OSAllocatedUnfairLock(initialState: Registry())
 
-    init(text: String) throws {
-        guard FileManager.default.isExecutableFile(atPath: executable) else { throw KubernetesError.unavailable }
+    init(text: String, tool: KubectlManager.Selection) throws {
+        let destination = tool.managed ? directory.appendingPathComponent("kubectl") : tool.file
+        executable = destination.path
         guard text.utf8.count <= 8 * 1024 * 1024 else { throw KubernetesError.tooLarge }
         let data = Data(text.utf8)
         try Self.registry.withLock { registry in
@@ -332,6 +333,13 @@ private final class KubernetesWorkspace: Sendable {
                 throw CocoaError(.fileWriteUnknown)
             }
             registry.entries[directory] = Entry(lock: descriptor)
+        }
+        // Keep disk I/O, hashing and the version probe outside the registry lock.
+        do {
+            try tool.prepare(at: destination)
+        } catch {
+            Self.registry.withLock { $0.close(directory, force: true) }
+            throw error
         }
     }
 
@@ -431,8 +439,12 @@ final class KubernetesClient: Sendable {
 
     static func shutdown() { KubernetesWorkspace.shutdown() }
 
-    static func open(config: String, isLab: Bool = false) async throws -> KubernetesClient {
-        let workspace = try await BlockingWork.run { try KubernetesWorkspace(text: config) }
+    static func open(config: String, isLab: Bool = false, executable: URL? = nil) async throws -> KubernetesClient {
+        let tool: KubectlManager.Selection
+        if let executable { tool = .init(file: executable, managed: false) }
+        else { tool = await KubectlManager.shared.selection }
+        try Task.checkCancellation()
+        let workspace = try await BlockingWork.run { try KubernetesWorkspace(text: config, tool: tool) }
         // Never flatten before validation. That would dereference local files from untrusted input.
         let command = KubernetesCommand(workspace: workspace, options: ["config", "view", "--raw", "-o=json"])
         let data = try await command.run(failure: .invalidConfig)

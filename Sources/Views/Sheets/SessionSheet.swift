@@ -224,10 +224,14 @@ struct SessionSheet: View {
                 Group {
                     if kind == .kubernetes {
                         // The editor owns scrolling, including wheel and trackpad gestures.
-                        KubeconfigPreview(source: $kubeconfigSource, file: $fileConfig,
-                                          fileName: $kubeconfigFileName, pasted: $pastedConfig, error: $kubeError,
-                                          requiresConfig: attemptedSave && kubeconfig.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            .frame(width: Self.rightColumnWidth, height: Self.columnHeight)
+                        VStack(spacing: 0) {
+                            KubectlSetup()
+                                .padding(.bottom, KubectlManager.shared.ready ? 0 : 12)
+                            KubeconfigPreview(source: $kubeconfigSource, file: $fileConfig,
+                                              fileName: $kubeconfigFileName, pasted: $pastedConfig, error: $kubeError,
+                                              requiresConfig: attemptedSave && kubeconfig.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                        .frame(width: Self.rightColumnWidth, height: Self.columnHeight)
                     } else {
                         // The jump chain is the only part that grows without bound, so
                         // this column scrolls instead of stretching the sheet past the
@@ -1534,11 +1538,11 @@ struct SessionSheet: View {
             Button("Save") { save(thenConnect: false) }
                 .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
                                                   horizontalPadding: 16, fontSize: 13.5, filled: true))
-                .disabled(validatingConfig)
+                .disabled(validatingConfig || (kind == .kubernetes && !KubectlManager.shared.ready))
             Button(isEditing ? "Save & reconnect" : "Save & connect", action: requestReconnect)
                 .buttonStyle(PrimaryButtonStyle(theme: theme, height: 36,
                                                 horizontalPadding: 18, fontSize: 13.5))
-                .disabled(validatingConfig)
+                .disabled(validatingConfig || (kind == .kubernetes && !KubectlManager.shared.ready))
         }
         .padding(.horizontal, 28)
         .padding(.top, 16)
@@ -1562,7 +1566,7 @@ struct SessionSheet: View {
     private var isValid: Bool {
         guard nameIssue == nil else { return false }
         if kind == .kubernetes {
-            return !validatingConfig && !kubeconfig.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return KubectlManager.shared.ready && !validatingConfig && !kubeconfig.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         if kind == .serial {
             return serial.valid && SerialOptions.validPath(host.trimmingCharacters(in: .whitespaces))
@@ -1753,7 +1757,10 @@ struct SessionSheet: View {
             } catch {
                 guard !Task.isCancelled, source == kubeconfigSource,
                       config == kubeconfig, kind == .kubernetes else { return }
-                if let issue = error as? KubernetesError, issue == .externalFiles {
+                if error as? KubernetesError == .unavailable {
+                    KubectlManager.shared.refresh()
+                    kubeError = nil
+                } else if let issue = error as? KubernetesError, issue == .externalFiles {
                     kubeError = "This kubeconfig references local files. Choose a config with embedded certificates, keys and tokens."
                 } else {
                     kubeError = error.localizedDescription

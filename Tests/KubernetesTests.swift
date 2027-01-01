@@ -4,6 +4,91 @@ import Testing
 @testable import Termstead
 
 struct KubernetesTests {
+    // Use disposable kubeconfigs and a test dependency, never the user's saved choice.
+    private func testKubectl() throws -> URL {
+        let path = try #require(["/opt/homebrew/bin/kubectl", "/usr/local/bin/kubectl"]
+            .first(where: FileManager.default.isExecutableFile(atPath:)),
+            "Install the Kubernetes test dependency with brew install kubectl.")
+        return URL(fileURLWithPath: path)
+    }
+
+    @Test func missingKubectlDoesNotMasqueradeAsInvalidConfig() async {
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        await #expect(throws: KubernetesError.unavailable) {
+            try await KubernetesClient.open(config: config, executable: missing)
+        }
+    }
+
+    @Test func kubectlDigestVerificationRejectsChangedContent() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        try Data("abc".utf8).write(to: file)
+        try KubectlManager.verify(file, sha256: hash)
+        try Data("abcd".utf8).write(to: file)
+        #expect(throws: (any Error).self) { try KubectlManager.verify(file, sha256: hash) }
+    }
+
+    @Test @MainActor func kubectlSelectionAndRemovalAreIsolated() async throws {
+        let name = "KubectlTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let external = file.appendingPathExtension("external")
+        let fixture = try testKubectl()
+        try await BlockingWork.run {
+            try FileManager.default.copyItem(at: fixture.resolvingSymlinksInPath(), to: external)
+        }
+        defer { try? FileManager.default.removeItem(at: external) }
+        let system = external.path
+        let manager = KubectlManager(defaults: defaults, managedFile: file, candidates: [system])
+        func settle(_ tool: KubectlManager) async throws {
+            for _ in 0..<500 where tool.busy { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(!tool.busy)
+        }
+        manager.refresh()
+        try await settle(manager)
+        #expect(manager.systemPaths.contains(system))
+        #expect(!manager.ready)
+        manager.useSystem(system)
+        try await settle(manager)
+        try #require(manager.ready)
+        #expect(manager.source == .system)
+        #expect(manager.installedVersion != nil)
+        manager.useCustom(file.path)
+        try await settle(manager)
+        #expect(manager.source == .system)
+        #expect(manager.error != nil)
+        try Data("unverified".utf8).write(to: file)
+        let restored = KubectlManager(defaults: defaults, managedFile: file, candidates: [system])
+        restored.refresh()
+        try await settle(restored)
+        #expect(restored.ready)
+        #expect(restored.source == .system)
+        restored.remove()
+        try await settle(restored)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(restored.ready)
+        #expect(FileManager.default.isExecutableFile(atPath: system))
+        restored.useCustom(system)
+        try await settle(restored)
+        #expect(restored.source == .custom)
+        #expect(restored.ready)
+        try FileManager.default.removeItem(at: external)
+        restored.refresh()
+        try await settle(restored)
+        #expect(!restored.ready)
+        #expect(restored.error != nil)
+    }
+
+    @Test func managedSessionRejectsAnUnverifiedExecutable() throws {
+        let target = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: target) }
+        let tool = KubectlManager.Selection(file: URL(fileURLWithPath: "/usr/bin/true"), managed: true)
+        #expect(throws: KubernetesError.unavailable) { try tool.prepare(at: target) }
+    }
+
     @Test func workspaceCleanupSkipsActiveAndUnrelatedDirectories() throws {
         let manager = FileManager.default
         let parent = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -220,7 +305,7 @@ struct KubernetesTests {
     """.utf8)
 
     @Test func labShellTreatsInputAsLiteralText() async throws {
-        let client = try await KubernetesClient.open(config: config, isLab: true)
+        let client = try await KubernetesClient.open(config: config, isLab: true, executable: testKubectl())
         let pod = try #require(KubernetesResource.parseList(pods, kind: .pods).last)
         let shell = try client.shell(pod: pod, context: "--south", container: "metrics")
         let process = Process()
@@ -242,7 +327,7 @@ struct KubernetesTests {
     }
 
     @Test func localValidationPreservesContextSelectionAndProtectsCredentials() async throws {
-        let client = try await KubernetesClient.open(config: config)
+        let client = try await KubernetesClient.open(config: config, executable: testKubectl())
         #expect(client.currentContext == "--south")
         #expect(client.contexts.first { $0.name == "default-north" }?.namespace == "default")
         #expect(client.contexts.first { $0.name == "--south" }?.server == "https://south.invalid")
@@ -273,21 +358,21 @@ struct KubernetesTests {
     @Test func rejectsPluginsAndFileReferencesBeforeConnecting() async throws {
         for field in ["tokenFile: ./token", "client-certificate: /tmp/cert", "client-key: ./key"] {
             let unsafe = config.replacingOccurrences(of: "token: disposable-test-token", with: field)
-            await #expect(throws: KubernetesError.externalFiles) { try await KubernetesClient.open(config: unsafe) }
+            await #expect(throws: KubernetesError.externalFiles) { try await KubernetesClient.open(config: unsafe, executable: testKubectl()) }
         }
         let exec = "exec: {apiVersion: client.authentication.k8s.io/v1beta1, command: /usr/bin/false}"
         for field in [exec, "auth-provider: {name: oidc}"] {
             let unsafe = config.replacingOccurrences(of: "token: disposable-test-token", with: field)
-            await #expect(throws: KubernetesError.plugins) { try await KubernetesClient.open(config: unsafe) }
+            await #expect(throws: KubernetesError.plugins) { try await KubernetesClient.open(config: unsafe, executable: testKubectl()) }
         }
         let ca = config.replacingOccurrences(of: "https://north.invalid", with: "https://north.invalid, certificate-authority: ca.crt")
-        await #expect(throws: KubernetesError.externalFiles) { try await KubernetesClient.open(config: ca) }
+        await #expect(throws: KubernetesError.externalFiles) { try await KubernetesClient.open(config: ca, executable: testKubectl()) }
         let insecure = config.replacingOccurrences(of: "https://north.invalid", with: "http://north.invalid")
-        await #expect(throws: KubernetesError.insecureServer) { try await KubernetesClient.open(config: insecure) }
+        await #expect(throws: KubernetesError.insecureServer) { try await KubernetesClient.open(config: insecure, executable: testKubectl()) }
     }
 
     @Test func closingClientStopsQuietProcessesAndRejectsLateStarts() async throws {
-        let client = try await KubernetesClient.open(config: config, isLab: true)
+        let client = try await KubernetesClient.open(config: config, isLab: true, executable: testKubectl())
         let pod = try #require(KubernetesResource.parseList(pods, kind: .pods).last)
         let command = try client.shell(pod: pod, context: client.currentContext, container: "web")
         let process = Process()
@@ -307,7 +392,7 @@ struct KubernetesTests {
     }
 
     @Test @MainActor func closingBrowserPreservesOpenShellUntilItsTabCloses() async throws {
-        let client = try await KubernetesClient.open(config: config, isLab: true)
+        let client = try await KubernetesClient.open(config: config, isLab: true, executable: testKubectl())
         let pod = try #require(KubernetesResource.parseList(pods, kind: .pods).last)
         let command = try client.shell(pod: pod, context: client.currentContext, container: "web")
         let directory = try #require(command.environment["HOME"])
@@ -329,7 +414,7 @@ struct KubernetesTests {
                 "ephemeralContainers":[{"name":"debug"}]}}]}
         """.utf8)
         let pod = try #require(KubernetesResource.parseList(data, kind: .pods).first)
-        let client = try await KubernetesClient.open(config: config)
+        let client = try await KubernetesClient.open(config: config, executable: testKubectl())
         #expect(pod.containers == ["web"])
         for name in ["setup", "debug"] {
             for follow in [true, false] {

@@ -268,7 +268,18 @@ final class KubernetesBrowser {
         return "\(context.cluster) · \(context.name) · \(scope)"
     }
 
+    private(set) var needsKubectl = false
+    @ObservationIgnored private var pendingOpen: (account: String, keychain: KeychainStore, lab: String?)?
+
+    func resumeAfterSetup() {
+        guard needsKubectl, let pendingOpen else { return }
+        open(account: pendingOpen.account, keychain: pendingOpen.keychain, lab: pendingOpen.lab)
+    }
+
     func open(account: String, keychain: KeychainStore, lab: String?) {
+        pendingOpen = nil
+        needsKubectl = false
+        error = nil
         loading = true
         request = Task {
             do {
@@ -285,7 +296,12 @@ final class KubernetesBrowser {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                self.error = error.localizedDescription
+                if error as? KubernetesError == .unavailable {
+                    needsKubectl = true
+                    pendingOpen = (account, keychain, lab)
+                } else {
+                    self.error = error.localizedDescription
+                }
                 loading = false
             }
         }
@@ -506,6 +522,7 @@ final class KubernetesBrowser {
     }
 
     func close() {
+        pendingOpen = nil
         maintenanceTask?.cancel()
         maintenance = nil
         deletionTask?.cancel()

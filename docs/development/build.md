@@ -21,10 +21,18 @@ that mode when testing the installed user experience intentionally.
 
 ## Kubernetes
 
-`make setup` downloads pinned macOS kubectl binaries, checks their SHA-256
-digests and combines them into a universal executable in `Vendor/kubectl`.
-The app target embeds and signs it in Contents/MacOS. Run setup before
-building directly in Xcode. No system-installed kubectl is required.
+Release builds do not download or bundle kubectl. The Kubernetes tests
+that run real CLI commands use a separate Homebrew installation in
+`/opt/homebrew/bin` or `/usr/local/bin`. Run `brew install kubectl` before
+running those tests. They do not use the application's saved choice.
+
+The managed installer pins the version and both macOS SHA-256 digests in
+`KubectlManager.swift`. Update all three together. The update check compares
+the installed file with the version pinned in this release. Each managed
+workspace verifies a private copy before launch and keeps it until the last
+shell closes. System and custom installations run from the confirmed path.
+Verify the resulting app
+has no `Contents/MacOS/kubectl`, including after incremental builds.
 
 ## Dependencies
 

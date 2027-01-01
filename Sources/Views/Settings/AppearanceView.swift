@@ -446,7 +446,7 @@ struct AppearanceView: View {
     static let windowHeight: CGFloat = 880
 
     enum SettingsTab: String, CaseIterable, Identifiable {
-        case general, appearance, terminal, files, integrations
+        case general, appearance, terminal, files, integrations, kubernetes
         var id: String { rawValue }
         var label: String { rawValue.capitalized }
         var symbol: String {
@@ -456,6 +456,7 @@ struct AppearanceView: View {
             case .terminal: "terminal"
             case .files: "folder"
             case .integrations: "lock.shield"
+            case .kubernetes: "cube"
             }
         }
     }
@@ -623,6 +624,7 @@ struct AppearanceView: View {
             case .terminal: terminalTab
             case .files: filesTab
             case .integrations: integrationsTab
+            case .kubernetes: section("kubectl") { KubectlSetup(settings: true) }
             }
         }
         .padding(.horizontal, 24)

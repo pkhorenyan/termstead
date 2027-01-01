@@ -81,6 +81,10 @@ struct KubernetesPane: View {
                 if !model.logTabs.isEmpty {
                     logPanel(client: client, context: context)
                 }
+            } else if model.needsKubectl {
+                KubectlSetup(onReady: model.resumeAfterSetup)
+                    .frame(maxWidth: 380)
+                    .padding()
             } else if let error = model.error {
                 VStack(spacing: 12) {
                     Text(error)

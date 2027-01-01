@@ -145,7 +145,10 @@
   Use **Refresh namespaces** in the namespace menu to update the list.
   Scroll along the log tabs with the mouse wheel or trackpad. Drag tabs to
   reorder them. Click an underlined namespace
-  to filter the list. Termstead includes kubectl.
+  to filter the list. The first time you set up Kubernetes, choose a trusted
+  local `kubectl` or download the verified version for your Mac. Change the
+  executable for all new connections in **Settings → Kubernetes**. Removing
+  the managed copy leaves your system installation and saved sessions intact.
   Use embedded certificates or a token. External authentication plugins
   and file references are currently unsupported.
 - **Serial consoles.** Choose **Serial** and select a device such as

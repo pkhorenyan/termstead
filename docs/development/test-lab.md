@@ -115,7 +115,7 @@ Its EndpointSlice includes the unready `collector-11` pod.
 
 The session form validates a self-contained kubeconfig locally before saving
 it in Keychain under the session UUID. The browser uses a private temporary
-copy with the bundled kubectl and calls Kubernetes API paths via `get --raw`.
+copy with the selected kubectl and calls Kubernetes API paths via `get --raw`.
 Each workspace holds a directory lock. Closing a cluster stops its requests
 and forwards. An open shell keeps the workspace available until its tab closes.
 Quitting stops active processes and removes temporary configurations. Termstead

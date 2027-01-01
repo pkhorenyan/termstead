@@ -9,6 +9,9 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Choose a trusted local kubectl or download a verified copy on first use
+  in Kubernetes sessions. Manage it in Settings → Kubernetes.
+
 - Open a simulated container shell in the Kubernetes sample session.
 - Browse Kubernetes Secrets and decode individual Base64 values in the details panel.
 
@@ -129,7 +132,7 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Connect to Kubernetes with a kubeconfig file. Browse clusters,
   namespaces and resources, inspect pod logs, open container shells and
-  forward ports with the bundled kubectl.
+  forward ports with kubectl.
 
 ## [0.21.0] - 2026-12-29
 
