@@ -8,7 +8,6 @@ struct KubectlSetup: View {
     var manager = KubectlManager.shared
 
     @State private var candidate: Candidate?
-    @State private var choosingSource = false
     @State private var suggestedPath: String?
 
     private struct Candidate: Identifiable {
@@ -36,8 +35,8 @@ struct KubectlSetup: View {
             if settings || !manager.ready || onReady != nil {
                 VStack(alignment: .leading, spacing: 8) {
                     if !manager.ready {
-                        Label("kubectl is required", systemImage: "cube")
-                            .font(SBFont.ui(13, .regular))
+                        Text("kubectl is required")
+                            .font(SBFont.ui(13))
                             .foregroundStyle(theme.text.color)
                         if !manager.busy && manager.installations.isEmpty {
                             Text("Install kubectl, then refresh or choose its location.")
@@ -45,7 +44,7 @@ struct KubectlSetup: View {
                         }
                     }
                     controls
-                    if let path = suggested?.path ?? manager.path {
+                    if settings, let path = suggested?.path ?? manager.path {
                         Text(path).font(SBFont.mono(11.5)).lineLimit(1)
                             .truncationMode(.middle).help(path).textSelection(.enabled)
                     }
@@ -60,8 +59,7 @@ struct KubectlSetup: View {
                 .font(SBFont.ui(12))
                 .foregroundStyle(theme.textSecondary.color)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .background(theme.elevated.color, in: RoundedRectangle(cornerRadius: 9))
+                .padding(.bottom, 4)
             }
         }
         .onAppear { manager.refresh() }
@@ -82,10 +80,13 @@ struct KubectlSetup: View {
         HStack(spacing: 8) {
             if manager.ready || suggested != nil {
                 sourceButton
+                Spacer(minLength: 0)
             }
             if let suggested {
-                Button("Use") { candidate = Candidate(id: suggested.path, system: true) }
-                    .buttonStyle(PrimaryButtonStyle(theme: theme, height: 26, horizontalPadding: 12, fontSize: 12))
+                Button { candidate = Candidate(id: suggested.path, system: true) } label: {
+                    Text("Use").frame(width: 60)
+                }
+                    .buttonStyle(compactButton)
                     .accessibilityLabel("Use kubectl from \(suggested.name)")
             } else if let version = manager.installedVersion {
                 Text(version).foregroundStyle(theme.accent.color)
@@ -94,7 +95,7 @@ struct KubectlSetup: View {
                 }
             }
             if !manager.ready {
-                Button("Choose…", action: choose)
+                Button(action: choose) { Text("Choose…").frame(width: 60) }
                     .buttonStyle(compactButton)
                     .help("Choose a local kubectl executable")
             }
@@ -104,7 +105,8 @@ struct KubectlSetup: View {
                 Button { manager.refresh() } label: {
                     Image(systemName: "arrow.clockwise").frame(width: 14)
                 }
-                .buttonStyle(compactButton)
+                .buttonStyle(.plain)
+                .frame(width: 24, height: 26)
                 .accessibilityLabel("Refresh kubectl installations")
                 .help("Refresh kubectl installations")
             }
@@ -113,58 +115,26 @@ struct KubectlSetup: View {
     }
 
     private var sourceButton: some View {
-        Button { choosingSource.toggle() } label: {
-            HStack(spacing: 7) {
-                Text(sourceName).lineLimit(1).truncationMode(.middle)
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-            }
-        }
-        .buttonStyle(SecondaryButtonStyle(theme: theme, height: 26, horizontalPadding: 10, fontSize: 12, filled: true))
-        .accessibilityLabel("kubectl source, \(sourceName)")
-        .popover(isPresented: $choosingSource, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(manager.installations) { item in
-                    let selected = suggested?.path == item.path ||
-                        (manager.ready && manager.source == .system && manager.path == item.path)
-                    option(item.name, icon: "terminal", selected: selected) {
-                        if manager.ready { candidate = Candidate(id: item.path, system: true) }
-                        else { suggestedPath = item.path }
-                    }
-                    .help(item.path)
+        Menu {
+            ForEach(manager.installations) { item in
+                Button(item.name) {
+                    if manager.ready { candidate = Candidate(id: item.path, system: true) }
+                    else { suggestedPath = item.path }
                 }
-                if !manager.installations.isEmpty { Divider().padding(.vertical, 4) }
-                option("Custom path…", icon: "folder", selected: manager.ready && manager.source == .custom, action: choose)
             }
-            .padding(8)
-            .frame(width: 240)
-            .background(theme.elevated.color)
-        }
-    }
-
-    @State private var hovered: String?
-
-    private func option(_ title: String, icon: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            choosingSource = false
-            hovered = nil
-            action()
+            if manager.ready {
+                Divider()
+                Button("Custom path…", action: choose)
+            }
         } label: {
-            HStack(spacing: 10) {
-                Image(systemName: icon).frame(width: 16)
-                Text(title).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 0)
-                if selected { Image(systemName: "checkmark").foregroundStyle(theme.accent.color) }
-            }
-            .font(SBFont.ui(13)).foregroundStyle(theme.text.color)
-            .padding(.horizontal, 10).frame(height: 32)
-            .background(hovered == title ? theme.selected.color : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-            .contentShape(Rectangle())
+            Text(sourceName).lineLimit(1).truncationMode(.middle)
         }
-        .buttonStyle(.plain)
-        .onHover { inside in
-            if inside { hovered = title }
-            else if hovered == title { hovered = nil }
-        }
+        .menuStyle(.borderlessButton)
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(maxWidth: 150)
+        .foregroundStyle(theme.text.color)
+        .help(suggested?.path ?? manager.path ?? "")
+        .accessibilityLabel("kubectl source, \(sourceName)")
     }
 
     private func choose() {
