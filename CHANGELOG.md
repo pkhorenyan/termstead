@@ -64,6 +64,9 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Scroll Kubernetes log tabs with the mouse wheel and reveal the active tab automatically.
+- Move Kubernetes table sorting, search and log filtering off the main thread.
+
 - Stop reconnecting Kubernetes log streams after a pod or container finishes.
 
 - Show a waiting status for quiet Kubernetes log streams after checking the pod.

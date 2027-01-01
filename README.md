@@ -143,7 +143,8 @@
   terminal tab. Only the visible log tab streams updates. Switching to a shell
   keeps the log tabs and filters. Returning to a live tab loads the latest lines.
   Use **Refresh namespaces** in the namespace menu to update the list.
-  Drag log tabs to reorder them. Click an underlined namespace
+  Scroll along the log tabs with the mouse wheel or trackpad. Drag tabs to
+  reorder them. Click an underlined namespace
   to filter the list. Termstead includes kubectl.
   Use embedded certificates or a token. External authentication plugins
   and file references are currently unsupported.

@@ -1413,14 +1413,19 @@ enum KubernetesColumn: String, Sendable {
             return ascending ? lhs < rhs : lhs > rhs
         }
 
+        if self == .cpu || self == .memory {
+            let values = rows.map { row -> Double? in
+                if row.kind == .nodes { return row.nodeUsage[self] }
+                return KubernetesResource.quantity(self == .cpu ? row.cpu : row.memory)
+            }
+            return rows.indices.sorted { ordered(values[$0], values[$1]) }.map { rows[$0] }
+        }
         return rows.sorted { a, b in
             switch self {
             case .disk: return ordered(a.nodeUsage[.disk], b.nodeUsage[.disk])
             case .taints: return ordered(a.taints.count, b.taints.count)
             case .roles: return compare(a.roles.joined(), b.roles.joined(), ascending)
-            case .cpu where a.kind == .nodes, .memory where a.kind == .nodes: return ordered(a.nodeUsage[self], b.nodeUsage[self])
-            case .cpu: return ordered(KubernetesResource.quantity(a.cpu), KubernetesResource.quantity(b.cpu))
-            case .memory: return ordered(KubernetesResource.quantity(a.memory), KubernetesResource.quantity(b.memory))
+            case .cpu, .memory: return false
             case .age: return ordered(a.ageSeconds, b.ageSeconds)
             case .desired, .ready, .updated, .available, .succeeded, .failed, .active:
                 return ordered(a.controllerCounts[self], b.controllerCounts[self])

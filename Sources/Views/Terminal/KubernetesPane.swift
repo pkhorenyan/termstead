@@ -269,43 +269,50 @@ struct KubernetesPane: View {
                         model.logHeight = min(520, max(160, start - gesture.translation.height))
                     }
                     .onEnded { _ in resizeStart = nil })
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(model.logTabs) { target in
-                        HStack(spacing: 6) {
-                            Button { model.activeLog = target } label: {
-                                Label(target.title, systemImage: "doc.text")
-                                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: 220)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 4) {
+                        ForEach(model.logTabs) { target in
+                            HStack(spacing: 6) {
+                                Button { model.activeLog = target } label: {
+                                    Label(target.title, systemImage: "doc.text")
+                                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: 220)
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.leading, 10)
+                                .frame(maxHeight: .infinity)
+                                .overlay {
+                                    TabInteraction(onSelect: { model.activeLog = target },
+                                                   onMiddleClick: { closeLog(target) },
+                                                   onDrag: { dragLog(target, travel: $0) },
+                                                   onDragEnd: { logDrag = nil })
+                                }
+                                .help(target.pod.namespace + "/" + target.title)
+                                Button { closeLog(target) } label: {
+                                    Image(systemName: "xmark").font(.system(size: 10))
+                                }
+                                .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 17, height: 17), highlightsOnHover: true))
+                                .accessibilityLabel("Close logs for " + target.title)
                             }
-                            .buttonStyle(.plain)
-                            .padding(.leading, 10)
-                            .frame(maxHeight: .infinity)
-                            .overlay {
-                                TabInteraction(onSelect: { model.activeLog = target },
-                                               onMiddleClick: { closeLog(target) },
-                                               onDrag: { dragLog(target, travel: $0) },
-                                               onDragEnd: { logDrag = nil })
-                            }
-                            .help(target.pod.namespace + "/" + target.title)
-                            Button { closeLog(target) } label: {
-                                Image(systemName: "xmark").font(.system(size: 10))
-                            }
-                            .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 17, height: 17), highlightsOnHover: true))
-                            .accessibilityLabel("Close logs for " + target.title)
+                            .padding(.trailing, 10).frame(height: 27)
+                            .background(model.activeLog === target ? theme.selectedStrong.color : theme.elevated.color,
+                                        in: RoundedRectangle(cornerRadius: 6))
+                            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { logWidths[target.id] = $0 }
+                            .offset(x: logDrag?.target === target ? logDrag?.offset ?? 0 : 0)
+                            .zIndex(logDrag?.target === target ? 1 : 0)
+                            .transaction { if logDrag?.target === target { $0.animation = nil } }
+                            .id(target.id)
                         }
-                        .padding(.trailing, 10).frame(height: 27)
-                        .background(model.activeLog === target ? theme.selectedStrong.color : theme.elevated.color,
-                                    in: RoundedRectangle(cornerRadius: 6))
-                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { logWidths[target.id] = $0 }
-                        .offset(x: logDrag?.target === target ? logDrag?.offset ?? 0 : 0)
-                        .zIndex(logDrag?.target === target ? 1 : 0)
-                        .transaction { if logDrag?.target === target { $0.animation = nil } }
-                        .id(target.id)
                     }
+                    .padding(.horizontal, 10)
+                    .background(TabStripScrolling())
+                    .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true, includesHorizontal: true))
                 }
-                .padding(.horizontal, 10)
+                .frame(height: 52)
+                .onChange(of: model.activeLog?.id, initial: true) { _, id in
+                    if let id { proxy.scrollTo(id) }
+                }
             }
-            .frame(height: 30)
             if let activeLog = model.activeLog {
                 KubernetesLogs(client: client, context: context.name, tab: activeLog)
                     .id(activeLog.id)
@@ -545,21 +552,42 @@ struct KubernetesPane: View {
         }.padding(14)
     }
 
-    private var listing: some View {
-        let filtered = model.resources.filter { resource in
-            if model.unhealthyOnly && !resource.isUnhealthy { return false }
-            if let node = model.nodeFilter, resource.node != node { return false }
-            return model.search.isEmpty || resource.name.localizedCaseInsensitiveContains(model.search)
-                || resource.status.localizedCaseInsensitiveContains(model.search)
+    private struct ListQuery: Equatable, Sendable {
+        let navigation: Int
+        let revision: Int
+        let search: String
+        let unhealthyOnly: Bool
+        let node: String?
+        let sort: Column?
+        let ascending: Bool
+
+        func rows(from resources: [KubernetesResource]) -> [KubernetesResource] {
+            let filtered = resources.filter { resource in
+                if unhealthyOnly && !resource.isUnhealthy { return false }
+                if let node, resource.node != node { return false }
+                return search.isEmpty || resource.name.localizedCaseInsensitiveContains(search)
+                    || resource.status.localizedCaseInsensitiveContains(search)
+            }
+            return sort?.sorted(filtered, ascending: ascending) ?? filtered
         }
-        let rows = sortColumn?.sorted(filtered, ascending: ascending) ?? filtered
+    }
+
+    @State private var listedRows: [KubernetesResource] = []
+    @State private var listedNavigation: Int?
+
+    private var listing: some View {
+        let query = ListQuery(navigation: model.navigationRevision, revision: model.revision,
+                              search: model.search, unhealthyOnly: model.unhealthyOnly,
+                              node: model.nodeFilter, sort: sortColumn, ascending: ascending)
+        let navigation = query.navigation
+        let rows = listedNavigation == navigation ? listedRows : []
         return VStack(spacing: 0) {
             if model.loading && model.resources.isEmpty {
                 ProgressView().controlSize(.small).padding(10)
             }
             if let error = model.error {
                 Text(error).multilineTextAlignment(.center).padding(14)
-            } else if rows.isEmpty && !model.loading {
+            } else if rows.isEmpty && !model.loading && listedNavigation == navigation {
                 Text("No matching resources").foregroundStyle(theme.textSecondary.color).padding(14)
             }
             if !rows.isEmpty {
@@ -582,7 +610,9 @@ struct KubernetesPane: View {
                             .frame(width: max(geometry.size.width, tableWidth))
                             .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true, includesHorizontal: true))
                         }
-                        .onChange(of: model.scrollTarget, initial: true) { _, target in
+                        .onChange(of: model.scrollTarget.flatMap { id in
+                            rows.contains { $0.id == id } ? id : nil
+                        }, initial: true) { _, target in
                             if let target { proxy.scrollTo(target, anchor: .topLeading) }
                         }
                     }
@@ -591,6 +621,13 @@ struct KubernetesPane: View {
         }
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .task(id: query) {
+            let resources = model.resources
+            let result = await BlockingWork.wait { query.rows(from: resources) }
+            guard !Task.isCancelled, navigation == model.navigationRevision else { return }
+            listedRows = result
+            listedNavigation = navigation
+        }
         .background {
             if model.selected != nil {
                 SwiftUI.Color.clear.contentShape(Rectangle()).onTapGesture { model.selected = nil }
@@ -1387,7 +1424,7 @@ final class KubernetesLogTab: Identifiable {
     var live: Bool { !previous && !paused }
     var search = ""
     var revision = 0
-    var loadedPreviousRevision: Int?
+    var loadedRevision: Int?
     var message: String?
     var failed = false
     var finished = false
@@ -1399,11 +1436,28 @@ private struct KubernetesLogs: View {
     let context: String
     @Bindable var tab: KubernetesLogTab
 
-    private var filteredText: String {
-        guard !tab.search.isEmpty else { return tab.text }
-        return tab.text.components(separatedBy: "\n").filter {
-            $0.localizedCaseInsensitiveContains(tab.search)
-        }.joined(separator: "\n")
+    @State private var filteredText = ""
+    @State private var filterTask: Task<Void, Never>?
+
+    private func filterLogs() {
+        guard !tab.search.isEmpty, filterTask == nil else { return }
+        let query = tab.search
+        filterTask = Task {
+            // Coalesce incoming chunks while the previous snapshot is being searched.
+            while !Task.isCancelled {
+                let snapshot = tab.text
+                let result = await BlockingWork.wait {
+                    snapshot.components(separatedBy: "\n").filter {
+                        $0.localizedCaseInsensitiveContains(query)
+                    }.joined(separator: "\n")
+                }
+                guard !Task.isCancelled else { return }
+                filteredText = result
+                if snapshot == tab.text { break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            if !Task.isCancelled { filterTask = nil }
+        }
     }
 
     var body: some View {
@@ -1418,7 +1472,7 @@ private struct KubernetesLogs: View {
                         .help("Show logs from the previous run of this container in the same pod.")
                         .onChange(of: tab.previous) {
                             tab.paused = false
-                            tab.loadedPreviousRevision = nil
+                            tab.loadedRevision = nil
                             tab.text = ""
                         }
                 }
@@ -1433,15 +1487,26 @@ private struct KubernetesLogs: View {
             if let message = tab.message {
                 Text(message).foregroundStyle(theme.textSecondary.color)
             }
-            LogTerminal(text: filteredText, theme: theme)
+            LogTerminal(text: tab.search.isEmpty ? tab.text : filteredText, theme: theme)
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .foregroundStyle(theme.text.color)
+        .onChange(of: tab.search, initial: true) {
+            filterTask?.cancel()
+            filterTask = nil
+            filteredText = ""
+            filterLogs()
+        }
+        .onChange(of: tab.text) { filterLogs() }
+        .onDisappear {
+            filterTask?.cancel()
+            filterTask = nil
+        }
         .task(id: "\(tab.revision)-\(tab.previous)-\(tab.live)") {
+            if tab.loadedRevision == tab.revision { return }
             tab.failed = false
             tab.finished = false
             if tab.paused { tab.message = "Paused"; return }
-            if tab.previous && tab.loadedPreviousRevision == tab.revision { return }
             tab.message = "Loading…"
             do {
                 if tab.live {
@@ -1464,6 +1529,7 @@ private struct KubernetesLogs: View {
                         guard !Task.isCancelled else { return }
                         if finished {
                             tab.finished = true
+                            tab.loadedRevision = tab.revision
                             if firstChunk { tab.text = "" }
                             tab.message = tab.text.isEmpty ? "Container finished · No logs" : "Container finished"
                             return
@@ -1475,7 +1541,7 @@ private struct KubernetesLogs: View {
                     let logs = try await client.logs(pod: tab.pod, context: context, container: tab.container, previous: tab.previous)
                     guard !Task.isCancelled else { return }
                     tab.text = logs
-                    tab.loadedPreviousRevision = tab.revision
+                    tab.loadedRevision = tab.revision
                     tab.message = logs.isEmpty ? "No logs" : nil
                 }
             } catch {

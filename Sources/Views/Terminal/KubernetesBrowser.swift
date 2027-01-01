@@ -246,7 +246,7 @@ final class KubernetesBrowser {
     private(set) var scrollTarget: String?
     var operationError: String?
     @ObservationIgnored private var request: Task<Void, Never>?
-    @ObservationIgnored private var navigationRevision = 0
+    private(set) var navigationRevision = 0
     @ObservationIgnored private var namespaceRequest: Task<Void, Never>?
 
     var location: String? {

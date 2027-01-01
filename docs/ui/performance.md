@@ -1,5 +1,13 @@
 # Performance notes
 
+## Kubernetes
+
+On macOS arm64, a standalone Swift 6 optimized benchmark sorted 2,000
+synthetic pods by CPU in 68.5 ms before computing each sort key once and
+1.7 ms afterwards (median of 12 runs). Filtering 18,000 log lines took
+about 33 ms. The table and log views now do that work off the main thread.
+These measurements cover data processing and exclude rendering and API latency.
+
 The sidebar is not CPU-bound: ~10 µs of app CPU per pointer move and ~0.2–0.5 ms
 per group expand on the sample tree, Release build. When it feels slow, look for
 something waiting rather than something computing — the 357 ms [double-click delay](sidebar.md) cost

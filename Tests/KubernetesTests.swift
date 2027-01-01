@@ -440,6 +440,11 @@ struct KubernetesTests {
         #expect(row.qos == "Burstable")
         #expect(row.controller == "ReplicaSet/web-1")
         #expect(row.cpu.isEmpty && row.memory.isEmpty)
+        for column in [KubernetesColumn.cpu, .memory] {
+            #expect(column.sorted([row] + list, ascending: true).map(\.name) == ["api", "api", "web"])
+            #expect(column.sorted([row] + list, ascending: true).map(\.namespace) == ["tools", "default", "tools"])
+            #expect(column.sorted([row] + list, ascending: false).map(\.namespace) == ["default", "tools", "tools"])
+        }
     }
 
     @Test func podInspectorMatchesStatusesByNameAndProtectsInlineValues() throws {
