@@ -102,7 +102,9 @@ Run `python3 TestLab/kubernetes.py` and open the sample session
 `lab-kubernetes`. The loopback fixture serves namespaces, pods, services and
 logs, pod details, events and metrics. Switch between the two sample contexts
 in the K8S sidebar and choose All namespaces to
-check the namespace column. Open two log tabs, filter one, then open Shell
+check the namespace column. Scroll the pod table horizontally and vertically,
+open details and switch to Shell. Return to the cluster and check both offsets
+and the selected pod. Open two log tabs, filter one, then open Shell
 and return to the cluster. Check that the tabs and filter are restored and
 only the active tab streams logs. Shell opens a simulator in this session. Type
 `help` for available commands. Use a real test cluster for exec and port forwarding.

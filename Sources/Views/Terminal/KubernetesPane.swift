@@ -5,6 +5,7 @@ struct KubernetesPane: View {
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KubernetesBrowser
+    var visible = true
     let openShell: (KubernetesCommand, String) -> Void
     let settings: () -> Void
     @State private var customNamespace = ""
@@ -195,17 +196,18 @@ struct KubernetesPane: View {
             }
         }
         .onChange(of: model.forwards.count) { if model.forwards.isEmpty { model.showForwards = false } }
-        .onExitCommand { _ = model.dismissTopPanel() }
+        .onExitCommand { if visible { _ = model.dismissTopPanel() } }
         .onChange(of: model.context) {
             logWidths.removeAll()
             logDrag = nil
         }
         .onChange(of: model.kind) { sortColumn = nil }
-        .task(id: RefreshScope(enabled: model.autoRefresh, context: model.context,
+        .task(id: RefreshScope(enabled: visible && model.autoRefresh, context: model.context,
                                namespace: model.namespace, kind: model.kind, overview: model.showsDashboard)) {
+            guard visible else { return }
             await model.refreshWhileVisible()
         }
-        .alert("Kubernetes", isPresented: Binding(get: { model.operationError != nil },
+        .alert("Kubernetes", isPresented: Binding(get: { visible && model.operationError != nil },
                                                   set: { if !$0 { model.operationError = nil } })) {
             Button("OK") { model.operationError = nil }
         } message: { Text(model.operationError ?? "") }
@@ -314,7 +316,7 @@ struct KubernetesPane: View {
                 }
             }
             if let activeLog = model.activeLog {
-                KubernetesLogs(client: client, context: context.name, tab: activeLog)
+                KubernetesLogs(client: client, context: context.name, tab: activeLog, visible: visible)
                     .id(activeLog.id)
             }
         }
@@ -1435,12 +1437,13 @@ private struct KubernetesLogs: View {
     let client: KubernetesClient
     let context: String
     @Bindable var tab: KubernetesLogTab
+    let visible: Bool
 
     @State private var filteredText = ""
     @State private var filterTask: Task<Void, Never>?
 
     private func filterLogs() {
-        guard !tab.search.isEmpty, filterTask == nil else { return }
+        guard visible, !tab.search.isEmpty, filterTask == nil else { return }
         let query = tab.search
         filterTask = Task {
             // Coalesce incoming chunks while the previous snapshot is being searched.
@@ -1498,11 +1501,20 @@ private struct KubernetesLogs: View {
             filterLogs()
         }
         .onChange(of: tab.text) { filterLogs() }
+        .onChange(of: visible) {
+            if visible {
+                filterLogs()
+            } else {
+                filterTask?.cancel()
+                filterTask = nil
+            }
+        }
         .onDisappear {
             filterTask?.cancel()
             filterTask = nil
         }
-        .task(id: "\(tab.revision)-\(tab.previous)-\(tab.live)") {
+        .task(id: "\(tab.revision)-\(tab.previous)-\(tab.live)-\(visible)") {
+            guard visible else { return }
             if tab.loadedRevision == tab.revision { return }
             tab.failed = false
             tab.finished = false

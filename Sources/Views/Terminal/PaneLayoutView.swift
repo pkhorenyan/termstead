@@ -219,11 +219,19 @@ struct PaneView: View {
 
     @ViewBuilder
     private var paneContent: some View {
-
-            if let connection = connectionStore.active(in: pane), let cluster = connection.kubernetes {
-                KubernetesPane(model: cluster, openShell: { command, title in
+        let active = connectionStore.active(in: pane)
+        let clusterTab = active?.kubernetes != nil ? active : connectionStore.tabs(in: pane).first {
+            $0.id == active?.kubernetesParentID
+        }
+        ZStack {
+            // Keep the originating pane mounted across a shell round trip. AppKit
+            // retains the exact scroll offsets and SwiftUI retains the inspector.
+            if let connection = clusterTab, let cluster = connection.kubernetes {
+                let visible = active === connection
+                KubernetesPane(model: cluster, visible: visible, openShell: { command, title in
                     let tab = Connection(sessionID: nil, title: title, address: title,
                                          keyDescription: "Kubernetes", kind: .ssh)
+                    tab.kubernetesParentID = connection.id
                     connectionStore.add(tab)
                     tab.startKubernetesShell(command)
                 }, settings: {
@@ -231,79 +239,91 @@ struct PaneView: View {
                 })
                 .id(connection.id)
                 .onTapGesture { connectionStore.focus(pane: pane) }
-            } else if let connection = connectionStore.active(in: pane), let desktop = connection.desktop {
-                RDPPane(connection: connection, desktop: desktop, theme: theme,
-                        font: themeStore.terminalFont(size: connection.fontSize),
-                        takesFocus: isFocused,
-                        onFocus: { connectionStore.focus(pane: pane) })
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay { RDPQuestionView(desktop: desktop) }
-            } else if let connection = connectionStore.active(in: pane), let desktop = connection.vnc {
-                VNCPane(connection: connection, desktop: desktop, theme: theme,
-                        font: themeStore.terminalFont(size: connection.fontSize), takesFocus: isFocused,
-                        onFocus: { connectionStore.focus(pane: pane) })
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay { VNCQuestionView(desktop: desktop) }
-            } else if let connection = connectionStore.active(in: pane),
-                      connection.kind.isFileBrowser, connection.isLoggedIn {
-                sftpContent(connection)
-            } else if let connection = connectionStore.active(in: pane), connection.kind == .s3, !connection.waitingForS3Jump {
-                VStack(spacing: 12) {
-                    if case .failed(let reason) = connection.state {
-                        Text(reason).multilineTextAlignment(.center)
-                        HStack {
-                            Button("Retry") { connection.restart() }
-                            if let id = connection.sessionID {
-                                Button("Session Settings…") { appState.route = .sessionSettings(id: id) }
-                            }
+                .opacity(visible ? 1 : 0)
+                .allowsHitTesting(visible)
+                .accessibilityHidden(!visible)
+            }
+            if active?.kubernetes == nil {
+                otherPaneContent(active)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func otherPaneContent(_ active: Connection?) -> some View {
+        if let connection = active, let desktop = connection.desktop {
+            RDPPane(connection: connection, desktop: desktop, theme: theme,
+                    font: themeStore.terminalFont(size: connection.fontSize),
+                    takesFocus: isFocused,
+                    onFocus: { connectionStore.focus(pane: pane) })
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay { RDPQuestionView(desktop: desktop) }
+        } else if let connection = active, let desktop = connection.vnc {
+            VNCPane(connection: connection, desktop: desktop, theme: theme,
+                    font: themeStore.terminalFont(size: connection.fontSize), takesFocus: isFocused,
+                    onFocus: { connectionStore.focus(pane: pane) })
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay { VNCQuestionView(desktop: desktop) }
+        } else if let connection = active,
+                  connection.kind.isFileBrowser, connection.isLoggedIn {
+            sftpContent(connection)
+        } else if let connection = active, connection.kind == .s3, !connection.waitingForS3Jump {
+            VStack(spacing: 12) {
+                if case .failed(let reason) = connection.state {
+                    Text(reason).multilineTextAlignment(.center)
+                    HStack {
+                        Button("Retry") { connection.restart() }
+                        if let id = connection.sessionID {
+                            Button("Session Settings…") { appState.route = .sessionSettings(id: id) }
                         }
-                    } else {
-                        ProgressView("Connecting to S3…")
+                    }
+                } else {
+                    ProgressView("Connecting to S3…")
+                }
+            }
+            .foregroundStyle(theme.text.color)
+            .padding()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(theme.sidebar.color)
+        } else if let connection = active {
+            TerminalPane(connection: connection, theme: theme,
+                         font: themeStore.terminalFont(size: connection.fontSize),
+                         copyOnSelect: themeStore.copyOnSelect,
+                         cursorShape: themeStore.cursorShape,
+                         cursorBlinks: themeStore.cursorBlinks,
+                         rightClickPastes: themeStore.rightClickPastes,
+                         scrollWithArrowKeys: themeStore.scrollWithArrowKeys,
+                         confirmMultilinePaste: themeStore.confirmMultilinePaste,
+                         bell: themeStore.bell,
+                         optionAsMeta: themeStore.optionAsMeta,
+                         highlighting: themeStore.highlighting,
+                         scrollbackLines: themeStore.scrollbackLines,
+                         onStopConfirmingPaste: { themeStore.confirmMultilinePaste = false },
+                         receivesBroadcast: connection.state.isRunning
+                            && connectionStore.receivesBroadcast(pane: connectionStore.focusedPane)
+                            && connectionStore.typingReaches(pane: pane),
+                         takesFocus: isFocused,
+                         onFocus: {
+                             appState.focusedFileBrowser = nil
+                             connectionStore.focus(pane: pane)
+                         })
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .topTrailing) {
+                    if appState.isFindOpen && isFocused {
+                        // Clear of the scroll bar on the right.
+                        FindBar(theme: theme, terminal: connection.terminalView)
+                            .padding(.top, 8)
+                            .padding(.trailing, 20)
                     }
                 }
-                .foregroundStyle(theme.text.color)
-                .padding()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(theme.sidebar.color)
-            } else if let connection = connectionStore.active(in: pane) {
-                TerminalPane(connection: connection, theme: theme,
-                             font: themeStore.terminalFont(size: connection.fontSize),
-                             copyOnSelect: themeStore.copyOnSelect,
-                             cursorShape: themeStore.cursorShape,
-                             cursorBlinks: themeStore.cursorBlinks,
-                             rightClickPastes: themeStore.rightClickPastes,
-                             scrollWithArrowKeys: themeStore.scrollWithArrowKeys,
-                             confirmMultilinePaste: themeStore.confirmMultilinePaste,
-                             bell: themeStore.bell,
-                             optionAsMeta: themeStore.optionAsMeta,
-                             highlighting: themeStore.highlighting,
-                             scrollbackLines: themeStore.scrollbackLines,
-                             onStopConfirmingPaste: { themeStore.confirmMultilinePaste = false },
-                             receivesBroadcast: connection.state.isRunning
-                                && connectionStore.receivesBroadcast(pane: connectionStore.focusedPane)
-                                && connectionStore.typingReaches(pane: pane),
-                             takesFocus: isFocused,
-                             onFocus: {
-                                 appState.focusedFileBrowser = nil
-                                 connectionStore.focus(pane: pane)
-                             })
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .topTrailing) {
-                        if appState.isFindOpen && isFocused {
-                            // Clear of the scroll bar on the right.
-                            FindBar(theme: theme, terminal: connection.terminalView)
-                                .padding(.top, 8)
-                                .padding(.trailing, 20)
-                        }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if connection.kind.isFileBrowser {
+                        sftpTransferFooter(connection.fileBrowser)
                     }
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        if connection.kind.isFileBrowser {
-                            sftpTransferFooter(connection.fileBrowser)
-                        }
-                    }
-            } else {
-                EmptyPaneView(pane: pane)
-            }
+                }
+        } else {
+            EmptyPaneView(pane: pane)
+        }
     }
 
     private func sftpContent(_ connection: Connection) -> some View {

@@ -64,6 +64,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Preserve Kubernetes table and inspector scroll positions when returning from a container shell.
+
 - Scroll Kubernetes log tabs with the mouse wheel and reveal the active tab automatically.
 - Move Kubernetes table sorting, search and log filtering off the main thread.
 

@@ -679,6 +679,7 @@ final class Connection: Identifiable {
 
     private(set) var kubernetes: KubernetesBrowser?
     @ObservationIgnored private(set) var kubernetesShell: KubernetesCommand?
+    @ObservationIgnored var kubernetesParentID: UUID?
 
     func startKubernetes(lab: String?) {
         let browser = KubernetesBrowser()
