@@ -21,6 +21,11 @@ enum KubernetesError: String, LocalizedError {
     case invalidTarget = "Invalid Kubernetes context, namespace, resource or container."
     case invalidPort = "Choose a pod or service and ports between 1 and 65535."
     case requestFailed = "Kubernetes request failed. Check the connection, certificates and access permissions."
+    case networkUnavailable = "API server unreachable. Check VPN and Local Network access for Termstead."
+    case connectionRefused = "API server refused the connection. Check the server address and port."
+    case connectionTimeout = "API server timed out. Check the network connection and VPN."
+    case certificateError = "API server certificate verification failed. Check the kubeconfig and server certificate."
+    case dnsError = "Could not resolve the API server address. Check DNS and VPN."
     case forbidden = "Access denied. The current Kubernetes identity lacks permission for this request."
     case unauthorized = "Kubernetes rejected the credentials. Check that they are valid and have not expired."
     case invalidResponse = "The Kubernetes API returned an invalid response."
@@ -48,6 +53,14 @@ enum KubernetesError: String, LocalizedError {
             || message.contains("(AlreadyExists)") || message.contains("(BadRequest)") {
             return .updateRejected
         }
+        let detail = message.lowercased()
+        if detail.contains("x509:") || detail.contains("failed to verify certificate") { return .certificateError }
+        if detail.contains("no such host") { return .dnsError }
+        if detail.contains("connection refused") { return .connectionRefused }
+        if detail.contains("timeout") || detail.contains("deadline exceeded") { return .connectionTimeout }
+        if detail.contains("no route to host") || detail.contains("network is unreachable")
+            || detail.contains("operation not permitted") || detail.contains("connection reset by peer")
+            || detail.contains("network is down") { return .networkUnavailable }
         return .requestFailed
     }
 }
@@ -526,7 +539,14 @@ final class KubernetesClient: Sendable {
     }
 
     func namespaces(context: String) async throws -> [String] {
-        let data = try await list("/api/v1/namespaces", context: context)
+        // macOS may still be granting local network access during the first request.
+        let data: Data
+        do {
+            data = try await list("/api/v1/namespaces", context: context)
+        } catch let error as KubernetesError where error == .networkUnavailable || error == .requestFailed {
+            try await Task.sleep(for: .seconds(1))
+            data = try await list("/api/v1/namespaces", context: context)
+        }
         let namespaces = try KubernetesResource.items(data).compactMap { item in
             (item["metadata"] as? [String: Any])?["name"] as? String
         }

@@ -1093,6 +1093,22 @@ struct KubernetesTests {
         }
     }
 
+    @Test func networkFailuresReportSpecificCausesWithoutExposingServerDetails() {
+        let cases: [(String, KubernetesError)] = [
+            ("dial tcp: connect: no route to host", .networkUnavailable),
+            ("dial tcp: connect: operation not permitted", .networkUnavailable),
+            ("dial tcp: connect: connection refused", .connectionRefused),
+            ("context deadline exceeded", .connectionTimeout),
+            ("lookup host: no such host", .dnsError),
+            ("tls: failed to verify certificate: x509: unknown authority", .certificateError)
+        ]
+        for (detail, expected) in cases {
+            let error = KubernetesError.requestError("private-server: " + detail)
+            #expect(error == expected)
+            #expect(!error.localizedDescription.contains("private-server"))
+        }
+    }
+
     @Test func failuresNeverExposeServerText() {
         let error = KubernetesError.requestError("Error from server (Forbidden): sensitive text")
         #expect(error == .forbidden)
