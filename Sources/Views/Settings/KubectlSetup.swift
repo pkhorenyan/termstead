@@ -15,8 +15,6 @@ struct KubectlSetup: View {
         let system: Bool
     }
 
-    @State private var choosingSource = false
-    @State private var hoveredPath: String?
 
     private var selectedPath: String? {
         if let suggestedPath, manager.installations.contains(where: { $0.path == suggestedPath }) {
@@ -129,68 +127,26 @@ struct KubectlSetup: View {
     }
 
     private var sourceButton: some View {
-        GeometryReader { geometry in
-            Button { choosingSource.toggle() } label: {
-                HStack {
-                    Text(sourceName).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
-                }
-                .font(SBFont.ui(14))
-                .foregroundStyle(theme.text.color)
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .background(FieldBackground(theme: theme))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("kubectl source, \(sourceName)")
-            .popover(isPresented: $choosingSource, arrowEdge: .bottom) {
-                sourceList(width: geometry.size.width)
-            }
-        }
-        .frame(height: 36)
-    }
-
-    private func sourceList(width: CGFloat) -> some View {
-        VStack(spacing: 4) {
-            ForEach(manager.installations) { item in
-                sourceOption(item.name, path: item.path)
-            }
-            if manager.source == .custom, let path = manager.path {
-                sourceOption("Custom path", path: path)
-            }
-        }
-        .font(SBFont.ui(13))
-        .foregroundStyle(theme.text.color)
-        .padding(8)
-        // AppKit adds 13 points of popover chrome on each side.
-        .frame(width: max(240, width - 26))
-        .background(settings ? theme.inset.color : theme.elevated.color)
-        .onDisappear { hoveredPath = nil }
-    }
-
-    private func sourceOption(_ name: String, path: String) -> some View {
-        Button {
+        let paths = manager.installations.map(\.path)
+        let custom = manager.source == .custom ? manager.path : nil
+        let options = paths + (custom.map { paths.contains($0) ? [] : [$0] } ?? [])
+        return NativeDropdown(title: "kubectl source", options: options, selected: selectedPath,
+                              name: { path in
+            manager.installations.first { $0.path == path }?.name ?? "Custom path"
+        }, choose: { path in
             suggestedPath = path == manager.path ? nil : path
-            choosingSource = false
-        } label: {
+        }) {
             HStack {
-                Text(name).lineLimit(1).truncationMode(.middle)
+                Text(sourceName).lineLimit(1).truncationMode(.middle)
                 Spacer()
-                if path == selectedPath { Image(systemName: "checkmark") }
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
             }
-            .padding(8)
-            .background(hoveredPath == path ? theme.selected.color : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 6))
-            .contentShape(Rectangle())
+            .font(SBFont.ui(14))
+            .foregroundStyle(theme.text.color)
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background(FieldBackground(theme: theme))
         }
-        .buttonStyle(.plain)
-        .onHover { inside in
-            if inside { hoveredPath = path }
-            else if hoveredPath == path { hoveredPath = nil }
-        }
-        .help(path)
     }
 
     private func choose() {

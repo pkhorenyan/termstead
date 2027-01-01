@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Use native macOS menus for kubectl, session groups, serial devices and serial line settings.
+
 - Highlight hovered kubectl sources and keep the picker readable when the session form first opens.
 
 - Match the kubectl menu to its field width and place the actions beside it in Kubernetes settings.

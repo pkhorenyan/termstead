@@ -1,6 +1,85 @@
 import AppKit
 import SwiftUI
 
+/// Keep the field in the current theme and let AppKit track the menu, including
+/// keyboard navigation, hover, checkmarks and dismissal in modal windows.
+struct NativeDropdown<Value: Hashable, Label: View>: View {
+    @Environment(\.theme) private var theme
+    let title: String
+    let options: [Value]
+    let selected: Value?
+    let name: (Value) -> String
+    let choose: (Value) -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        label()
+            .overlay {
+                NativePopup(title: title, options: options, selected: selected, name: name,
+                            choose: choose, appearance: theme.appearance)
+            }
+    }
+}
+
+private struct NativePopup<Value: Hashable>: NSViewRepresentable {
+    let title: String
+    let options: [Value]
+    let selected: Value?
+    let name: (Value) -> String
+    let choose: (Value) -> Void
+    let appearance: NSAppearance?
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = ThemedPopup(frame: .zero, pullsDown: false)
+        button.isBordered = false
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.pick(_:))
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.choose = choose
+        button.appearance = appearance
+        button.setAccessibilityLabel(title)
+        button.isEnabled = context.environment.isEnabled
+        let titles = options.map(name)
+        if coordinator.options != options || button.itemTitles != titles {
+            coordinator.options = options
+            button.removeAllItems()
+            for title in titles {
+                button.menu?.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
+            }
+        }
+        let index = selected.flatMap { options.firstIndex(of: $0) } ?? -1
+        if button.indexOfSelectedItem != index { button.selectItem(at: index) }
+        button.menu?.minimumWidth = button.bounds.width
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var options: [Value] = []
+        var choose: ((Value) -> Void)?
+
+        @objc func pick(_ sender: NSPopUpButton) {
+            let index = sender.indexOfSelectedItem
+            if options.indices.contains(index) { choose?(options[index]) }
+        }
+    }
+}
+
+/// SwiftUI draws the closed field. AppKit owns the entire interaction and menu.
+private final class ThemedPopup: NSPopUpButton {
+    override func draw(_ dirtyRect: NSRect) {}
+
+    override func layout() {
+        super.layout()
+        menu?.minimumWidth = bounds.width
+    }
+}
+
 /// Label above a form control, at the design's caption size.
 struct FormLabel: View {
     @Environment(\.theme) private var theme

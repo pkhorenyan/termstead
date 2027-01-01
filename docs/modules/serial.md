@@ -2,7 +2,8 @@
 
 Serial sessions use the device path in Session.host and the line settings in
 SerialOptions. The default is 9600 baud, 8N1, no flow control and CR on Return.
-Choose a /dev/cu.* device or enter the path manually. The local lab uses
+Choose a /dev/cu.* device from the macOS menu or enter the path manually.
+Use Refresh to rescan after connecting a device. The local lab uses
 /dev/ttysNNN. The numeric network port is unused.
 
 Connection.startSerial starts the bundled termstead-serial tool in SwiftTerm.

@@ -46,7 +46,6 @@ struct SessionSheet: View {
     @State private var serial = SerialOptions()
     @State private var customFormat = false
     @State private var devices: [String] = []
-    @State private var devicePickerOpen = false
     @State private var deviceStatus = ""
     @State private var refreshCount = 0
     @State private var host = ""
@@ -158,7 +157,6 @@ struct SessionSheet: View {
     /// opens. Only their existence is read — the secrets never enter the UI.
     @State private var storedAccounts: Set<String> = []
     @State private var didLoad = false
-    @State private var isGroupPickerOpen = false
 
     private var isEditing: Bool {
         if case .edit = mode { return true }
@@ -303,13 +301,18 @@ struct SessionSheet: View {
                     SBTextField(text: $host, placeholder: "/dev/cu.usbserial…", font: SBFont.mono(13))
                 }
                 HStack(spacing: 8) {
-                    Button("Choose device") {
+                    NativeDropdown(title: "Choose device", options: devices, selected: host,
+                                   name: { $0 == labDevice ? "Lab switch · " + $0 : $0 },
+                                   choose: { path in
+                        host = path
                         refreshDevices()
-                        devicePickerOpen = true
+                    }) {
+                        Text("Choose device").font(SBFont.ui(13))
+                            .foregroundStyle(theme.text.color)
+                            .padding(.horizontal, 14).frame(height: 34)
+                            .background(FieldBackground(theme: theme))
                     }
-                    .popover(isPresented: $devicePickerOpen, arrowEdge: .bottom) {
-                        deviceList
-                    }
+                    .disabled(devices.isEmpty)
                     Button("Refresh") { refreshDevices() }
                 }
                 .buttonStyle(SecondaryButtonStyle(theme: theme, height: 34,
@@ -364,10 +367,6 @@ struct SessionSheet: View {
         }
     }
 
-    /// A button that drops the same parent list the group settings sheet uses.
-    /// `Menu` with a custom label collapses it, so this is a plain popover.
-    /// With no groups there is nothing to pick — the popover came up as an
-    /// empty frame, a lone dot — so the field only names the group to come.
     @ViewBuilder
     private var groupPicker: some View {
         if groupOptions.isEmpty {
@@ -414,44 +413,14 @@ struct SessionSheet: View {
     }
 
     private var groupPickerButton: some View {
-        Button {
-            isGroupPickerOpen.toggle()
-        } label: {
+        let groups = groupOptions
+        return NativeDropdown(title: "Group", options: groups.map(\.id), selected: parentID,
+                              name: { id in
+            guard let group = groups.first(where: { $0.id == id }) else { return id }
+            return String(repeating: "    ", count: group.depth) + group.name
+        }, choose: { parentID = $0 }) {
             groupField(isPicker: true)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Group: \(groupName)")
-        .popover(isPresented: $isGroupPickerOpen, arrowEdge: .bottom) {
-            ScrollView {
-                ParentGroupList(options: parentPickerOptions, selection: parentSelection,
-                                showsFieldBackground: false)
-                    .padding(10)
-                    .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
-            }
-            .frame(width: 260)
-            .frame(maxHeight: 280)
-            .background(theme.elevated.color)
-            .environment(\.theme, theme)
-        }
-    }
-
-    private var parentPickerOptions: [ParentGroupList.ParentOption] {
-        groupOptions.map {
-            ParentGroupList.ParentOption(id: $0.id, label: $0.name,
-                                         depth: $0.depth, colorID: $0.colorID)
-        }
-    }
-
-    /// Selecting a group closes the popover; a session always has one.
-    private var parentSelection: Binding<String?> {
-        Binding(
-            get: { parentID },
-            set: { newValue in
-                guard let newValue else { return }
-                parentID = newValue
-                isGroupPickerOpen = false
-            }
-        )
     }
 
     /// A plain `Grid`, not a `LazyVGrid`: in the form window the lazy grid kept
@@ -577,59 +546,6 @@ struct SessionSheet: View {
         }
     }
 
-    private var deviceList: some View {
-        Group {
-            if devices.count > 6 {
-                ScrollView { deviceRows }.frame(height: 280)
-            } else {
-                deviceRows
-            }
-        }
-        .frame(width: 330)
-        .background(theme.elevated.color)
-        .environment(\.theme, theme)
-    }
-
-    private var deviceRows: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if devices.isEmpty { FormLabel(deviceStatus) }
-            ForEach(devices, id: \.self) { path in
-                Button {
-                    host = path
-                    devicePickerOpen = false
-                    refreshDevices()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: path == labDevice ? "network" : "cable.connector")
-                        VStack(alignment: .leading, spacing: 3) {
-                            if path == labDevice { Text("Lab switch").font(SBFont.ui(13, .medium)) }
-                            Text(path).font(SBFont.mono(12)).lineLimit(1).truncationMode(.middle)
-                        }
-                        Spacer(minLength: 0)
-                        if path == host { Image(systemName: "checkmark") }
-                    }
-                    .foregroundStyle(theme.text.color)
-                    .padding(9)
-                    .modifier(SerialMenuHighlight(selected: path == host))
-                    .contentShape(Rectangle())
-                }.buttonStyle(.plain)
-            }
-        }.padding(10)
-    }
-
-    private struct SerialMenuHighlight: ViewModifier {
-        @Environment(\.theme) private var theme
-        @State private var hovered = false
-        let selected: Bool
-
-        func body(content: Content) -> some View {
-            content
-                .background(RoundedRectangle(cornerRadius: 7)
-                    .fill(hovered ? theme.selected.color : selected ? theme.selectedStrong.color : Color.clear))
-                .onHover { hovered = $0 }
-        }
-    }
-
     private enum LineFormat: String, CaseIterable, Identifiable {
         case standard = "8N1", even = "7E1", twoStops = "8N2", custom = "Custom"
         var id: Self { self }
@@ -654,85 +570,23 @@ struct SessionSheet: View {
         })
     }
 
-    private struct SerialDropdown<Value: Hashable>: View {
-        @Environment(\.theme) private var theme
-        @State private var isOpen = false
-        @State private var dismissedByClick: Int?
-        let title: String
-        let options: [Value]
-        @Binding var selection: Value
-        let width: CGFloat
-        let label: (Value) -> String
-
-        var body: some View {
-            Button {
-                // AppKit dismisses the popover before delivering the same
-                // click to its anchor. Only a new click should open it again.
-                if let event = NSApp.currentEvent, event.type == .leftMouseUp,
-                   event.eventNumber == dismissedByClick {
-                    dismissedByClick = nil
-                    return
-                }
-                dismissedByClick = nil
-                isOpen.toggle()
-            } label: {
-                HStack {
-                    Text(label(selection)).font(SBFont.mono(13))
-                    Spacer()
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(theme.textMuted.color)
-                }
-                .foregroundStyle(theme.text.color)
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .background(FieldBackground(theme: theme))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(title)
-            .accessibilityValue(label(selection))
-            .popover(isPresented: Binding(get: { isOpen }, set: { showing in
-                if !showing, let event = NSApp.currentEvent, event.type == .leftMouseDown {
-                    dismissedByClick = event.eventNumber
-                }
-                isOpen = showing
-            }),
-                     attachmentAnchor: .point(.bottom),
-                     arrowEdge: .bottom) {
-                VStack(spacing: 2) {
-                    ForEach(options, id: \.self) { option in
-                        Button {
-                            selection = option
-                            isOpen = false
-                        } label: {
-                            HStack {
-                                Text(label(option)).font(SBFont.mono(13))
-                                Spacer()
-                                if selection == option { Image(systemName: "checkmark") }
-                            }
-                            .foregroundStyle(theme.text.color)
-                            .padding(.horizontal, 10)
-                            .frame(height: 30)
-                            .modifier(SerialMenuHighlight(selected: selection == option))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selection == option ? .isSelected : [])
-                    }
-                }
-                .padding(8)
-                .frame(width: width)
-                .background(theme.elevated.color)
-                .environment(\.theme, theme)
-            }
-        }
-    }
-
     private func serialDropdown<Value: Hashable>(_ title: String, options: [Value],
-                                                 selection: Binding<Value>, width: CGFloat = rightColumnWidth,
+                                                 selection: Binding<Value>,
                                                  label: @escaping (Value) -> String) -> some View {
-        SerialDropdown(title: title, options: options, selection: selection, width: width, label: label)
+        NativeDropdown(title: title, options: options, selected: selection.wrappedValue,
+                       name: label, choose: { selection.wrappedValue = $0 }) {
+            HStack {
+                Text(label(selection.wrappedValue)).font(SBFont.mono(13))
+                Spacer()
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(theme.textMuted.color)
+            }
+            .foregroundStyle(theme.text.color)
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background(FieldBackground(theme: theme))
+        }
     }
 
     private var serialColumn: some View {
@@ -748,11 +602,11 @@ struct SessionSheet: View {
                     HStack(spacing: 16) {
                         FormField(label: "Data bits") {
                             serialDropdown("Data bits", options: [7, 8], selection: $serial.bits,
-                                           width: (Self.rightColumnWidth - 16) / 2, label: String.init)
+                                           label: String.init)
                         }
                         FormField(label: "Stop bits") {
                             serialDropdown("Stop bits", options: [1, 2], selection: $serial.stop,
-                                           width: (Self.rightColumnWidth - 16) / 2, label: String.init)
+                                           label: String.init)
                         }
                     }
                     FormField(label: "Parity") {
