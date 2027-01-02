@@ -345,6 +345,11 @@ struct SessionSheet: View {
             }
             iconPicker
             colorAndPin
+            if attemptedSave && !isValid && nameIssue == nil && kind != .kubernetes && kind != .s3 {
+                Text("Check the required connection settings.")
+                    .font(SBFont.ui(12))
+                    .foregroundStyle(theme.ansiRed.color)
+            }
             Spacer(minLength: 0)
         }
     }
@@ -746,7 +751,8 @@ struct SessionSheet: View {
                         .foregroundStyle(theme.textSecondary.color)
                 }
             }
-            FormField(label: "Region") {
+            FormField(label: "Region", issue: attemptedSave && !s3.valid && bucketIssue == nil
+                      ? "Enter a valid region." : nil) {
                 SBTextField(text: $s3.region, placeholder: "us-east-1", font: SBFont.mono(13))
             }
             FormField(label: "Bucket addressing") {
@@ -1394,9 +1400,6 @@ struct SessionSheet: View {
             Button("Cancel") { close() }
                 .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
                                                   horizontalPadding: 16, fontSize: 13.5))
-            if attemptedSave && !isValid && !validatingConfig && nameIssue == nil && kind != .kubernetes {
-                validationMessage((kind == .s3 ? bucketIssue : nil) ?? "Check the required connection settings.")
-            }
             if kind == .kubernetes && validatingConfig {
                 ProgressView().controlSize(.small)
                 Text("Checking kubeconfig…").font(SBFont.ui(12))
@@ -1417,10 +1420,6 @@ struct SessionSheet: View {
         .padding(.top, 16)
         .padding(.bottom, 22)
         .overlay(alignment: .top) { Divider1(theme.border) }
-    }
-
-    private func validationMessage(_ message: String) -> some View {
-        Text(message).font(SBFont.ui(12)).foregroundStyle(theme.ansiRed.color)
     }
 
     private var nameIssue: String? {

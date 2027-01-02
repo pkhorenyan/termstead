@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Show session validation errors in the form and simplify the Kubernetes YAML editor notice.
+
 - Clear the sidebar selection when clicking below the session rows.
 - Hide the square at the intersection of two slim scrollbars.
 

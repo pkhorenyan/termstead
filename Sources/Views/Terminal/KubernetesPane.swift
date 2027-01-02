@@ -1802,7 +1802,7 @@ private struct ManifestView: View {
                 Text("Changes applied").foregroundStyle(theme.accent.color)
             }
             if draft.editing {
-                Text("Live resource · Sensitive values are visible. Apply updates this resource in " + context + ".")
+                Text("Live resource · Sensitive values are visible.")
                     .foregroundStyle(theme.textSecondary.color).font(SBFont.ui(12))
             }
             if draft.document == nil {
@@ -1904,7 +1904,7 @@ private struct ManifestText: NSViewRepresentable {
         text.isAutomaticTextReplacementEnabled = false
         text.isAutomaticSpellingCorrectionEnabled = false
         text.isContinuousSpellCheckingEnabled = false
-        text.textContainerInset = NSSize(width: 8, height: 8)
+        text.textContainerInset = NSSize(width: 5, height: 5)
         text.string = yaml
         text.font = SBFont.nsMono(12)
         return scroll
