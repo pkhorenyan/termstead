@@ -285,57 +285,60 @@ struct SidebarView: View {
         // With the indicator hidden the list scrolled but gave no sign that it
         // was longer than the window, or where in it you were. It is the
         // system scroller, so it follows the "Show scroll bars" setting.
-        return ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 10) {
-                if !pinned.isEmpty {
-                    VStack(alignment: .leading, spacing: 1) {
-                        sectionHeader(title: "Pinned", symbol: "pin.fill")
-                        ForEach(pinned) { row in
-                            PinnedRowView(
-                                row: row,
-                                isSelected: sessionStore.selection == .session(row.id, inPinned: true),
-                                isLive: connectionStore.liveTab(for: row.session) != nil,
-                                onSelect: { sessionStore.select(session: row.id, inPinned: true) },
-                                onConnect: { connect(row.id, newTab: false, inPinned: true) },
-                                onConnectInNewTab: { connect(row.id, newTab: true, inPinned: true) },
-                                onOpenSettings: { appState.route = .sessionSettings(id: row.id) },
-                                onOpenForwards: { appState.route = .portForwarding(sessionID: row.id) },
-                                forwardingItems: connectionStore.forwardingMenuItems(for: row.session, in: sessionStore),
-                                forwarding: connectionStore.forwardingSummary(of: row.id),
-                                onDuplicate: { duplicate(row.id) },
-                                onUnpin: { sessionStore.togglePin(row.id) },
-                                onDelete: { pendingDeletion = [SidebarDragItem(kind: .session, id: row.id)] },
-                                keyboard: keyboard
-                            )
+        return GeometryReader { viewport in
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if !pinned.isEmpty {
+                        VStack(alignment: .leading, spacing: 1) {
+                            sectionHeader(title: "Pinned", symbol: "pin.fill")
+                            ForEach(pinned) { row in
+                                PinnedRowView(
+                                    row: row,
+                                    isSelected: sessionStore.selection == .session(row.id, inPinned: true),
+                                    isLive: connectionStore.liveTab(for: row.session) != nil,
+                                    onSelect: { sessionStore.select(session: row.id, inPinned: true) },
+                                    onConnect: { connect(row.id, newTab: false, inPinned: true) },
+                                    onConnectInNewTab: { connect(row.id, newTab: true, inPinned: true) },
+                                    onOpenSettings: { appState.route = .sessionSettings(id: row.id) },
+                                    onOpenForwards: { appState.route = .portForwarding(sessionID: row.id) },
+                                    forwardingItems: connectionStore.forwardingMenuItems(for: row.session, in: sessionStore),
+                                    forwarding: connectionStore.forwardingSummary(of: row.id),
+                                    onDuplicate: { duplicate(row.id) },
+                                    onUnpin: { sessionStore.togglePin(row.id) },
+                                    onDelete: { pendingDeletion = [SidebarDragItem(kind: .session, id: row.id)] },
+                                    keyboard: keyboard
+                                )
+                            }
                         }
                     }
-                }
 
-                if let matches, matches.isEmpty {
-                    Text("No sessions match “\(search.trimmingCharacters(in: .whitespaces))”")
-                        .font(SBFont.ui(12))
-                        .foregroundStyle(theme.textMuted.color)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 12)
-                }
-
-                // Lazy so a long host list does not lay out every row that is
-                // scrolled out of sight.
-                LazyVStack(alignment: .leading, spacing: 1) {
-                    let shown = listing.rows.map(\.item)
-                    let targets = moveTargets
-                    ForEach(listing.rows) { row in
-                        rowView(row, shown: shown, targets: targets)
+                    if let matches, matches.isEmpty {
+                        Text("No sessions match “\(search.trimmingCharacters(in: .whitespaces))”")
+                            .font(SBFont.ui(12))
+                            .foregroundStyle(theme.textMuted.color)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 12)
                     }
-                }
 
-                RootDropZone(
-                    canDrop: { sessionStore.canDrop($0, to: .into(nil)) },
-                    onDrop: { sessionStore.drop($0, to: .into(nil)) }
-                )
+                    // Lazy so a long host list does not lay out every row that is
+                    // scrolled out of sight.
+                    LazyVStack(alignment: .leading, spacing: 1) {
+                        let shown = listing.rows.map(\.item)
+                        let targets = moveTargets
+                        ForEach(listing.rows) { row in
+                            rowView(row, shown: shown, targets: targets)
+                        }
+                    }
+
+                    RootDropZone(
+                        onClick: { sessionStore.selectedID = nil },
+                        canDrop: { sessionStore.canDrop($0, to: .into(nil)) },
+                        onDrop: { sessionStore.drop($0, to: .into(nil)) }
+                    )
+                }
+                .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .topLeading)
+                .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
         }
         // The rows' own menus win over this one; it answers everywhere else,
         // the empty space under the last row included.
@@ -547,12 +550,13 @@ struct SidebarView: View {
 /// since a session can never land at the top level.
 private struct RootDropZone: View {
     @Environment(\.theme) private var theme
+    var onClick: () -> Void
     var canDrop: ([SidebarDragItem]) -> Bool
     var onDrop: ([SidebarDragItem]) -> Bool
 
     var body: some View {
         Color.clear
-            .frame(height: 96)
+            .frame(minHeight: 96, maxHeight: .infinity)
             .overlay {
                 RowInteraction(
                     item: nil,
@@ -561,7 +565,7 @@ private struct RootDropZone: View {
                     dragLabel: "",
                     dragSymbol: "folder",
                     dragTint: nil,
-                    onClick: { _ in },
+                    onClick: { _ in onClick() },
                     onDoubleClick: {},
                     canDrop: { items, _ in canDrop(items) },
                     performDrop: { items, _ in onDrop(items) }

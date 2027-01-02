@@ -54,6 +54,28 @@ struct SidebarBlankMenuTests {
         #expect(titles.contains("Import from ~/.ssh/config"))
     }
 
+    @Test func clickingBelowRowsClearsSelection() async throws {
+        let store = SessionStore.sample()
+        store.collapsedGroupIDs = Set(store.tree.map(\.id))
+        let window = try sidebar(store)
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(200))
+        let content = try #require(window.contentView)
+        let group = try #require(store.tree.first)
+        store.select(group: group.id)
+        let point = NSPoint(x: 140, y: content.isFlipped ? 700 : 200)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: content.convert(point, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            NSApp.sendEvent(event)
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(store.selection == nil)
+        #expect(store.selectedItems.isEmpty)
+    }
+
     @Test func anEmptyTreeHasTheMenuToo() async throws {
         let store = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
         let window = try sidebar(store)

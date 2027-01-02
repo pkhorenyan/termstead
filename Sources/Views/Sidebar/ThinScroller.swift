@@ -140,6 +140,18 @@ private final class HorizontalScroller: SlimScroller {
     weak var owner: NSScrollView?
     private var grabOffset: CGFloat = 0
 
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        // AppKit draws a separate tile where the two legacy lanes meet.
+        // Match its frame after layout, including when a second lane appears.
+        guard let scroll = owner, scroll.scrollerStyle == .legacy,
+              let vertical = scroll.verticalScroller, !vertical.isHidden else { return }
+        let corner = NSRect(x: vertical.frame.minX, y: frame.minY,
+                            width: vertical.frame.width, height: frame.height)
+        guard !corner.isEmpty else { return }
+        scroll.subviews.first { $0.frame == corner && !($0 is NSScroller) }?.isHidden = true
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, bounds.contains(convert(point, from: superview)) else { return nil }
         return self

@@ -77,6 +77,7 @@ list.
   the anchor the commands act on; `selectedItems` is every highlighted tree row.
   A pinned session is also in the tree, so the Pinned strip is kept out of the
   set — selecting by id alone highlighted both rows once.
+- Clicking the empty space below the rows clears the anchor, range and selected rows.
 - **A plain press on a multi-selection must wait for mouse-up.** Clicks act on
   mouse-down (the 357 ms lesson), but narrowing the selection on the press made
   it impossible to drag several rows. `RowInteraction.isInMultiSelection` defers
