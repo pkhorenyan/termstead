@@ -330,8 +330,10 @@ struct SessionSheet: View {
                               S3Options.endpoint(endpoint.trimmingCharacters(in: .whitespaces)) == nil ? "Enter a valid endpoint." : nil) {
                     SBTextField(text: $endpoint, placeholder: "https://storage.example.com", font: SBFont.mono(13))
                 }
-                FormField(label: "Bucket") {
-                    SBTextField(text: $s3.bucket, placeholder: "Leave blank to list buckets", font: SBFont.mono(13))
+                FormField(label: "Bucket", issue: bucketIssue) {
+                    SBTextField(text: $s3.bucket,
+                                placeholder: s3.isAnonymous ? "Required for anonymous access" : "Leave blank to list buckets",
+                                font: SBFont.mono(13))
                 }
             } else {
                 hostAndUser
@@ -710,6 +712,14 @@ struct SessionSheet: View {
         return saved.persistentID
     }
 
+    private var bucketIssue: String? {
+        guard attemptedSave else { return nil }
+        if s3.bucket.isEmpty {
+            return s3.isAnonymous ? "Enter a bucket name for anonymous access." : nil
+        }
+        return S3Options.validBucket(s3.bucket) ? nil : "Enter a valid bucket name."
+    }
+
     private var s3Fields: some View {
         VStack(alignment: .leading, spacing: 14) {
             Toggle("Anonymous access", isOn: Binding(
@@ -717,7 +727,7 @@ struct SessionSheet: View {
                 set: { s3.anonymous = $0 }
             ))
             if s3.isAnonymous {
-                Text("Read and download publicly accessible objects. Enter a bucket name.")
+                Text("Read and download publicly accessible objects.")
                     .font(SBFont.ui(12))
                     .foregroundStyle(theme.textSecondary.color)
             } else {
@@ -1385,7 +1395,7 @@ struct SessionSheet: View {
                 .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
                                                   horizontalPadding: 16, fontSize: 13.5))
             if attemptedSave && !isValid && !validatingConfig && nameIssue == nil && kind != .kubernetes {
-                validationMessage("Check the required connection settings.")
+                validationMessage((kind == .s3 ? bucketIssue : nil) ?? "Check the required connection settings.")
             }
             if kind == .kubernetes && validatingConfig {
                 ProgressView().controlSize(.small)

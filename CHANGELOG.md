@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Show the bucket requirement for anonymous S3 sessions in the field and on save.
+
 - Manage Kubernetes port forwards alongside SSH tunnels in the status bar.
 
 - Use native macOS menus for kubectl, session groups, serial devices and serial line settings.
