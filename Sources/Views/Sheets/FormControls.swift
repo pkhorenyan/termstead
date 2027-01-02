@@ -137,6 +137,7 @@ struct SBTextField: View {
     /// its first field, so it stayed there while Tab moved on.
     @FocusState private var isFocused: Bool
     var focus: FocusState<Bool>.Binding?
+    var clearable = false
 
     var body: some View {
         Group {
@@ -150,9 +151,27 @@ struct SBTextField: View {
         .focused(focus ?? $isFocused)
         .font(font)
         .foregroundStyle(theme.text.color)
-        .padding(.horizontal, 12)
+        .padding(.leading, 12)
+        .padding(.trailing, clearable ? 34 : 12)
         .frame(height: 36)
         .background(FieldBackground(theme: theme, focused: focus?.wrappedValue ?? isFocused))
+        .overlay(alignment: .trailing) {
+            if clearable && !text.isEmpty {
+                Button {
+                    text = ""
+                    (focus ?? $isFocused).wrappedValue = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(theme.textMuted.color)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Clear search")
+                .accessibilityLabel("Clear search")
+            }
+        }
         .onAppear {
             // After the view is in the window, or the request goes nowhere.
             if focusOnAppear { DispatchQueue.main.async { isFocused = true } }

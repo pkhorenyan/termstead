@@ -113,6 +113,10 @@ log samples. Filter the API requests by `WARN` or `status=503`.
 Open the `api` Ingress and follow `/collect` to the `collector` Service.
 Its EndpointSlice includes the unready `collector-11` pod.
 
+Clear the pod filter and YAML search with the button inside each field.
+If the Metrics API is missing, Overview shows a short explanation below the
+usage cards. A transient failure on an empty Overview triggers one retry.
+
 The session form validates a self-contained kubeconfig locally before saving
 it in Keychain under the session UUID. Save & connect uses the validated
 text for the first connection. Later connections read the saved configuration

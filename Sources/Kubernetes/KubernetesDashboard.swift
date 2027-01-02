@@ -30,6 +30,18 @@ struct KubernetesDashboard: Sendable {
     let workloads: [KubernetesKind: Int]
     let warnings: [KubernetesResource]?
     let connectionError: KubernetesError?
+    let metricsError: KubernetesError?
+
+    var metricsNote: String? {
+        guard cpu.used == nil || memory.used == nil else { return nil }
+        switch metricsError {
+        case .notFound: return "Metrics API unavailable. Check whether Metrics Server is installed."
+        case .forbidden: return "Access denied to node metrics. Check permissions for nodes.metrics.k8s.io."
+        case .some(let error): return "Node metrics unavailable. " + error.localizedDescription
+        case nil: return "Node metrics are incomplete. Usage is shown when all nodes report data."
+        }
+    }
+
     var hasData: Bool {
         nodes != nil || pods != nil || warnings != nil || !workloads.isEmpty || cpu.used != nil || memory.used != nil
     }
@@ -37,8 +49,9 @@ struct KubernetesDashboard: Sendable {
     private typealias Object = [String: Any]
 
     init(nodes: Data?, metrics: Data?, pods: Data?, events: Data?, workloads: [KubernetesKind: Int],
-         connectionError: KubernetesError? = nil) {
+         connectionError: KubernetesError? = nil, metricsError: KubernetesError? = nil) {
         self.connectionError = connectionError
+        self.metricsError = metricsError
         self.workloads = workloads
         warnings = events.flatMap { try? KubernetesResource.warnings($0) }
         self.pods = pods.flatMap { try? KubernetesResource.items($0) }.map { Self.health($0, pods: true) }

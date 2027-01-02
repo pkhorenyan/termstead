@@ -19,6 +19,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Explain unavailable Kubernetes node metrics and add clear buttons to resource and YAML searches.
+
 - Preview the kubectl path before confirming a source in session setup and Kubernetes settings.
 
 - Kubernetes sessions require a local kubectl installation. Choose it on
@@ -79,6 +81,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Enable automatic refresh every 30 seconds in the K8S toolbar.
 
 ### Fixed
+
+- Retry transient Kubernetes connection failures once before showing an empty Overview.
 
 - Submit the group form with Return and release Kubernetes search focus when selecting a resource.
 

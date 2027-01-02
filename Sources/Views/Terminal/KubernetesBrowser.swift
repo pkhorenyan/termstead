@@ -459,7 +459,7 @@ final class KubernetesBrowser {
         request = Task {
             if showsDashboard {
                 var result = await client.dashboard(context: context.name)
-                if !result.hasData && result.connectionError == nil && !Task.isCancelled {
+                if !result.hasData && (result.connectionError?.isTransientConnectionError ?? true) && !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(1)) } catch { return }
                     result = await client.dashboard(context: context.name)
                 }

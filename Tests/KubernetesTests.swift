@@ -1164,6 +1164,29 @@ struct KubernetesTests {
         #expect(dashboard.warnings?.map(\.name) == ["c", "a"])
     }
 
+    @Test func dashboardExplainsUnavailableMetricsWithoutTreatingZeroAsMissing() {
+        let nodes = Data(#"{"items":[{"metadata":{"name":"a"},"status":{"allocatable":{"cpu":"2","memory":"1Gi"}}}]}"#.utf8)
+        let missing = KubernetesDashboard(nodes: nodes, metrics: nil, pods: nil, events: nil,
+                                          workloads: [:], metricsError: .notFound)
+        #expect(missing.metricsNote?.contains("Metrics Server") == true)
+        #expect(missing.cpu.used == nil)
+        let zero = Data(#"{"items":[{"metadata":{"name":"a"},"usage":{"cpu":"0","memory":"0"}}]}"#.utf8)
+        let idle = KubernetesDashboard(nodes: nodes, metrics: zero, pods: nil, events: nil, workloads: [:])
+        #expect(idle.metricsNote == nil)
+        #expect(idle.cpu.percent == 0)
+        #expect(idle.memory.percent == 0)
+    }
+
+    @Test func initialConnectionRetriesTransientFailuresOnly() {
+        for error in [KubernetesError.networkUnavailable, .connectionTimeout, .connectionRefused,
+                      .dnsError, .serverUnavailable] {
+            #expect(error.isTransientConnectionError)
+        }
+        for error in [KubernetesError.unauthorized, .forbidden, .certificateError, .invalidConfig] {
+            #expect(!error.isTransientConnectionError)
+        }
+    }
+
     @Test func dashboardDistinguishesMissingAccessAndIncompleteSamplesFromZero() {
         let nodes = Data("""
         {"items":[{"metadata":{"name":"a"},"status":{"allocatable":{"cpu":"2"}}},

@@ -486,7 +486,7 @@ struct KubernetesPane: View {
                         }.buttonStyle(SecondaryButtonStyle(theme: theme))
                     }
                     SBTextField(text: $model.search, placeholder: "Search " + model.kind.title,
-                                font: .system(size: 13), focus: $searchFocused)
+                                font: .system(size: 13), focus: $searchFocused, clearable: true)
                     if !model.checkedResources.isEmpty {
                         Button("Copy names (\(model.checkedResources.count))") {
                             let names = model.resources.filter { model.checkedResources.contains($0.id) }
@@ -1805,7 +1805,7 @@ private struct ManifestView: View {
             } else {
                 let hits = matches
                 HStack {
-                    SBTextField(text: $query, placeholder: "Find in YAML", font: SBFont.ui(13))
+                    SBTextField(text: $query, placeholder: "Find in YAML", font: SBFont.ui(13), clearable: true)
                         .onChange(of: query) { match = 0 }
                         .onChange(of: yaml) { match = 0 }
                     if !query.isEmpty {

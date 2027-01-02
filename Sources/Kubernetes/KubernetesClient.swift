@@ -27,9 +27,9 @@ enum KubernetesError: String, LocalizedError {
     case containerUnavailable = "The container is no longer available. Refresh the pod and select a container."
     case serverUnavailable = "The Kubernetes API or node is temporarily unavailable. Try again."
     case noPreviousLogs = "There is no previous container run to show."
-    case networkUnavailable = "API server unreachable. Check VPN and Local Network access for Termstead."
+    case networkUnavailable = "API server unreachable. Check the network and Local Network access for Termstead."
     case connectionRefused = "API server refused the connection. Check the server address and port."
-    case connectionTimeout = "API server timed out. Check the network connection and VPN."
+    case connectionTimeout = "API server timed out. Check the connection and try again."
     case certificateError = "API server certificate verification failed. Check the kubeconfig and server certificate."
     case dnsError = "Could not resolve the API server address. Check DNS and VPN."
     case forbidden = "Access denied. The current Kubernetes identity lacks permission for this request."
@@ -47,6 +47,15 @@ enum KubernetesError: String, LocalizedError {
     case tooLarge = "Kubernetes data exceeds the size limit. Try a smaller configuration or namespace."
 
     var errorDescription: String? { rawValue }
+
+    var isTransientConnectionError: Bool {
+        switch self {
+        case .networkUnavailable, .connectionTimeout, .connectionRefused, .dnsError, .serverUnavailable:
+            return true
+        default:
+            return false
+        }
+    }
 
     static func requestError(_ message: String) -> KubernetesError {
         if message.contains("(Forbidden)") { return .forbidden }
@@ -594,7 +603,7 @@ final class KubernetesClient: Sendable {
         let data: Data
         do {
             data = try await list("/api/v1/namespaces", context: context)
-        } catch let error as KubernetesError where error == .networkUnavailable || error == .requestFailed {
+        } catch let error as KubernetesError where error.isTransientConnectionError || error == .requestFailed {
             try await Task.sleep(for: .seconds(1))
             data = try await list("/api/v1/namespaces", context: context)
         }
@@ -604,8 +613,16 @@ final class KubernetesClient: Sendable {
         return namespaces.filter(Self.validName).sorted()
     }
 
+    private func nodeMetrics(context: String) async -> Result<Data, KubernetesError> {
+        do {
+            return .success(try await list("/apis/metrics.k8s.io/v1beta1/nodes", context: context, timeout: 5))
+        } catch {
+            return .failure(error as? KubernetesError ?? .requestFailed)
+        }
+    }
+
     func dashboard(context: String) async -> KubernetesDashboard {
-        async let metrics = try? list("/apis/metrics.k8s.io/v1beta1/nodes", context: context, timeout: 5)
+        async let metrics = nodeMetrics(context: context)
         var lists: [KubernetesKind: Data] = [:]
         var workloads: [KubernetesKind: Int] = [:]
         // Each request starts a kubectl process. Bound the fan-out while keeping RBAC failures independent.
@@ -652,8 +669,13 @@ final class KubernetesClient: Sendable {
             }
             return nil
         }
-        return await KubernetesDashboard(nodes: lists[.nodes], metrics: metrics, pods: lists[.pods],
-                                         events: lists[.events], workloads: workloads, connectionError: connectionError)
+        let samples = await metrics
+        let metricsError: KubernetesError?
+        if case .failure(let error) = samples { metricsError = error }
+        else { metricsError = nil }
+        return KubernetesDashboard(nodes: lists[.nodes], metrics: try? samples.get(), pods: lists[.pods],
+                                   events: lists[.events], workloads: workloads, connectionError: connectionError,
+                                   metricsError: metricsError)
     }
 
     func watchPods(context: String, namespace: String?) throws -> AsyncThrowingStream<String, any Error> {

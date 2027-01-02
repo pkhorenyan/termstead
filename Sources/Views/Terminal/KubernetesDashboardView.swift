@@ -30,6 +30,10 @@ struct KubernetesDashboardView: View {
                         })
                     }
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
+                    if let note = data.metricsNote {
+                        Text(note).font(SBFont.ui(12)).foregroundStyle(theme.textSecondary.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Text("Workloads").font(.system(size: 15, weight: .semibold))
                     LazyVGrid(columns: columns, spacing: 8) {
                         ForEach(KubernetesDashboard.workloadKinds) { kind in
