@@ -44,7 +44,7 @@ struct RenameField: View {
 
 /// Calls `onClick` for a mouse press anywhere in the app outside the view it
 /// backs, while that view is in a window. The press itself goes on as usual.
-private struct ClickOutside: NSViewRepresentable {
+struct ClickOutside: NSViewRepresentable {
     var onClick: () -> Void
 
     func makeNSView(context: Context) -> Watcher { Watcher() }

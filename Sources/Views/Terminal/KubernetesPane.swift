@@ -487,6 +487,11 @@ struct KubernetesPane: View {
                     }
                     SBTextField(text: $model.search, placeholder: "Search " + model.kind.title,
                                 font: .system(size: 13), focus: $searchFocused, clearable: true)
+                        .background {
+                            if searchFocused {
+                                ClickOutside { searchFocused = false }
+                            }
+                        }
                     if !model.checkedResources.isEmpty {
                         Button("Copy names (\(model.checkedResources.count))") {
                             let names = model.resources.filter { model.checkedResources.contains($0.id) }
