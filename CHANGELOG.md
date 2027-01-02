@@ -7,6 +7,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.22.0] - 2027-01-02
+
 ### Changed
 
 - Show session validation errors in the form and simplify the Kubernetes YAML editor notice.
