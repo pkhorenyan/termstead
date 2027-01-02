@@ -116,6 +116,20 @@ struct KubernetesCommand: Sendable {
     fileprivate let workspace: KubernetesWorkspace
     fileprivate let options: [String]
     fileprivate var simulatedShell = false
+    fileprivate var target: KubernetesResource?
+    fileprivate var targetContext: String?
+    fileprivate var shellCheck = false
+
+    func verifyTarget() async throws {
+        guard let target, let context = targetContext else { return }
+        let path = "/api/v1/namespaces/\(target.namespace)/\(target.kind.rawValue)/\(target.name)"
+        let check = KubernetesCommand(workspace: workspace,
+                                      options: ["--context=\(context)", "get", "--request-timeout=8s", "--raw=\(path)"],
+                                      shellCheck: shellCheck)
+        let data = try await check.run(failure: .requestFailed)
+        try Task.checkCancellation()
+        try target.validateTargetIdentity(data)
+    }
     var executable: String { simulatedShell ? "/bin/sh" : workspace.executable }
     var arguments: [String] {
         simulatedShell ? options : ["--kubeconfig=\(workspace.config.path)"] + options
@@ -153,7 +167,7 @@ struct KubernetesCommand: Sendable {
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         process.environment = environment
-        try workspace.start(process)
+        try workspace.start(process, shellCheck: shellCheck)
     }
 
     fileprivate func run(failure: KubernetesError, input: Data? = nil) async throws -> Data {
@@ -289,6 +303,7 @@ private final class KubernetesWorkspace: Sendable {
         var closed = false
         var shellTabs = 0
         var processes = Set<Process>()
+        var shellChecks = Set<Process>()
     }
 
     private struct Registry: Sendable {
@@ -297,10 +312,12 @@ private final class KubernetesWorkspace: Sendable {
 
         mutating func close(_ directory: URL, force: Bool = false) {
             guard var entry = entries[directory] else { return }
-            for process in entry.processes where process.isRunning {
+            let remove = force || entry.shellTabs == 0
+            let stopping = remove ? entry.processes.union(entry.shellChecks) : entry.processes
+            for process in stopping where process.isRunning {
                 Darwin.kill(process.processIdentifier, SIGKILL)
             }
-            if force || entry.shellTabs == 0 {
+            if remove {
                 entries.removeValue(forKey: directory)
                 try? FileManager.default.removeItem(at: directory)
                 Darwin.close(entry.lock)
@@ -316,7 +333,7 @@ private final class KubernetesWorkspace: Sendable {
 
     init(text: String, tool: URL) throws {
         executable = tool.path
-        guard text.utf8.count <= 8 * 1024 * 1024 else { throw KubernetesError.tooLarge }
+        guard text.utf8.count <= KubernetesClient.kubeconfigLimit else { throw KubernetesError.tooLarge }
         // Validate the selected local tool before creating any credential files.
         do { _ = try KubectlManager.probe(tool) }
         catch { throw KubernetesError.unavailable }
@@ -342,7 +359,7 @@ private final class KubernetesWorkspace: Sendable {
         Self.registry.withLock { $0.close(directory, force: true) }
     }
 
-    func start(_ process: Process) throws {
+    func start(_ process: Process, shellCheck: Bool) throws {
         let onExit = process.terminationHandler
         process.terminationHandler = { [weak self] child in
             self?.finished(child)
@@ -350,15 +367,21 @@ private final class KubernetesWorkspace: Sendable {
         }
         // Serialize spawn with close so no child can appear after the exit sweep.
         try Self.registry.withLock { registry in
-            guard registry.entries[directory]?.closed == false else { throw CancellationError() }
+            guard let entry = registry.entries[directory],
+                  !entry.closed || (shellCheck && entry.shellTabs > 0) else { throw CancellationError() }
             try process.run()
-            registry.entries[directory]?.processes.insert(process)
+            if shellCheck {
+                registry.entries[directory]?.shellChecks.insert(process)
+            } else {
+                registry.entries[directory]?.processes.insert(process)
+            }
         }
     }
 
     private func finished(_ process: Process) {
         Self.registry.withLock { registry in
             _ = registry.entries[directory]?.processes.remove(process)
+            _ = registry.entries[directory]?.shellChecks.remove(process)
         }
     }
 
@@ -373,7 +396,9 @@ private final class KubernetesWorkspace: Sendable {
     func closeShellTab() {
         Self.registry.withLock { registry in
             registry.entries[directory]?.shellTabs -= 1
-            if registry.entries[directory]?.closed == true { registry.close(directory) }
+            if let entry = registry.entries[directory], entry.closed && entry.shellTabs == 0 {
+                registry.close(directory)
+            }
         }
     }
 
@@ -414,6 +439,7 @@ private final class KubernetesWorkspace: Sendable {
 }
 
 final class KubernetesClient: Sendable {
+    static let kubeconfigLimit = 8 * 1024 * 1024
     private let workspace: KubernetesWorkspace
     private let isLab: Bool
     let contexts: [KubernetesContext]
@@ -858,21 +884,41 @@ final class KubernetesClient: Sendable {
         return data
     }
 
-    private func validate(_ resource: KubernetesResource, container: String?, forLogs: Bool = false) throws {
-        guard Self.validName(resource.name),
-              resource.kind.namespaced ? Self.validName(resource.namespace) : resource.namespace.isEmpty else {
+    static func resourceNameSegment(_ resource: KubernetesResource) throws -> String {
+        switch resource.kind {
+        case .roles, .roleBindings, .clusterRoles, .clusterRoleBindings:
+            // RBAC names are URL path segments, including system names with colons.
+            let name = resource.name
+            guard !name.isEmpty, name != ".", name != "..",
+                  !name.contains("/"), !name.contains("%"),
+                  name.rangeOfCharacter(from: .controlCharacters) == nil,
+                  let encoded = name.addingPercentEncoding(withAllowedCharacters: CharacterSet(
+                    charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+                  )) else { throw KubernetesError.invalidTarget }
+            return encoded
+        default:
+            guard validName(resource.name) else { throw KubernetesError.invalidTarget }
+            return resource.name
+        }
+    }
+
+    @discardableResult
+    private func validate(_ resource: KubernetesResource, container: String?, forLogs: Bool = false) throws -> String {
+        guard resource.kind.namespaced ? Self.validName(resource.namespace) : resource.namespace.isEmpty else {
             throw KubernetesError.invalidTarget
         }
+        let name = try Self.resourceNameSegment(resource)
         let allowed = forLogs ? resource.logContainers : resource.containers
         if let container, !Self.validName(container) || !allowed.contains(container) {
             throw KubernetesError.invalidTarget
         }
+        return name
     }
 
     private func resourcePath(_ resource: KubernetesResource) throws -> String {
-        try validate(resource, container: nil)
+        let name = try validate(resource, container: nil)
         let scope = resource.kind.namespaced ? "/namespaces/\(resource.namespace)" : ""
-        return "\(resource.kind.api)\(scope)/\(resource.kind.rawValue)/\(resource.name)"
+        return "\(resource.kind.api)\(scope)/\(resource.kind.rawValue)/\(name)"
     }
 
     func secretValues(_ resource: KubernetesResource, context: String) async throws -> [String: String] {
@@ -968,7 +1014,11 @@ final class KubernetesClient: Sendable {
         }
         var options = ["exec", "--namespace=\(pod.namespace)", "-it", pod.name]
         if let container { options.append("--container=\(container)") }
-        return try self.command(options + ["--", command], context: context)
+        var launch = try self.command(options + ["--", command], context: context)
+        launch.target = pod
+        launch.targetContext = context
+        launch.shellCheck = true
+        return launch
     }
 
     func portForward(resource: KubernetesResource, context: String,
@@ -976,7 +1026,10 @@ final class KubernetesClient: Sendable {
         guard [.pods, .services].contains(resource.kind),
               (1...65535).contains(localPort), (1...65535).contains(remotePort) else { throw KubernetesError.invalidPort }
         try validate(resource, container: nil)
-        return try command(["port-forward", "--address=127.0.0.1", "--namespace=\(resource.namespace)",
+        var launch = try command(["port-forward", "--address=127.0.0.1", "--namespace=\(resource.namespace)",
                             "\(resource.kind.rawValue)/\(resource.name)", "\(localPort):\(remotePort)"], context: context)
+        launch.target = resource
+        launch.targetContext = context
+        return launch
     }
 }

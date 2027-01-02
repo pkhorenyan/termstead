@@ -78,6 +78,9 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Check the target UID before opening or reconnecting a Kubernetes shell or starting a port forward.
+- Reload rotated Secrets, support RBAC names with colons and limit kubeconfig file reads to 8 MiB.
+
 - Use the validated kubeconfig for Save & connect and report Keychain access errors separately from missing configurations.
 
 - Stop Kubernetes Overview requests early when the API server is unreachable and show the connection error.

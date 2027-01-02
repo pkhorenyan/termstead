@@ -135,7 +135,7 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
     private(set) var workloadActions: [WorkloadAction] = []
     private(set) var rollout = ""
     private(set) var rolloutFinished = false
-    private var resourceVersion: String?
+    private(set) var resourceVersion: String?
     private var deleting = false
     private var hasTemplateMetadata = false
     private var hasTemplateAnnotations = false
@@ -411,7 +411,9 @@ struct KubernetesResource: Identifiable, Hashable, Sendable {
         let conditions = state["conditions"] as? [Object] ?? []
         let jobSpec = (spec["jobTemplate"] as? Object)?["spec"] as? Object
         let template = (kind == .cronJobs ? jobSpec : spec)?["template"] as? Object
-        if kind.isController || kind == .nodes { resourceVersion = metadata["resourceVersion"] as? String }
+        if kind.isController || kind == .nodes || kind == .secrets {
+            resourceVersion = metadata["resourceVersion"] as? String
+        }
         if kind.isController {
             let templateMetadata = template?["metadata"] as? Object
             hasTemplateMetadata = templateMetadata != nil
@@ -1166,14 +1168,24 @@ extension KubernetesResource {
         return try KubernetesResource(item, kind: .jobs, now: Date(), usage: [:])
     }
 
-    @discardableResult
-    func validateLogIdentity(_ data: Data, container: String? = nil) throws -> Bool {
-        guard kind == .pods, let uid, !uid.isEmpty,
+    func validateTargetIdentity(_ data: Data) throws {
+        _ = try targetObject(data)
+    }
+
+    private func targetObject(_ data: Data) throws -> Object {
+        guard let uid, !uid.isEmpty,
               let item = try JSONSerialization.jsonObject(with: data) as? Object,
               let metadata = item["metadata"] as? Object,
               metadata["namespace"] as? String == namespace, metadata["name"] as? String == name,
               let actual = metadata["uid"] as? String, !actual.isEmpty else { throw KubernetesError.invalidResponse }
-        guard actual == uid else { throw KubernetesError.replacedPod }
+        guard actual == uid else { throw kind == .pods ? KubernetesError.replacedPod : KubernetesError.replacedResource }
+        return item
+    }
+
+    @discardableResult
+    func validateLogIdentity(_ data: Data, container: String? = nil) throws -> Bool {
+        guard kind == .pods else { throw KubernetesError.invalidResponse }
+        let item = try targetObject(data)
         let state = item["status"] as? Object
         let phase = state?["phase"] as? String
         if phase == "Failed" || phase == "Succeeded" { return true }

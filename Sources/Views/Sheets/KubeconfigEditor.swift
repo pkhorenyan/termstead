@@ -8,6 +8,8 @@ struct KubeconfigPreview: View {
     @Binding var fileName: String?
     @Binding var pasted: String
     @Binding var error: String?
+    @Binding var readingFile: Bool
+    @State private var fileTask: Task<Void, Never>?
     let requiresConfig: Bool
 
     var body: some View {
@@ -24,7 +26,9 @@ struct KubeconfigPreview: View {
                         .truncationMode(.middle)
                         .help(fileName ?? "")
                     Spacer()
+                    if readingFile { ProgressView().controlSize(.small) }
                     Button("Choose File…", action: chooseFile)
+                        .disabled(readingFile)
                         .buttonStyle(SecondaryButtonStyle(theme: theme))
                 }
             } else {
@@ -46,6 +50,14 @@ struct KubeconfigPreview: View {
             }
             if source == .file { Spacer() }
         }
+        .onDisappear { cancelRead() }
+        .onChange(of: source) { cancelRead() }
+    }
+
+    private func cancelRead() {
+        fileTask?.cancel()
+        fileTask = nil
+        readingFile = false
     }
 
     private var missingConfig: String? {
@@ -58,22 +70,47 @@ struct KubeconfigPreview: View {
         panel.showsHiddenFiles = true
         panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".kube")
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let data = try Data(contentsOf: url)
-            guard let config = String(data: data, encoding: .utf8) else {
-                error = "Choose a UTF-8 kubeconfig file."
-                return
+        // A failed import must never leave the old cluster ready to connect.
+        file = ""
+        fileName = nil
+        readingFile = true
+        error = nil
+        fileTask = Task {
+            do {
+                let text = try await BlockingWork.run { try Self.readFile(url) }
+                guard !Task.isCancelled else { return }
+                file = text
+                fileName = url.lastPathComponent
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = (error as? KubernetesError)?.localizedDescription ?? "Could not read the selected file."
             }
-            guard !config.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                error = "The selected file is empty."
-                return
-            }
-            file = config
-            fileName = url.lastPathComponent
-            error = nil
-        } catch {
-            self.error = "Could not read the selected file."
+            readingFile = false
+            fileTask = nil
         }
+    }
+
+    nonisolated static func readFile(_ url: URL) throws -> String {
+        let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw CocoaError(.fileReadNoPermission) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let limit = KubernetesClient.kubeconfigLimit
+        guard info.st_size <= limit else { throw KubernetesError.tooLarge }
+        var data = Data()
+        while let chunk = try handle.read(upToCount: min(65536, limit + 1 - data.count)), !chunk.isEmpty {
+            data.append(chunk)
+            guard data.count <= limit else { throw KubernetesError.tooLarge }
+        }
+        guard let text = String(data: data, encoding: .utf8),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw KubernetesError.invalidConfig
+        }
+        return text
     }
 }
 

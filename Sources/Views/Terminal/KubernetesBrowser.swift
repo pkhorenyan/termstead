@@ -523,7 +523,7 @@ final class KubernetesBrowser {
                                              localPort: local, remotePort: remote)
         let forward = KubernetesForward(command: command, label: "\(context.name) · \(resource.namespace)/\(resource.name)",
                                         local: local, remote: remote)
-        try forward.start()
+        forward.start()
         forwards.append(forward)
         showForwards = true
     }
@@ -568,6 +568,7 @@ final class KubernetesForward: Identifiable {
     private var failure: String?
     @ObservationIgnored private let command: KubernetesCommand
     @ObservationIgnored private let process = Process()
+    @ObservationIgnored private var preparation: Task<Void, Never>?
 
     init(command: KubernetesCommand, label: String, local: Int, remote: Int) {
         self.command = command
@@ -576,7 +577,22 @@ final class KubernetesForward: Identifiable {
         self.remote = remote
     }
 
-    func start() throws {
+    func start() {
+        preparation = Task { [weak self, command] in
+            do {
+                try await command.verifyTarget()
+                guard let self, !Task.isCancelled else { return }
+                preparation = nil
+                try launch()
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                preparation = nil
+                status = error.localizedDescription
+            }
+        }
+    }
+
+    private func launch() throws {
         let output = Pipe()
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
@@ -629,6 +645,8 @@ final class KubernetesForward: Identifiable {
     }
 
     func stop() {
+        preparation?.cancel()
+        preparation = nil
         if process.isRunning { process.terminate() }
     }
 }

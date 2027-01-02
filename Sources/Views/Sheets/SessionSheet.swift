@@ -41,6 +41,7 @@ struct SessionSheet: View {
     @State private var pastedConfig = ""
     private var kubeconfig: String { kubeconfigSource == .file ? fileConfig : pastedConfig }
     @State private var kubeError: String?
+    @State private var readingConfig = false
     @State private var validatingConfig = false
     @State private var configTask: Task<Void, Never>?
     @State private var serial = SerialOptions()
@@ -227,6 +228,7 @@ struct SessionSheet: View {
                                 .padding(.bottom, KubectlManager.shared.ready ? 0 : 12)
                             KubeconfigPreview(source: $kubeconfigSource, file: $fileConfig,
                                               fileName: $kubeconfigFileName, pasted: $pastedConfig, error: $kubeError,
+                                              readingFile: $readingConfig,
                                               requiresConfig: attemptedSave && kubeconfig.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                         .frame(width: Self.rightColumnWidth, height: Self.columnHeight)
@@ -1377,7 +1379,7 @@ struct SessionSheet: View {
     // MARK: - Footer
 
     private var footer: some View {
-        let saveDisabled = validatingConfig || (kind == .kubernetes && !KubectlManager.shared.ready)
+        let saveDisabled = readingConfig || validatingConfig || (kind == .kubernetes && !KubectlManager.shared.ready)
         return HStack(spacing: 10) {
             Button("Cancel") { close() }
                 .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
@@ -1423,7 +1425,7 @@ struct SessionSheet: View {
     private var isValid: Bool {
         guard nameIssue == nil else { return false }
         if kind == .kubernetes {
-            return KubectlManager.shared.ready && !validatingConfig && !kubeconfig.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return KubectlManager.shared.ready && !readingConfig && !validatingConfig && !kubeconfig.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         if kind == .serial {
             return serial.valid && SerialOptions.validPath(host.trimmingCharacters(in: .whitespaces))

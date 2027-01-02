@@ -88,7 +88,7 @@ struct ResourceDetailsView: View {
                 }
                 if resource.kind == .secrets, let client = model.client, let context = model.context {
                     SecretValuesView(client: client, context: context.name, resource: resource)
-                        .id(context.name)
+                        .id(SecretIdentity(context: context.name, uid: resource.id, version: resource.resourceVersion))
                 }
                 if resource.kind == .ingresses || resource.kind == .services {
                     NetworkDetails(resource: resource, model: model, openLogs: openLogs)
@@ -120,6 +120,13 @@ struct ResourceDetailsView: View {
     }
 }
 
+// Reset the displayed values and decoded state together on rotation.
+private struct SecretIdentity: Hashable {
+    let context: String
+    let uid: String
+    let version: String?
+}
+
 private struct SecretValuesView: View {
     @Environment(\.theme) private var theme
     let client: KubernetesClient
@@ -132,7 +139,9 @@ private struct SecretValuesView: View {
         DetailHeading(title: "Data")
             .task {
                 do {
-                    values = try await client.secretValues(resource, context: context)
+                    let result = try await client.secretValues(resource, context: context)
+                    guard !Task.isCancelled else { return }
+                    values = result
                 } catch {
                     if !Task.isCancelled { self.error = error.localizedDescription }
                 }

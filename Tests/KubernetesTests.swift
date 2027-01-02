@@ -143,6 +143,63 @@ struct KubernetesTests {
         #expect(manager.fileExists(atPath: unrelated.path))
     }
 
+    @Test func rotatedSecretsInvalidateTheDisplayedValues() throws {
+        func secret(_ version: Int) throws -> KubernetesResource {
+            let data = Data("""
+            {"items":[{"metadata":{"name":"settings","namespace":"tools","uid":"secret-1",
+            "resourceVersion":"\(version)"},"type":"Opaque","data":{"key":"YQ=="}}]}
+            """.utf8)
+            return try #require(KubernetesResource.parseList(data, kind: .secrets).first)
+        }
+        let first = try secret(1)
+        let second = try secret(2)
+        #expect(first.id == second.id)
+        #expect(first != second)
+        #expect(second.resourceVersion == "2")
+    }
+
+    @Test func rbacNamesAreEncodedAsSinglePathSegments() throws {
+        func resource(_ name: String, kind: KubernetesKind = .clusterRoles) throws -> KubernetesResource {
+            let data = try JSONSerialization.data(withJSONObject: ["items": [["metadata": ["name": name]]]])
+            return try #require(KubernetesResource.parseList(data, kind: kind).first)
+        }
+        for kind in [KubernetesKind.roles, .roleBindings, .clusterRoles, .clusterRoleBindings] {
+            let role = try resource("system:discovery", kind: kind)
+            #expect(try KubernetesClient.resourceNameSegment(role) == "system%3Adiscovery")
+        }
+        for name in [".", "..", "a/b", "a%2fb", "a\n"] {
+            let role = try resource(name)
+            #expect(throws: KubernetesError.invalidTarget) { try KubernetesClient.resourceNameSegment(role) }
+        }
+        let pod = try resource("system:discovery", kind: .pods)
+        #expect(throws: KubernetesError.invalidTarget) { try KubernetesClient.resourceNameSegment(pod) }
+    }
+
+    @Test func kubeconfigReaderBoundsFileSizeAndRejectsDirectories() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("config")
+        try Data(config.utf8).write(to: file)
+        #expect(try KubeconfigPreview.readFile(file) == config)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: UInt64(KubernetesClient.kubeconfigLimit + 1))
+        try handle.close()
+        #expect(throws: KubernetesError.tooLarge) { try KubeconfigPreview.readFile(file) }
+        #expect(throws: CocoaError.self) { try KubeconfigPreview.readFile(folder) }
+    }
+
+    @Test func shellAndForwardTargetsRejectReplacedResources() throws {
+        for kind in [KubernetesKind.pods, .services] {
+            let data = Data(#"{"items":[{"metadata":{"name":"api","namespace":"tools","uid":"old"}}]}"#.utf8)
+            let resource = try #require(KubernetesResource.parseList(data, kind: kind).first)
+            try resource.validateTargetIdentity(Data(#"{"metadata":{"name":"api","namespace":"tools","uid":"old"}}"#.utf8))
+            let replacement = Data(#"{"metadata":{"name":"api","namespace":"tools","uid":"new"}}"#.utf8)
+            let expected: KubernetesError = kind == .pods ? .replacedPod : .replacedResource
+            #expect(throws: expected) { try resource.validateTargetIdentity(replacement) }
+        }
+    }
+
     @Test func secretInventoryDoesNotExposePayloads() throws {
         let data = Data("""
         {"items":[{"kind":"Secret","apiVersion":"v1","metadata":{"name":"settings","namespace":"tools",

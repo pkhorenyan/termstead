@@ -697,6 +697,22 @@ final class Connection: Identifiable {
         }
         reconnectsAutomatically = false
         state = .running
+        preparationTask?.cancel()
+        preparationTask = Task { [weak self] in
+            do {
+                try await command.verifyTarget()
+                guard let self, !Task.isCancelled, !didClose else { return }
+                preparationTask = nil
+                launchKubernetesShell(command)
+            } catch {
+                guard let self, !Task.isCancelled, !didClose else { return }
+                preparationTask = nil
+                fail(error.localizedDescription)
+            }
+        }
+    }
+
+    private func launchKubernetesShell(_ command: KubernetesCommand) {
         let environment = command.environment.map { "\($0.key)=\($0.value)" }
         terminalView.startProcess(executable: command.executable, args: command.arguments,
                                   environment: environment, execName: URL(fileURLWithPath: command.executable).lastPathComponent)
