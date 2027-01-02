@@ -8,6 +8,7 @@ struct KubernetesPane: View {
     var visible = true
     let openShell: (KubernetesCommand, String) -> Void
     let settings: () -> Void
+    @FocusState private var searchFocused: Bool
     @State private var customNamespace = ""
     @State private var choosingNamespace = false
 
@@ -143,63 +144,10 @@ struct KubernetesPane: View {
                 SwiftUI.Color.black.opacity(0.35).onTapGesture { model.workloadChange = nil }
                 WorkloadConfirmation(model: model, change: change, context: context)
                     .id(change.resource.id)
-            } else if model.showForwards {
-                SwiftUI.Color.black.opacity(0.35).onTapGesture { model.showForwards = false }
-                VStack(alignment: .trailing, spacing: 0) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 10) {
-                            ForEach(model.forwards) { item in
-                                HStack {
-                                    VStack(alignment: .leading) {
-                                        Text(item.label)
-                                        Text("\(item.address) → \(String(item.remote))").monospacedDigit()
-                                        Text(item.status).foregroundStyle(theme.textSecondary.color)
-                                    }
-                                    Spacer()
-                                    if let url = item.browserURL {
-                                        Button {
-                                            if !NSWorkspace.shared.open(url) {
-                                                model.operationError = "Could not open the local address in your browser."
-                                            }
-                                        } label: { Image(systemName: "arrow.up.right.square") }
-                                        .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 30, height: 30),
-                                                                     highlightsOnHover: true))
-                                        .help("Open " + url.absoluteString + " in Browser")
-                                        .accessibilityLabel("Open in Browser")
-                                    }
-                                    Button {
-                                        NSPasteboard.general.clearContents()
-                                        NSPasteboard.general.setString(item.address, forType: .string)
-                                    } label: { Image(systemName: "doc.on.doc") }
-                                    .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 30, height: 30),
-                                                                 highlightsOnHover: true))
-                                    .help("Copy local address")
-                                    .accessibilityLabel("Copy local address")
-                                    Button("Stop") { model.stop(item) }
-                                        .buttonStyle(SecondaryButtonStyle(theme: theme, height: 30, horizontalPadding: 8))
-                                }
-                            }
-                        }
-                        .padding(16)
-                    }
-                    .frame(width: 440, height: min(360, CGFloat(model.forwards.count) * 92 + 32))
-                    Button("Close") { model.showForwards = false }.keyboardShortcut(.cancelAction)
-                        .buttonStyle(SecondaryButtonStyle(theme: theme))
-                        .padding([.bottom, .trailing], 16)
-                }
-                .modifier(KubernetesDialogSurface())
-            } else if let portPod = model.portPod {
-                SwiftUI.Color.black.opacity(0.35).onTapGesture { model.portPod = nil }
-                VStack(alignment: .trailing, spacing: 0) {
-                    PortForm(model: model, resource: portPod) { model.portPod = nil }
-                    Button("Close") { model.portPod = nil }.keyboardShortcut(.cancelAction)
-                        .padding([.bottom, .trailing], 16)
-                }
-                .foregroundStyle(theme.text.color)
-                .modifier(KubernetesDialogSurface())
             }
         }
-        .onChange(of: model.forwards.count) { if model.forwards.isEmpty { model.showForwards = false } }
+        .onChange(of: model.selected?.id) { searchFocused = false }
+        .onChange(of: visible) { if !visible { searchFocused = false } }
         .onExitCommand { if visible { _ = model.dismissTopPanel() } }
         .onChange(of: model.context) {
             logWidths.removeAll()
@@ -518,29 +466,27 @@ struct KubernetesPane: View {
                 } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(IconButtonStyle(theme: theme, highlightsOnHover: true)).help("Refresh")
             }
-            if !model.showsDashboard || !model.forwards.isEmpty {
+            if !model.showsDashboard {
                 HStack {
-                    if model.showsDashboard { Spacer() }
-                    else {
-                        if let workload = model.workload {
-                            Button { model.selectKind(model.kind) } label: {
-                                Label(workload.name, systemImage: "xmark").lineLimit(1)
-                            }
-                            .buttonStyle(SecondaryButtonStyle(theme: theme))
-                            .help("Show all " + model.kind.title)
+                    if let workload = model.workload {
+                        Button { model.selectKind(model.kind) } label: {
+                            Label(workload.name, systemImage: "xmark").lineLimit(1)
                         }
-                        if model.unhealthyOnly {
-                            Button { model.unhealthyOnly = false } label: {
-                                Label("Unhealthy", systemImage: "xmark")
-                            }.buttonStyle(SecondaryButtonStyle(theme: theme))
-                        }
-                        if let node = model.nodeFilter {
-                            Button { model.nodeFilter = nil } label: {
-                                Label(node, systemImage: "xmark")
-                            }.buttonStyle(SecondaryButtonStyle(theme: theme))
-                        }
-                        SBTextField(text: $model.search, placeholder: "Search " + model.kind.title, font: .system(size: 13))
+                        .buttonStyle(SecondaryButtonStyle(theme: theme))
+                        .help("Show all " + model.kind.title)
                     }
+                    if model.unhealthyOnly {
+                        Button { model.unhealthyOnly = false } label: {
+                            Label("Unhealthy", systemImage: "xmark")
+                        }.buttonStyle(SecondaryButtonStyle(theme: theme))
+                    }
+                    if let node = model.nodeFilter {
+                        Button { model.nodeFilter = nil } label: {
+                            Label(node, systemImage: "xmark")
+                        }.buttonStyle(SecondaryButtonStyle(theme: theme))
+                    }
+                    SBTextField(text: $model.search, placeholder: "Search " + model.kind.title,
+                                font: .system(size: 13), focus: $searchFocused)
                     if !model.checkedResources.isEmpty {
                         Button("Copy names (\(model.checkedResources.count))") {
                             let names = model.resources.filter { model.checkedResources.contains($0.id) }
@@ -548,10 +494,6 @@ struct KubernetesPane: View {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(names.joined(separator: "\n"), forType: .string)
                         }.buttonStyle(SecondaryButtonStyle(theme: theme))
-                    }
-                    if !model.forwards.isEmpty {
-                        Button("Ports (\(model.forwards.count))") { model.showForwards = true }
-                            .buttonStyle(SecondaryButtonStyle(theme: theme))
                     }
                 }
             }
@@ -631,6 +573,7 @@ struct KubernetesPane: View {
         }
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .simultaneousGesture(TapGesture().onEnded { searchFocused = false })
         .task(id: query) {
             let resources = model.resources
             let result = await BlockingWork.wait { query.rows(from: resources) }
@@ -645,15 +588,20 @@ struct KubernetesPane: View {
         }
     }
 
+    private func select(_ resource: KubernetesResource) {
+        searchFocused = false
+        model.selected = resource
+    }
+
     private func tableRow(_ resource: KubernetesResource?, visible: [KubernetesResource]) -> some View {
         let selected = resource != nil && model.highlightedResourceID == resource?.id
         return HStack(spacing: 8) {
             checkbox(resource, visible: visible)
             if let resource {
                 fields(resource).contentShape(Rectangle())
-                    .onTapGesture { model.selected = resource }
+                    .onTapGesture { select(resource) }
                     .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { model.selected = resource }
+                    .accessibilityAction { select(resource) }
             } else {
                 fields(nil)
             }
@@ -683,7 +631,7 @@ struct KubernetesPane: View {
     private func resourceMenu(_ resource: KubernetesResource) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        menu.addAction("Details") { model.selected = resource }
+        menu.addAction("Details") { select(resource) }
         if resource.kind != .secrets {
             menu.addAction(resource.kind == .events ? "View YAML" : "Edit YAML") {
                 model.showManifest(resource, theme: theme)
@@ -1453,34 +1401,6 @@ private struct WorkloadConfirmation: View {
         .padding(20).frame(width: 390)
         .modifier(KubernetesDialogSurface())
         .onAppear { count = change.resource.desiredReplicas.map(String.init) ?? "" }
-    }
-}
-
-private struct PortForm: View {
-    @Environment(\.theme) private var theme
-    let model: KubernetesBrowser
-    let resource: KubernetesResource
-    let dismiss: () -> Void
-    @State private var local = "8080"
-    @State private var remote = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            FormField(label: "Local port · 127.0.0.1") {
-                SBTextField(text: $local, placeholder: "8080", font: SBFont.mono(13))
-            }
-            FormField(label: "Remote port") {
-                SBTextField(text: $remote, placeholder: "80", font: SBFont.mono(13))
-            }
-            Button("Start") {
-                do {
-                    try model.forward(resource, local: Int(local) ?? 0, remote: Int(remote) ?? 0)
-                    dismiss()
-                } catch { model.operationError = error.localizedDescription }
-            }.buttonStyle(PrimaryButtonStyle(theme: theme))
-        }
-        .padding(16).frame(width: 250)
-        .onAppear { remote = resource.ports.first.map(String.init) ?? "" }
     }
 }
 

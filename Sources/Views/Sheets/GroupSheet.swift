@@ -18,6 +18,7 @@ struct GroupSheet: View {
     @State private var parentID: String?
     @State private var colorID: String?
     @State private var didLoad = false
+    @State private var didSave = false
 
     private var isEditing: Bool {
         if case .edit = mode { return true }
@@ -80,6 +81,7 @@ struct GroupSheet: View {
                 FormField(label: "Name") {
                     SBTextField(text: $name, placeholder: "Group name",
                                 font: SBFont.ui(14))
+                        .onSubmit(save)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -116,7 +118,8 @@ struct GroupSheet: View {
                 Button("Cancel") { close() }
                     .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
                                                       horizontalPadding: 16, fontSize: 13.5))
-                Button(isEditing ? "Save" : "Create group") { save() }
+                Button(isEditing ? "Save" : "Create group", action: save)
+                    .keyboardShortcut(.defaultAction)
                     .buttonStyle(PrimaryButtonStyle(theme: theme, height: 36,
                                                     horizontalPadding: 18, fontSize: 13.5))
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -148,12 +151,14 @@ struct GroupSheet: View {
     }
 
     private func save() {
+        guard !didSave, !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         if let editingGroupID {
             sessionStore.applyGroupEdits(id: editingGroupID, name: name,
                                          colorID: colorID, parentID: parentID)
         } else {
-            sessionStore.createGroup(name: name, parentID: parentID, colorID: colorID)
+            guard sessionStore.createGroup(name: name, parentID: parentID, colorID: colorID) != nil else { return }
         }
+        didSave = true
         close()
     }
 }

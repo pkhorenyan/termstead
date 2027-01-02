@@ -123,7 +123,9 @@ and forwards. An open shell keeps the workspace available until its tab closes.
 Quitting stops active processes and removes temporary configurations. Termstead
 cleans abandoned workspaces on the next launch. Use only a trusted config. External files and credential
 plugins are rejected. File imports read up to 8 MiB off the main thread.
-Port forwards bind to loopback and stop on tab closure. Before each shell
+Open Forward Port from a pod or service. The status bar tunnel popover
+contains the form and lists forwards across cluster tabs. Port forwards bind
+to loopback and stop on tab closure. Before each shell
 or forward starts, Termstead checks the selected resource UID. Kubernetes
 addresses these operations by name, so replacement between the check and
 the request remains possible. Verify that a rotated Secret reloads on refresh

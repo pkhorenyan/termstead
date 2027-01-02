@@ -535,6 +535,8 @@ final class KubernetesBrowser {
 
     func close() {
         pendingOpen = nil
+        portPod = nil
+        showForwards = false
         maintenanceTask?.cancel()
         maintenance = nil
         deletionTask?.cancel()
@@ -558,6 +560,8 @@ final class KubernetesForward: Identifiable {
     let local: Int
     let remote: Int
     private(set) var status = "Starting…"
+    var isActive: Bool { ready && process.isRunning }
+    var hasFailed: Bool { failure != nil }
     var address: String { "127.0.0.1:\(local)" }
     var browserURL: URL? {
         guard ready, process.isRunning else { return nil }
@@ -587,6 +591,7 @@ final class KubernetesForward: Identifiable {
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 preparation = nil
+                failure = error.localizedDescription
                 status = error.localizedDescription
             }
         }
@@ -611,7 +616,8 @@ final class KubernetesForward: Identifiable {
             Task { @MainActor in
                 guard let self else { return }
                 self.ready = false
-                self.status = success ? "Stopped" : self.failure ?? "Failed · Check access and pod availability"
+                if !success && self.failure == nil { self.failure = "Failed · Check access and pod availability" }
+                self.status = success ? "Stopped" : self.failure ?? "Stopped"
             }
         }
         do {

@@ -136,6 +136,7 @@ struct SBTextField: View {
     /// The ring follows the keyboard. It used to be a flag the form set on
     /// its first field, so it stayed there while Tab moved on.
     @FocusState private var isFocused: Bool
+    var focus: FocusState<Bool>.Binding?
 
     var body: some View {
         Group {
@@ -146,12 +147,12 @@ struct SBTextField: View {
             }
         }
         .textFieldStyle(.plain)
-        .focused($isFocused)
+        .focused(focus ?? $isFocused)
         .font(font)
         .foregroundStyle(theme.text.color)
         .padding(.horizontal, 12)
         .frame(height: 36)
-        .background(FieldBackground(theme: theme, focused: isFocused))
+        .background(FieldBackground(theme: theme, focused: focus?.wrappedValue ?? isFocused))
         .onAppear {
             // After the view is in the window, or the request goes nowhere.
             if focusOnAppear { DispatchQueue.main.async { isFocused = true } }

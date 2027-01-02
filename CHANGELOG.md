@@ -9,6 +9,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Manage Kubernetes port forwards alongside SSH tunnels in the status bar.
+
 - Use native macOS menus for kubectl, session groups, serial devices and serial line settings.
 
 - Highlight hovered kubectl sources and keep the picker readable when the session form first opens.
@@ -77,6 +79,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Enable automatic refresh every 30 seconds in the K8S toolbar.
 
 ### Fixed
+
+- Submit the group form with Return and release Kubernetes search focus when selecting a resource.
 
 - Check the target UID before opening or reconnecting a Kubernetes shell or starting a port forward.
 - Reload rotated Secrets, support RBAC names with colons and limit kubeconfig file reads to 8 MiB.
